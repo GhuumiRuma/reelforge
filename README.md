@@ -1,17 +1,18 @@
 # ReelForge download stats
 
-**38 downloads** of the Android app so far.
+**41 downloads** of the Android app so far.
 
 | Yesterday | Last 7 days | Last 30 days |
 | ---: | ---: | ---: |
-| 2 | 10 | 32 |
+| 3 | 12 | 35 |
 
-Counting since Thu 12 Nov 2026, so the longer periods only cover the days since then. Updated Sat 28 Nov 2026 at 07:42 UTC. Days run from midnight to midnight UTC. Each finished week is also posted as an [issue](https://github.com/GhuumiRuma/reelforge/issues?q=label%3Adownload-report).
+Counting since Thu 12 Nov 2026, so the longer periods only cover the days since then. Updated Sun 29 Nov 2026 at 07:19 UTC. Days run from midnight to midnight UTC. Each finished week is also posted as an [issue](https://github.com/GhuumiRuma/reelforge/issues?q=label%3Adownload-report).
 
 ## Last 30 days
 
 | Day | Downloads | |
 | --- | ---: | --- |
+| Sat 28 Nov | 3 | ███████ |
 | Fri 27 Nov | 2 | █████ |
 | Thu 26 Nov | 2 | █████ |
 | Wed 25 Nov | 3 | ███████ |
@@ -41,7 +42,6 @@ Counting since Thu 12 Nov 2026, so the longer periods only cover the days since 
 | Sun 1 Nov | – |  |
 | Sat 31 Oct | – |  |
 | Fri 30 Oct | – |  |
-| Thu 29 Oct | – |  |
 
 \* Counting started part-way through this day.
 
