@@ -87,27 +87,33 @@ export function pushBack(close: () => void): () => void {
 /**
  * Hooks a mounted component into the browser-back stack while `active` is true.
  *
- * If `onBack` returns `false` (for example because an export is still running), the same handler
+ * If `onBack` returns or resolves to `false` (for example after a canceled confirmation), the same handler
  * is re-armed behind a fresh history entry. The callback is read through a ref so a changed render
  * value is used without unregistering the history entry. Inactive changes and unmounts release the
  * entry only when the component did not already consume it.
  */
-export function useBack(active: boolean, onBack: () => void | boolean) {
+export function useBack(active: boolean, onBack: () => void | boolean | Promise<void | boolean>) {
   const ref = useRef(onBack);
   ref.current = onBack;
   useEffect(() => {
     if (!active) return;
+    let activeEffect = true;
     let popped = false;
     let release = () => {};
     const arm = () => {
       popped = false;
       release = pushBack(() => {
         popped = true;
-        if (ref.current() === false) arm();
+        const result = ref.current();
+        if (result === false) arm();
+        else if (result instanceof Promise) void result.then(closed => {
+          if (closed === false && activeEffect) arm();
+        });
       });
     };
     arm();
     return () => {
+      activeEffect = false;
       if (!popped) release();
     };
   }, [active]);

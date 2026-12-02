@@ -55,7 +55,8 @@ export const gesture = {
 
 interface SheetProps {
   title: ReactNode;
-  onClose: () => void;
+  /** Return (or resolve to) false if the sheet stays open. */
+  onClose: () => void | boolean | Promise<void | boolean>;
   children: ReactNode;
   /** tall modal sheet with a scrim (export, captions); otherwise a compact panel over the tools */
   tall?: boolean;
@@ -78,17 +79,16 @@ export function Sheet({ title, onClose, children, tall, busy, actions, closeIcon
   state.current = { busy, onClose };
 
   /** Rejects close/back actions while work is busy, otherwise delegates cleanup to the owner. */
-  const tryClose = (): boolean => {
+  const tryClose = () => {
     const { busy: b, onClose: close } = state.current;
     if (b) {
       toast(b);
       return false;
     }
-    close();
-    return true;
+    return close();
   };
 
-  useBack(true, () => (tryClose() ? undefined : false));
+  useBack(true, tryClose);
 
   useEffect(() => {
     const el = ref.current;

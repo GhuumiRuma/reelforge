@@ -145,9 +145,10 @@ export function CameraSnippet({ onClose, onTake }: {
 
   return (
     <Sheet title="Record video snippet" tall closeIcon="x" onClose={async () => {
-      if (phase !== 'recording' || await confirmDialog({
+      if (phase === 'recording' && !await confirmDialog({
         title: 'Discard this recording?', message: 'Close without using this take.', confirm: 'Discard', danger: true,
-      })) onClose();
+      })) return false;
+      onClose();
     }}>
       <div className="camera-monitor">
         <video ref={video} muted playsInline aria-label="Camera preview" />
