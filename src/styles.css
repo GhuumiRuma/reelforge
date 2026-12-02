@@ -2224,6 +2224,23 @@ select.input {
   font-weight: 700;
 }
 
+.camera-monitor {
+  position: relative;
+  background: var(--stage);
+}
+.camera-monitor video, .camera-monitor canvas {
+  display: block;
+  width: 100%;
+  height: min(42dvh, 360px);
+  object-fit: contain;
+}
+.camera-monitor canvas {
+  position: absolute;
+  inset: 0;
+  background: var(--stage);
+}
+.camera-monitor canvas[hidden] { display: none; }
+
 .studio-stage {
   position: sticky;
   top: 0;

@@ -43,6 +43,8 @@ If Android says **App not installed** because the app **conflicts with an existi
 
 Tap **Clip studio** on the home screen to watch, search and clip on one screen.
 
+To record a snippet, tap the video-camera button and allow camera and microphone access. Switch on **Auto cutout** before or during recording to preview the person against a plain background. Tap **Stop and use video** to trim and save the take. The cutout setting applies to the whole clip and stays editable; the original picture and sound are preserved. For footage you already recorded, open the file and choose **Remove background → Auto**.
+
 1. **Find a video.** In the Android app, type in the search box to search YouTube, or paste a YouTube, TikTok or Instagram link. TikTok and Instagram videos download straight away (public posts only; for an Instagram carousel, the link's `img_index` picks the item, otherwise its first video). In any browser you can paste a YouTube link to watch it, paste a direct link to a video or audio file, or tap the folder button to open a file from your device.
 2. **Mark the clip.** Play the video and tap **Now** to set the start and end, or type the times. Tap **Play the clip** to check it.
 3. **Choose video or audio,** and pick a crop shape (9:16, 1:1, 4:5, 16:9 or free). Drag the box to move it; drag its corner to resize it.
