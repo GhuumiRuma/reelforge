@@ -18,6 +18,7 @@ import {
   Scissors,
   Search,
   Smartphone,
+  Video,
   X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -52,6 +53,7 @@ import { canUseYouTubeApi, downloadYouTube, searchYouTube, youTubeDetails, type 
 import { toast } from '../state/store';
 import { prettyName } from './actions';
 import { BackgroundRemovalControls } from './BackgroundRemovalControls';
+import { CameraSnippet } from './CameraSnippet';
 import { loadPrefs, Progress, savePrefs, Segmented } from './common';
 import { promptDialog } from './dialog';
 
@@ -98,6 +100,7 @@ interface Busy {
  */
 export function Studio() {
   const [query, setQuery] = useState('');
+  const [camera, setCamera] = useState(false);
   const [results, setResults] = useState<YtVideo[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
@@ -181,7 +184,7 @@ export function Studio() {
   const openFile = async (
     blob: Blob,
     title: string,
-    extra: { youtubeId?: string; quality?: number; sourceUrl?: string; keepTimes?: boolean } = {},
+    { recorded, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; keepTimes?: boolean; recorded?: { cutout: boolean } } = {},
   ) => {
     try {
       const type = blob.type || (/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(title) ? 'audio/mpeg' : 'video/mp4');
@@ -206,6 +209,11 @@ export function Studio() {
         setCrop(a === 'free' ? { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } : cropForAspect(asset.width, asset.height, aspectRatio(a)));
       } else resetFor(asset.duration);
       if (asset.kind === 'audio') setKind('audio');
+      if (recorded) {
+        setKind('video');
+        setTimes({ start: formatClock(0), end: formatClock(asset.duration) });
+        if (recorded.cutout) setBackgroundRemoval({ ...DEFAULT_BACKGROUND_REMOVAL, mode: 'subject' });
+      }
     } catch (e) {
       console.error(e);
       setError('This file couldn’t be opened. Try an MP4, MOV, WebM, MP3, M4A or WAV file.');
@@ -491,10 +499,17 @@ export function Studio() {
           <ArrowLeft size={22} />
         </button>
         <h1>Clip studio</h1>
+        <button className="icon-btn" aria-label="Record video snippet" disabled={!!busy} onClick={() => setCamera(true)}>
+          <Video size={22} />
+        </button>
         <button className="icon-btn" aria-label="Clip a file from this device" onClick={fromDevice}>
           <FolderOpen size={22} />
         </button>
       </header>
+      {camera && <CameraSnippet onClose={() => setCamera(false)} onTake={(blob, cutout) => {
+        setCamera(false);
+        void openFile(blob, 'Camera snippet', { recorded: { cutout } });
+      }} />}
 
       <form className="studio-search" role="search" onSubmit={(e) => void submit(e)}>
         <Search size={18} aria-hidden />
@@ -533,7 +548,7 @@ export function Studio() {
         </div>
       )}
 
-      {source && (
+      {source && !camera && (
         <section className="studio-stage" aria-label="Player">
           {source.type === 'youtube' ? (
             <YouTubePlayer key={source.id} id={source.id} start={source.start} handle={playerRef} />
