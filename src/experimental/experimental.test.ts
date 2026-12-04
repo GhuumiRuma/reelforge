@@ -41,4 +41,19 @@ describe('the Experimental features section', () => {
     // Azure takes uploads only from this environment's jobs; its federated credential names it.
     expect(workflow).toMatch(/^ {4}environment: experimental$/m);
   });
+
+  it('retains each private upload under its app version', () => {
+    const workflow = read('.github/workflows/experimental.yml');
+    expect(workflow).toContain('version_name="1.$BUILD_NUMBER-experimental"');
+    expect(workflow).toContain('versioned_apk="ReelForge-Experimental-$version_name.apk"');
+    expect(workflow).toContain('versioned_details="ReelForge-Experimental-$version_name.json"');
+    expect(workflow).toContain('--arg fileName "$versioned_apk"');
+    expect(workflow).toContain('upload "$apk" "$versioned_apk"');
+    expect(workflow).toContain('upload "$details" "$versioned_details"');
+    expect(workflow).toContain('upload "$apk" "$apk"');
+    expect(workflow).toContain('upload "$details" "$details"');
+    expect(workflow.indexOf('upload "$apk" "$versioned_apk"')).toBeLessThan(
+      workflow.indexOf('upload "$details" "$versioned_details"'),
+    );
+  });
 });
