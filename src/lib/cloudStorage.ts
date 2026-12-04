@@ -1,4 +1,10 @@
 import { isNativeApp } from './util';
+import {
+  microsoftStorageHeaders,
+  signInMicrosoft,
+  signOutMicrosoft,
+  type MicrosoftStorageSettings,
+} from './azureIdentity';
 
 export const CLOUD_STORAGE_KEY = 'rf-cloud-storage';
 
@@ -11,8 +17,9 @@ const AZURE_BLOB_SUFFIXES = [
 const BLOCK_BYTES = 3 * 1024 * 1024;
 const MAX_BLOCKS = 50_000;
 
-export interface AzureBlobConnection {
+export interface AzureSasConnection {
   provider: 'azure-blob';
+  auth?: 'sas';
   containerUrl: string;
   account: string;
   container: string;
@@ -21,9 +28,20 @@ export interface AzureBlobConnection {
   remembered: boolean;
 }
 
+export interface AzureMicrosoftConnection extends Omit<AzureSasConnection, 'auth' | 'expiresAt' | 'remembered'> {
+  auth: 'microsoft';
+  tenantId: string;
+  clientId: string;
+  remembered: false;
+}
+
+export type AzureBlobConnection = AzureSasConnection | AzureMicrosoftConnection;
+let microsoftConnection: AzureMicrosoftConnection | null = null;
+const MICROSOFT_SETTINGS_KEY = 'rf-microsoft-storage-settings';
+
 interface StoredConnection {
   version: 1;
-  connection: AzureBlobConnection;
+  connection: AzureSasConnection;
 }
 
 export interface UploadProgress {
@@ -56,17 +74,13 @@ function stopIfCancelled(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 }
 
-/**
- * Validates a container-level Azure SAS URL and extracts only display-safe
- * account/container metadata. The signed URL itself remains an authentication
- * credential and is never logged or added to backups.
- */
-export function parseAzureContainerUrl(raw: string, now = Date.now()): AzureBlobConnection {
+/** Restricts all storage connections to HTTPS Azure Blob container endpoints. */
+function containerEndpoint(raw: string): { url: URL; account: string; container: string } {
   let url: URL;
   try {
     url = new URL(raw.trim());
   } catch {
-    throw new CloudStorageError('Paste a complete Azure Blob container SAS URL.');
+    throw new CloudStorageError('Paste a complete Azure Blob container URL.');
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
     throw new CloudStorageError('Use a secure Azure HTTPS container URL without embedded credentials.');
@@ -77,8 +91,21 @@ export function parseAzureContainerUrl(raw: string, now = Date.now()): AzureBlob
   }
   const parts = url.pathname.split('/').filter(Boolean);
   if (parts.length !== 1) {
-    throw new CloudStorageError('The SAS URL must point to one container, not the whole account or a blob.');
+    throw new CloudStorageError('The URL must point to one container, not the whole account or a blob.');
   }
+  const suffix = AZURE_BLOB_SUFFIXES.find((value) => host.endsWith(value))!;
+  let container: string;
+  try {
+    container = decodeURIComponent(parts[0]);
+  } catch {
+    throw new CloudStorageError('The container name in this URL is not valid.');
+  }
+  return { url, account: host.slice(0, -suffix.length), container };
+}
+
+/** Validates a limited SAS credential without logging or including it in backups. */
+export function parseAzureContainerUrl(raw: string, now = Date.now()): AzureSasConnection {
+  const { url, account, container } = containerEndpoint(raw);
   if (!url.searchParams.get('sig')) {
     throw new CloudStorageError('This URL is not signed. Copy the complete container SAS URL from Azure.');
   }
@@ -97,17 +124,10 @@ export function parseAzureContainerUrl(raw: string, now = Date.now()): AzureBlob
   }
   if (expires <= now) throw new CloudStorageError('This container SAS has expired. Generate a new one in Azure.');
 
-  const suffix = AZURE_BLOB_SUFFIXES.find((value) => host.endsWith(value))!;
-  let container: string;
-  try {
-    container = decodeURIComponent(parts[0]);
-  } catch {
-    throw new CloudStorageError('The container name in this URL is not valid.');
-  }
   return {
     provider: 'azure-blob',
     containerUrl: url.toString(),
-    account: host.slice(0, -suffix.length),
+    account,
     container,
     connectedAt: now,
     expiresAt: expires,
@@ -115,8 +135,67 @@ export function parseAzureContainerUrl(raw: string, now = Date.now()): AzureBlob
   };
 }
 
+export function parseMicrosoftStorage(settings: MicrosoftStorageSettings): AzureMicrosoftConnection {
+  const { url, account, container } = containerEndpoint(settings.containerUrl);
+  if (url.search) throw new CloudStorageError('For Microsoft sign-in, use the container URL without a SAS or query string.');
+  if (!url.hostname.endsWith('.blob.core.windows.net')) {
+    throw new CloudStorageError('Microsoft sign-in currently supports Azure public-cloud storage only.');
+  }
+  const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const tenantId = settings.tenantId.trim();
+  const clientId = settings.clientId.trim();
+  if (!guid.test(tenantId) || !guid.test(clientId)) {
+    throw new CloudStorageError('Enter the directory (tenant) ID and application (client) ID from Azure.');
+  }
+  return {
+    provider: 'azure-blob', auth: 'microsoft', containerUrl: url.toString(),
+    account, container, tenantId, clientId, connectedAt: Date.now(), remembered: false,
+  };
+}
+
+/** Remembers only connection details, never Microsoft access or refresh tokens. */
+export function readMicrosoftStorageSettings(): MicrosoftStorageSettings | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(MICROSOFT_SETTINGS_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as MicrosoftStorageSettings;
+    const parsed = parseMicrosoftStorage(value);
+    return { tenantId: parsed.tenantId, clientId: parsed.clientId, containerUrl: parsed.containerUrl };
+  } catch {
+    return null;
+  }
+}
+
+export async function connectMicrosoftStorage(
+  settings: MicrosoftStorageSettings, remember: boolean, signal?: AbortSignal,
+): Promise<AzureMicrosoftConnection> {
+  const connection = parseMicrosoftStorage(settings);
+  await signInMicrosoft(connection, signal);
+  try {
+    stopIfCancelled(signal);
+    await testCloudConnection(connection, signal);
+    stopIfCancelled(signal);
+    clearSavedConnection();
+    try {
+      if (remember) localStorage.setItem(MICROSOFT_SETTINGS_KEY, JSON.stringify({
+        tenantId: connection.tenantId, clientId: connection.clientId, containerUrl: connection.containerUrl,
+      }));
+      else localStorage.removeItem(MICROSOFT_SETTINGS_KEY);
+    } catch (error) {
+      throw new CloudStorageError('The browser blocked saving connection details. Allow site storage and try again.', { cause: error });
+    }
+    microsoftConnection = connection;
+    return connection;
+  } catch (error) {
+    await signOutMicrosoft();
+    throw error;
+  }
+}
+
 /** Reads a remembered or session connection, discarding invalid and expired credentials. */
 export function readCloudConnection(now = Date.now()): AzureBlobConnection | null {
+  if (microsoftConnection) return microsoftConnection;
   if (typeof window === 'undefined') return null;
   for (const [storageName, remembered] of [['sessionStorage', false], ['localStorage', true]] as const) {
     try {
@@ -139,7 +218,7 @@ export function readCloudConnection(now = Date.now()): AzureBlobConnection | nul
 }
 
 /** Persists a verified connection for this browser session or, by explicit choice, this device. */
-export function saveCloudConnection(connection: AzureBlobConnection, remember: boolean): AzureBlobConnection {
+export function saveCloudConnection(connection: AzureSasConnection, remember: boolean): AzureSasConnection {
   const parsed = { ...parseAzureContainerUrl(connection.containerUrl), connectedAt: connection.connectedAt, remembered: remember };
   try {
     localStorage.removeItem(CLOUD_STORAGE_KEY);
@@ -153,7 +232,7 @@ export function saveCloudConnection(connection: AzureBlobConnection, remember: b
 }
 
 /** Removes the stored SAS URL from both storage lifetimes without touching Azure data. */
-export function disconnectCloudStorage(): void {
+function clearSavedConnection(): void {
   let blocked = false;
   try {
     sessionStorage.removeItem(CLOUD_STORAGE_KEY);
@@ -168,8 +247,17 @@ export function disconnectCloudStorage(): void {
   if (blocked) throw new CloudStorageError('The browser blocked removal of the connection. Clear site data to revoke it on this device.');
 }
 
-function responseError(status: number): CloudStorageError {
+export async function disconnectCloudStorage(): Promise<void> {
+  await signOutMicrosoft();
+  microsoftConnection = null;
+  clearSavedConnection();
+}
+
+function responseError(status: number, connection: AzureBlobConnection): CloudStorageError {
   if (status === 401 || status === 403) {
+    if (connection.auth === 'microsoft') {
+      return new CloudStorageError('Azure denied storage access. Confirm your signed-in user or group has Storage Blob Data Contributor on this container, then disconnect and sign in again. Access assigned only to the app service principal is not enough.');
+    }
     return new CloudStorageError('Azure rejected the SAS. Check its expiry and grant Read, Create and Write permissions.');
   }
   if (status === 404) return new CloudStorageError('Azure could not find this container. Generate a SAS URL for an existing container.');
@@ -203,14 +291,19 @@ function containerPropertiesUrl(connection: AzureBlobConnection): URL {
   return url;
 }
 
-/** Verifies that Azure accepts the SAS and the container is reachable. */
+/** Verifies that Azure accepts the current credentials and the container is reachable. */
 export async function testCloudConnection(connection: AzureBlobConnection, signal?: AbortSignal): Promise<void> {
+  const headers = await authorizationHeaders(connection);
   const response = await request(containerPropertiesUrl(connection), {
     method: 'HEAD',
-    headers: { 'x-ms-version': '2023-11-03' },
+    headers: { ...headers, 'x-ms-version': '2023-11-03' },
     signal,
   });
-  if (!response.ok) throw responseError(response.status);
+  if (!response.ok) throw responseError(response.status, connection);
+}
+
+async function authorizationHeaders(connection: AzureBlobConnection): Promise<Record<string, string>> {
+  return connection.auth === 'microsoft' ? microsoftStorageHeaders() : {};
 }
 
 function cleanFileName(name: string): string {
@@ -238,9 +331,12 @@ function blockId(index: number): string {
   return btoa(String(index).padStart(8, '0'));
 }
 
-async function putBlock(url: URL, chunk: Blob, signal?: AbortSignal): Promise<void> {
+async function putBlock(connection: AzureBlobConnection, url: URL, chunk: Blob, signal?: AbortSignal): Promise<void> {
   stopIfCancelled(signal);
-  const headers = { 'Content-Type': chunk.type || 'application/octet-stream', 'x-ms-version': '2023-11-03' };
+  const headers = {
+    ...await authorizationHeaders(connection),
+    'Content-Type': chunk.type || 'application/octet-stream', 'x-ms-version': '2023-11-03',
+  };
   let response: Response;
   try {
     if (isNativeApp()) {
@@ -254,7 +350,7 @@ async function putBlock(url: URL, chunk: Blob, signal?: AbortSignal): Promise<vo
     throw new CloudStorageError('Could not send this file to Azure Blob Storage. Check the connection and try again.', { cause: e });
   }
   stopIfCancelled(signal);
-  if (!response.ok) throw responseError(response.status);
+  if (!response.ok) throw responseError(response.status, connection);
 }
 
 /**
@@ -283,7 +379,7 @@ export async function uploadAzureBlob(
     const blockUrl = new URL(target);
     blockUrl.searchParams.set('comp', 'block');
     blockUrl.searchParams.set('blockid', id);
-    await putBlock(blockUrl, chunk, options.signal);
+    await putBlock(connection, blockUrl, chunk, options.signal);
     uploaded += chunk.size;
     options.onProgress?.({ uploaded, total: blob.size, block: index + 1, blocks });
   }
@@ -295,6 +391,7 @@ export async function uploadAzureBlob(
   const response = await request(commitUrl, {
     method: 'PUT',
     headers: {
+      ...await authorizationHeaders(connection),
       'Content-Type': 'application/xml',
       'x-ms-blob-content-type': blob.type || 'application/octet-stream',
       'x-ms-version': '2023-11-03',
@@ -302,6 +399,6 @@ export async function uploadAzureBlob(
     body,
     signal: options.signal,
   });
-  if (!response.ok) throw responseError(response.status);
+  if (!response.ok) throw responseError(response.status, connection);
   return { blobName: name, size: blob.size };
 }

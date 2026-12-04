@@ -166,6 +166,12 @@ The Android app also includes Capacitor's Android runtime (`@capacitor/android`,
 in the table) and the AndroidX libraries AppCompat, CoordinatorLayout and Core
 SplashScreen, which are under the Apache License 2.0.
 
+Microsoft storage sign-in in the Android app uses **AppAuth for Android**
+(`net.openid:appauth` 0.11.1), copyright 2015 The AppAuth for Android Authors, under the
+Apache License 2.0 (text below). Source:
+<https://github.com/openid/AppAuth-Android/tree/0.11.1>. It also includes AndroidX
+Browser, under the Apache License 2.0, for system-browser authorization.
+
 ## License texts
 
 ### GNU Lesser General Public License 2.1

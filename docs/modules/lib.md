@@ -21,7 +21,7 @@ describes how those contracts cooperate.
 | --- | --- | --- |
 | Timeline domain helpers | `defaults.ts`, `layout.ts`, `clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
 | Persistence | `db.ts`, `backup.ts`, `backupStore.ts`, `backupReminder.ts`, `build.ts` | IndexedDB schema, backup container, merge restore, live preference adapter and update reminders |
-| Cloud storage | `cloudStorage.ts` | Validate a limited Azure container SAS, manage opt-in storage lifetime and upload block blobs with cancellation/progress |
+| Cloud storage | `cloudStorage.ts`, `azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime and upload block blobs with cancellation/progress |
 | Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
 | Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
@@ -62,9 +62,14 @@ describes how those contracts cooperate.
 - **`backupStore.ts`** — `appStore`, the production `BackupStore` bridge from
   abstract backup operations to IndexedDB and localStorage, with immediate
   application of restored theme/look preferences.
-- **`cloudStorage.ts`** — `AzureBlobConnection`, container-SAS validation,
-  session/device credential lifetime, connection testing and cancellable
-  block-blob uploads; the URL is excluded from the backup settings whitelist.
+- **`cloudStorage.ts`** — `AzureBlobConnection` discriminates Microsoft and SAS
+  connections; validates container URLs, tests access and uploads cancellable
+  block blobs. Microsoft sessions are memory-only; remembered setup details and
+  SAS credentials are excluded from the backup settings whitelist.
+- **`azureIdentity.ts`** — Android identity bridge. `ReelForgeIdentityPlugin`
+  uses AppAuth's browser authorization-code/PKCE flow, keeps refresh tokens in
+  native memory and supplies a fresh access token for verification, each upload
+  block and commit. Disconnect cancels pending sign-in and clears native tokens.
 - **`backup.ts`** — `BACKUP_EXTENSION`, `BACKUP_MIME`, `SETTING_KEYS`,
   `BlobRef`, `BackupIndex`, `BackupStore`, `BackupSink`, `BlobSink`,
   `BackupProblem`/`BackupError`, `backupFileName`, `BackupOptions`,

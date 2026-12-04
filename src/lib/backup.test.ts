@@ -221,6 +221,7 @@ describe('writing a backup', () => {
     s.settings.set('rf-install-hint', '1');
     s.settings.set('something-else', 'x');
     s.settings.set(CLOUD_STORAGE_KEY, 'sensitive-sas-url');
+    s.settings.set('rf-microsoft-storage-settings', '{"tenantId":"tenant","clientId":"client","containerUrl":"https://example.com/container"}');
     const opened = await openBackup((await backUp(s)).blob);
     expect(Object.keys(opened.index.settings).sort()).toEqual(['rf-export', 'rf-theme']);
   });

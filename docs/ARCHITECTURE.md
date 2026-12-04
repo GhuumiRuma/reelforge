@@ -13,8 +13,9 @@ decoding, WebCodecs, WebGL2, Web Audio, IndexedDB, file access and workers. Capa
 adds Android-only file sharing, filesystem access and a native network path. There is
 no application server and the persisted project model never needs an account or
 upload service. A creator can optionally connect one Azure Blob container from
-Settings; direct uploads use that container's limited SAS only after an explicit
-button press.
+Settings; direct uploads use Android Microsoft delegated sign-in or a limited
+container SAS only after an explicit button press. Microsoft authorization and
+refresh use native AppAuth with browser-based PKCE, with tokens in memory only.
 
 The main architectural boundary is between:
 
