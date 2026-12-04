@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ReelForgeDownloadPlugin.class);
+        registerPlugin(ReelForgeIdentityPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

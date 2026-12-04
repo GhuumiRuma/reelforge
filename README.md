@@ -76,7 +76,8 @@ Saved pieces are the same clips as under **Clips** on the home screen, so you ca
 
 Tap **Settings** at the top of the home screen, then **Back up and restore**.
 
-- **Connect Azure Blob Storage:** under **Settings → Cloud storage**, paste a container SAS URL generated in Azure with Read, Create and Write permissions, test it, and choose whether ReelForge should remember it on this device. Use a short-lived URL for one container, never an account key. The SAS is kept outside ReelForge backups and can be removed with **Disconnect**.
+- **Connect Azure Blob Storage:** in the Android app, open **Settings → Cloud storage**, choose **Microsoft sign-in**, and enter your directory (tenant) ID, application (client) ID and container URL without a SAS. Your browser handles sign-in; ReelForge keeps tokens only in memory and refreshes access while running. **Remember connection details** saves only those IDs and the URL; sign in again after closing the app. See [Microsoft storage setup](#microsoft-storage-setup) below.
+- **Container SAS alternative:** the browser and Android app also accept a container SAS generated in Azure with Read, Create and Write permissions. Use a short-lived URL for one container, never an account key. Session/device persistence is opt-in; the SAS is excluded from backups. **Disconnect** clears the app's active Microsoft session or saved SAS, without signing your browser out of Microsoft.
 - **Save a backup** (**Download a backup** in a browser) writes one `.rfbackup` file with your projects and folders, the videos, photos and audio they use, your saved clips and your settings. The sheet shows how big it will be first, and with all your footage in it, it can be large. Turn off **Include videos, photos and clips** for a small file that has only your project layouts and settings.
 - **Upload a backup** writes that file directly to the connected Azure container in bounded pieces and shows progress. You can also choose **Upload files** in **Storage account** to send other finished files. Nothing uploads until you choose the upload action.
 - In the Android app the file is saved to `Documents/ReelForge`. Tap **Share a copy** to send it to Google Drive, email or anywhere else, and keep a copy off the phone: a backup that lives only on the phone is lost along with it. Sharing makes a temporary copy first, so it needs that much free space again, and the app deletes old temporary copies the next time you share.
@@ -84,6 +85,17 @@ Tap **Settings** at the top of the home screen, then **Back up and restore**.
 - After an update, the Android app asks **Back up now** if it holds projects or clips and you haven't made a backup in the last 7 days.
 
 A backup isn't encrypted, so anyone who can open a downloaded or uploaded copy can open your projects. Use a private Azure container and keep the SAS URL protected.
+
+### Microsoft storage setup
+
+Use an existing Microsoft Entra app registration in your storage account's tenant:
+
+1. Under **Authentication → Add a platform → Mobile and desktop applications**, add `io.github.monicariverawork.reelforge://oauth2redirect` for ReelForge and `io.github.monicariverawork.reelforge.experimental://oauth2redirect` for Experimental. These are native public-client redirects, not Web or SPA redirects; no client secret is needed.
+2. Under **API permissions**, add **Azure Storage → Delegated permissions → user_impersonation**. Grant consent if tenant policy requires it. Sign-in uses authorization code with S256 PKCE through Android's browser, via AppAuth; refresh tokens never cross into the WebView or get saved to disk.
+3. Assign **Storage Blob Data Contributor** to the signed-in user or their group at the container or account scope. Ordinary **Contributor** and roles assigned only to the service principal do not authorize delegated user access. New role assignments can take time to propagate.
+4. Enter the registration's tenant/client IDs and an existing `https://account.blob.core.windows.net/container` URL in ReelForge. The app verifies access before connecting. Uploads and backup uploads remain explicit actions and use the same connection.
+
+Microsoft sign-in currently supports the Android app and Azure public cloud. Browser users can still use the SAS option with Azure Blob service CORS configured. Disconnecting clears in-memory Microsoft tokens, not the browser's Microsoft cookies; the next sign-in offers account selection. Remembered connection details are not credentials and are excluded from backups, as are all cloud credentials.
 
 ## Privacy
 

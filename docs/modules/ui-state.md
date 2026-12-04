@@ -268,8 +268,10 @@ the stylesheet. `lookCss` has a deliberately small character/literal vocabulary
 because its serialized form can be read and applied by the pre-paint HTML path.
 `SettingsButton` opens `SettingsSheet` in a body portal and routes its Azure
 storage account, Appearance and Back up and restore rows into their sheets.
-`StorageAccountSheet` tests a container SAS, lets the creator choose session or
-device persistence, and uploads selected files sequentially. `BackupSheet` uses
+`StorageAccountSheet` offers Microsoft sign-in on Android and a container SAS
+alternative. Microsoft setup details may be remembered, but refresh tokens stay
+in native memory and access tokens are memory-only; SAS storage is session/device opt-in. The sheet verifies access
+and uploads selected files sequentially. `BackupSheet` uses
 the same connection for explicit backup uploads. The appearance miniature and
 style tiles call the same derivation functions as the live page. `CanvasSheet` is
 a separate editor canvas/background control and should not be confused with app
