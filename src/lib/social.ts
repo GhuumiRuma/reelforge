@@ -388,6 +388,14 @@ export interface SocialDownload {
   author: string;
 }
 
+/** A resolved public post whose direct candidate URLs can be handed to Android DownloadManager. */
+export interface PreparedSocialDownload {
+  title: string;
+  author: string;
+  videoUrls: string[];
+  headers: Record<string, string>;
+}
+
 /** Range-request chunk size used to balance progress granularity and mobile request overhead. */
 const CHUNK = 8 * 1024 * 1024;
 
@@ -399,9 +407,8 @@ const CHUNK = 8 * 1024 * 1024;
  * candidates, and a terminal `SocialError` reports the best last HTTP status or connection hint.
  */
 export async function downloadSocial(link: SocialLink, net: SocialNet, o: SocialDownloadOptions = {}): Promise<SocialDownload> {
+  const post = await prepareSocialDownload(link, net, o);
   const name = SITE_NAMES[link.site];
-  o.onProgress?.(null, `Opening the ${name} post`);
-  const post = link.site === 'tiktok' ? await resolveTikTok(link, net, o.signal, o.maxHeight) : await resolveInstagram(link, net, o.signal);
   let lastStatus = 0;
   for (const url of post.videoUrls) {
     if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
@@ -417,6 +424,17 @@ export async function downloadSocial(link: SocialLink, net: SocialNet, o: Social
   throw new SocialError(
     lastStatus ? `${name} refused the download (${lastStatus}). Try again in a minute.` : `Couldn’t download the video from ${name}. Check your connection and try again.`,
   );
+}
+
+/** Resolves a TikTok or Instagram post to direct URLs without transferring its video. */
+export async function prepareSocialDownload(
+  link: SocialLink,
+  net: SocialNet,
+  o: SocialDownloadOptions = {},
+): Promise<PreparedSocialDownload> {
+  const name = SITE_NAMES[link.site];
+  o.onProgress?.(null, `Opening the ${name} post`);
+  return link.site === 'tiktok' ? await resolveTikTok(link, net, o.signal, o.maxHeight) : await resolveInstagram(link, net, o.signal);
 }
 
 /** Downloads a file in pieces so progress can be shown; null when the host sent nothing usable. */

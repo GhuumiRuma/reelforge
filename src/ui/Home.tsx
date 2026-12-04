@@ -19,6 +19,7 @@ import { useApp } from '../state/app';
 import { toast } from '../state/store';
 import { setPendingImport } from './actions';
 import { BackupSheet } from './BackupSheet';
+import { BackgroundDownloadNotice } from './BackgroundDownloadNotice';
 import { ClipsLibrary } from './Clips';
 import { Progress, Segmented } from './common';
 import { confirmDialog, menuDialog, promptDialog } from './dialog';
@@ -134,6 +135,7 @@ export function Home() {
       </header>
 
       <UpdateNotice />
+      <BackgroundDownloadNotice />
       {remind && (
         <BackupReminder
           onOpen={() => {

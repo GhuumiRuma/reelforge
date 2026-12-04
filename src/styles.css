@@ -1803,6 +1803,13 @@ select.input {
   font-size: 13px;
 }
 
+.notice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .empty {
   display: flex;
   flex-direction: column;

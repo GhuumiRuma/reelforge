@@ -1,5 +1,6 @@
 package io.github.monicariverawork.reelforge;
 
+import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 
 /**
@@ -8,4 +9,10 @@ import com.getcapacitor.BridgeActivity;
  * ReelForge has no native editing screen today: plugins, lifecycle and the JavaScript
  * bridge are configured by Capacitor, while React owns routing and application state.
  */
-public class MainActivity extends BridgeActivity {}
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(ReelForgeDownloadPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}

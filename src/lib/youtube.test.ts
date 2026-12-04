@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadYouTube } from './youtube';
+import { downloadYouTube, prepareYouTubeDownload } from './youtube';
 
 const SIZE = 3000;
 
@@ -72,6 +72,20 @@ describe('downloading from YouTube', () => {
     const got = await downloadYouTube('abcdefghijk', options);
     expect(got.title).toBe('From kids');
     expect([got.video?.size, got.audio?.size]).toEqual([SIZE, SIZE]);
+  });
+
+  it('prepares direct streams for the system downloader without transferring the full files', async () => {
+    yt.answers.VISIONOS = playable('native');
+    const got = await prepareYouTubeDownload('abcdefghijk', options);
+    expect(got).toMatchObject({
+      video: { url: 'https://gv.example/native/video?expire=1', mime: 'video/mp4', bytes: SIZE },
+      audio: { url: 'https://gv.example/native/audio?expire=1', mime: 'audio/mp4', bytes: SIZE },
+      title: 'From native',
+      channel: 'Channel',
+      duration: 60,
+    });
+    expect(yt.requests).toHaveLength(4);
+    expect(yt.requests).not.toContain(`/native/video 0-${SIZE - 1}`);
   });
 
   it('skips streams YouTube cuts off after the start without downloading them', async () => {
