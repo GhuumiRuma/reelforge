@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { nativeFetch, nativeShare } from './native';
+import { nativeFetch, nativePut, nativeShare } from './native';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -10,7 +10,7 @@ const fake = vi.hoisted(() => ({
   files: [] as { name: string; type: 'file' | 'directory'; mtime: number }[],
   listFails: false,
   deleteFails: false,
-  requests: [] as { url: string; headers: Record<string, string> }[],
+  requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string }[],
   reply: null as null | { status: number; headers: Record<string, string>; data: unknown },
 }));
 
@@ -117,5 +117,19 @@ describe('fetching through the phone’s own networking', () => {
     expect(await read({ status: 200, headers: { 'content-type': 'application/json' }, data: { ok: true } })).toEqual([200, '{"ok":true}']);
     expect(await read({ status: 403, headers: { 'Content-Type': 'text/plain' }, data: 'Forbidden' })).toEqual([403, 'Forbidden']);
     expect(await read({ status: 206, headers: { 'Content-Type': 'video/mp4' }, data: btoa('mp4 bytes') })).toEqual([206, 'mp4 bytes']);
+  });
+
+  it('base64-encodes bounded binary uploads for the native bridge', async () => {
+    fake.reply = { status: 201, headers: {}, data: '' };
+    await nativePut('https://account.blob.core.windows.net/container/file?sig=token', new Blob([new Uint8Array([0, 255, 16])]), {
+      headers: { 'Content-Type': 'video/mp4' },
+    });
+
+    expect(fake.requests.at(-1)).toMatchObject({
+      method: 'PUT',
+      headers: { 'content-type': 'video/mp4' },
+      data: 'AP8Q',
+      dataType: 'file',
+    });
   });
 });

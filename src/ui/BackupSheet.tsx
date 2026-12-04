@@ -1,10 +1,10 @@
 /**
  * Backup/restore state machine. Long operations report through one cancellable job,
  * retain partially completed restore results, and keep close disabled until abort
- * cleanup or the operation settles; native and browser save/share paths diverge only
- * after a valid backup blob has been assembled.
+ * cleanup or the operation settles; local save/share and connected-storage upload
+ * paths diverge only after a valid backup blob has been assembled.
  */
-import { ArchiveRestore, DatabaseBackup, FolderOpen, Share } from 'lucide-react';
+import { ArchiveRestore, CloudUpload, DatabaseBackup, FolderOpen, Share } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BACKUP_EXTENSION,
@@ -24,6 +24,7 @@ import {
 import { markBackedUp, readLastBackup } from '../lib/backupReminder';
 import { appStore } from '../lib/backupStore';
 import { BUILD_ID } from '../lib/build';
+import { readCloudConnection, uploadAzureBlob } from '../lib/cloudStorage';
 import { acquireWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import { ago, downloadBlob, formatBytes, isNativeApp } from '../lib/util';
@@ -32,7 +33,7 @@ import { Progress, Sheet, Toggle } from './common';
 type Job = 'backup' | 'check' | 'restore' | 'share';
 
 const BUSY: Record<Job, string> = {
-  backup: 'Your backup is still saving — tap Cancel to stop',
+  backup: 'Your backup is still saving or uploading — tap Cancel to stop',
   check: 'Still checking the file — tap Cancel to stop',
   restore: 'Your backup is still being restored — tap Cancel to stop',
   share: 'Still getting your backup ready — tap Cancel to stop',
@@ -43,13 +44,14 @@ interface Saved {
   summary: BackupSummary;
   blob: Blob;
   name: string;
-  /** where it was written on the phone; null for a download, or a backup that was only shared */
+  /** local path or cloud destination; null for a download, or a backup that was only shared */
   where: string | null;
   shared: boolean;
+  uploaded: boolean;
 }
 
 type Retry =
-  | { kind: 'backup' }
+  | { kind: 'backup'; destination: 'local' | 'cloud' }
   | { kind: 'pick' }
   | { kind: 'restore'; opened: OpenedBackup; name: string }
   | { kind: 'share'; saved: Saved };
@@ -94,7 +96,7 @@ function titleOf(v: View): string {
     case 'preview':
       return 'Restore a backup';
     case 'saved':
-      return v.saved.where ? 'Backup saved' : v.saved.shared ? 'Backup shared' : 'Backup downloaded';
+      return v.saved.uploaded ? 'Backup uploaded' : v.saved.where ? 'Backup saved' : v.saved.shared ? 'Backup shared' : 'Backup downloaded';
     case 'restored':
       return v.summary ? 'Restore finished' : 'Restore stopped';
     default:
@@ -144,12 +146,13 @@ interface Props {
 }
 
 /**
- * Drives estimate, save, share, file-check, and restore branches from one View
+ * Drives estimate, save/upload, share, file-check, and restore branches from one View
  * discriminant. Callbacks inform Home that its project/clip lists or backup reminder
  * may need to refresh, even after a partial or cancelled restore.
  */
 export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
   const native = isNativeApp();
+  const cloud = readCloudConnection();
   const [view, setView] = useState<View>({ kind: 'home' });
   const [withFiles, setWithFiles] = useState(true);
   const [estimate, setEstimate] = useState<BackupEstimate | 'unreadable' | null>(null);
@@ -237,7 +240,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
    * downloads it by platform, and retains the blob as a share fallback on native save
    * failure.
    */
-  const saveBackup = () =>
+  const saveBackup = (destination: 'local' | 'cloud') =>
     run('backup', 'Reading your projects…', async ({ signal, show }) => {
       const files = withFiles;
       let built: { summary: BackupSummary; blob: Blob; name: string } | null = null;
@@ -248,7 +251,18 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         const name = backupFileName(files);
         built = { summary, blob, name };
         let where: string | null = null;
-        if (native) {
+        let uploaded = false;
+        if (destination === 'cloud') {
+          if (!cloud) throw new Error('Connect a storage account in Settings before uploading a backup.');
+          show(0, 'Uploading to Azure…');
+          const result = await uploadAzureBlob(cloud, blob, name, {
+            folder: 'backups',
+            signal,
+            onProgress: ({ uploaded, total }) => show(total ? uploaded / total : null),
+          });
+          where = `${cloud.account}/${cloud.container}/${result.blobName}`;
+          uploaded = true;
+        } else if (native) {
           const { nativeSave } = await import('../lib/native');
           show(0, 'Saving to your phone…');
           where = await nativeSave(blob, name, { signal, onProgress: (n) => show(blob.size ? n / blob.size : 1) });
@@ -257,17 +271,17 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         }
         markDone();
         haptic('medium');
-        return { kind: 'saved', saved: { ...built, where, shared: false } };
+        return { kind: 'saved', saved: { ...built, where, shared: false, uploaded } };
       } catch (e) {
         if (isAbort(e)) return { kind: 'home' };
         console.error(e);
         return {
           kind: 'error',
-          title: 'Couldn’t save the backup',
+          title: destination === 'cloud' ? 'Couldn’t upload the backup' : 'Couldn’t save the backup',
           message: describe(e),
-          retry: { kind: 'backup' },
+          retry: { kind: 'backup', destination },
           // The backup itself was fine: sharing doesn't need a place to save it.
-          shareInstead: native && built ? { ...built, where: null, shared: false } : null,
+          shareInstead: native && built ? { ...built, where: null, shared: false, uploaded: false } : null,
         };
       }
     });
@@ -339,7 +353,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
 
   /** Replays the exact saved-backup or parsed-archive branch represented by an error. */
   const retry = (r: Retry) => {
-    if (r.kind === 'backup') saveBackup();
+    if (r.kind === 'backup') saveBackup(r.destination);
     else if (r.kind === 'pick') choose();
     else if (r.kind === 'restore') restore(r.opened, r.name);
     else share(r.saved);
@@ -401,11 +415,15 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
     const { summary } = saved;
     body = (
       <>
-        <p className="note">{saved.where ?? (native ? saved.name : `Look for ${saved.name} in your browser’s downloads.`)}</p>
+        <p className="note">
+          {saved.uploaded
+            ? `Uploaded to Azure Blob Storage: ${saved.where}`
+            : saved.where ?? (native ? saved.name : `Look for ${saved.name} in your browser’s downloads.`)}
+        </p>
         <Rows rows={backupRows(summary, summary.files, formatBytes(summary.bytes))} />
         <MissingNote n={summary.missing} />
         <p className="note">Keep a copy somewhere safe, like Google Drive or your computer. A backup that lives only on this phone is lost along with the phone.</p>
-        {native && (
+        {native && !saved.uploaded && (
           <button className="primary-btn block" onClick={() => share(saved)}>
             <Share size={20} aria-hidden />
             {saved.shared ? 'Share again' : 'Share a copy'}
@@ -517,10 +535,23 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
             <MissingNote n={estimate.missing} />
           </>
         )}
-        <button className="primary-btn block" disabled={empty} onClick={saveBackup}>
-          <DatabaseBackup size={20} aria-hidden />
-          {native ? 'Save a backup' : 'Download a backup'}
-        </button>
+        {cloud ? (
+          <>
+            <button className="primary-btn block" disabled={empty} onClick={() => saveBackup('cloud')}>
+              <CloudUpload size={20} aria-hidden />
+              Upload a backup
+            </button>
+            <button className="secondary-btn block" disabled={empty} onClick={() => saveBackup('local')}>
+              <DatabaseBackup size={20} aria-hidden />
+              {native ? 'Also save on this device' : 'Also download a copy'}
+            </button>
+          </>
+        ) : (
+          <button className="primary-btn block" disabled={empty} onClick={() => saveBackup('local')}>
+            <DatabaseBackup size={20} aria-hidden />
+            {native ? 'Save a backup' : 'Download a backup'}
+          </button>
+        )}
         <button className="secondary-btn block" onClick={choose}>
           <FolderOpen size={20} aria-hidden />
           Restore from a backup

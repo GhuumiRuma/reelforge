@@ -1337,6 +1337,326 @@ select.input {
   gap: 2px;
 }
 
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.settings-storage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border-radius: calc(14px * var(--rs));
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+
+.settings-storage-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-storage-icon,
+.settings-row-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.settings-storage-copy,
+.settings-row-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-storage-copy b,
+.settings-storage-copy small,
+.settings-row-copy b,
+.settings-row-copy small {
+  display: block;
+}
+
+.settings-storage-copy b,
+.settings-row-copy b {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-storage-copy small,
+.settings-row-copy small {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.settings-storage-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.settings-storage-state svg {
+  color: var(--accent);
+}
+
+.settings-storage-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dim);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-storage .progress {
+  height: 4px;
+}
+
+.settings-storage .secondary-btn {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.settings-list {
+  overflow: hidden;
+  border-radius: calc(14px * var(--rs));
+  border: 1px solid var(--line);
+}
+
+.storage-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.storage-provider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.storage-provider b,
+.storage-provider small,
+.storage-connected b,
+.storage-connected p,
+.storage-connected small {
+  display: block;
+}
+
+.storage-provider b,
+.storage-connected b {
+  font-size: 16px;
+}
+
+.storage-provider small,
+.storage-connected small {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.storage-help {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--dim);
+  line-height: 1.45;
+}
+
+.storage-help b {
+  color: var(--text);
+}
+
+.storage-help details {
+  padding-top: 4px;
+}
+
+.storage-help summary {
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.storage-help code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--raised-2);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.storage-connected {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: calc(14px * var(--rs));
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+
+.storage-connected > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.storage-connected p {
+  margin-top: 2px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.storage-connected-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised-2);
+  color: var(--accent);
+}
+
+.connection-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding-top: 3px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.connection-state svg {
+  color: var(--accent);
+}
+
+.storage-upload-state {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.storage-upload-state > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.storage-upload-state b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.storage-upload-state span {
+  flex: none;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-upload-state .progress {
+  height: 4px;
+}
+
+.upload-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.upload-results p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dim);
+}
+
+.upload-results p span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-results p svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.upload-results small {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-row {
+  width: 100%;
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--panel);
+  text-align: left;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--line);
+}
+
+.settings-row:focus-visible {
+  outline-offset: -3px;
+}
+
+.settings-row:active {
+  background: var(--raised);
+}
+
+.settings-row > svg {
+  flex: none;
+  color: var(--dim);
+}
+
+@media (hover: hover) {
+  .settings-row:hover {
+    background: var(--raised);
+  }
+}
+
 .brand {
   display: flex;
   align-items: center;

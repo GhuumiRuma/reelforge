@@ -21,6 +21,7 @@ describes how those contracts cooperate.
 | --- | --- | --- |
 | Timeline domain helpers | `defaults.ts`, `layout.ts`, `clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
 | Persistence | `db.ts`, `backup.ts`, `backupStore.ts`, `backupReminder.ts`, `build.ts` | IndexedDB schema, backup container, merge restore, live preference adapter and update reminders |
+| Cloud storage | `cloudStorage.ts` | Validate a limited Azure container SAS, manage opt-in storage lifetime and upload block blobs with cancellation/progress |
 | Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
 | Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
@@ -61,6 +62,9 @@ describes how those contracts cooperate.
 - **`backupStore.ts`** — `appStore`, the production `BackupStore` bridge from
   abstract backup operations to IndexedDB and localStorage, with immediate
   application of restored theme/look preferences.
+- **`cloudStorage.ts`** — `AzureBlobConnection`, container-SAS validation,
+  session/device credential lifetime, connection testing and cancellable
+  block-blob uploads; the URL is excluded from the backup settings whitelist.
 - **`backup.ts`** — `BACKUP_EXTENSION`, `BACKUP_MIME`, `SETTING_KEYS`,
   `BlobRef`, `BackupIndex`, `BackupStore`, `BackupSink`, `BlobSink`,
   `BackupProblem`/`BackupError`, `backupFileName`, `BackupOptions`,
@@ -110,7 +114,7 @@ describes how those contracts cooperate.
   stack over browser history so the top sheet consumes Android/iOS back.
 - **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`.
-- **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `anyFetch`,
+- **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
   `nativeNet`, `WriteOptions`, `nativeShare`, `nativeSave`.
 - **`haptics.ts`** — `haptic`, using Vibration on Android and a hidden native
   switch compatibility path on iOS.
@@ -272,6 +276,8 @@ should be treated as sensitive.
   response as a standards `Response`, honors abort checks around the native
   request and handles Capacitor's inconsistent base64/text/JSON return forms.
   It is used for external download requests, not for ReelForge persistence.
+- `nativePut` sends bounded, base64-encoded file blocks with Capacitor's
+  `dataType: file` mode so Azure receives binary bytes rather than UTF-8 text.
 - `nativeNet` supplies text and binary requests for `social.ts`; the Android
   cookie manager retains cookies between calls so the public-site pages behave
   like a browser session.

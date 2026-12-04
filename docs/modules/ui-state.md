@@ -17,12 +17,13 @@ App
 └─ DialogHost               (promise-based global dialogs)
 
 Home
-├─ header: ExperimentalButton? + backup + ThemeButton
+├─ header: ExperimentalButton? + SettingsButton
 ├─ update, backup-reminder, install, and codec notices
 ├─ project/clip actions
 ├─ Projects: ProjectRow + canvas Cover
 ├─ Clips: ClipsLibrary
-└─ BackupSheet?
+├─ BackupSheet?             (update reminder)
+└─ SettingsButton > SettingsSheet > StorageAccountSheet | AppearanceSheet | BackupSheet
 
 Studio
 ├─ source search or local-file selection
@@ -265,10 +266,14 @@ other styles request AA.
 `themeTokens` and `sharedTokens` emit overrides only when a value differs from
 the stylesheet. `lookCss` has a deliberately small character/literal vocabulary
 because its serialized form can be read and applied by the pre-paint HTML path.
-`ThemeButton` opens `AppearanceSheet` in a body portal. Its token-driven miniature
-and style tiles call the same derivation functions as the live page. `CanvasSheet`
-is a separate editor canvas/background control and should not be confused with
-app appearance.
+`SettingsButton` opens `SettingsSheet` in a body portal and routes its Azure
+storage account, Appearance and Back up and restore rows into their sheets.
+`StorageAccountSheet` tests a container SAS, lets the creator choose session or
+device persistence, and uploads selected files sequentially. `BackupSheet` uses
+the same connection for explicit backup uploads. The appearance miniature and
+style tiles call the same derivation functions as the live page. `CanvasSheet` is
+a separate editor canvas/background control and should not be confused with app
+appearance.
 
 `timelineTheme.ts` converts the same `Look` into canvas-only colors, deriving grip,
 surface, transition-marker, and drop colors while caching by all appearance
@@ -329,9 +334,10 @@ inputs. Corner scale applies to larger radii in both CSS and canvas.
 | `ui/actions.ts` | import/insert, selection-edit, audio/pose/keyframe, freeze/replace/library/save commands |
 | `ui/Clips.tsx` | `ClipsLibrary`, folder/search/filter management, clip preview/share/save/new-project actions |
 | `ui/BackupSheet.tsx` | `BackupSheet`, cancellable save/check/share/restore state machine |
+| `ui/StorageAccountSheet.tsx` | `StorageAccountSheet`, Azure container connection and explicit file uploads |
 | `ui/AppearanceSheet.tsx` | `AppearanceSheet`, style/accent/corner previews and controls |
 | `ui/BackgroundRemovalControls.tsx` | controlled color/subject cutout settings and model progress |
-| `ui/ThemeButton.tsx` | header button and body-portal appearance sheet |
+| `ui/SettingsButton.tsx` | header settings entry point, storage status, and body-portal settings flows |
 | `ui/common.tsx` | `useSelected`, `updateItem`, `Sheet`, `Slider`, segmented/swatch/toggle/progress controls, preference persistence |
 | `ui/dialog.tsx` | `confirmDialog`, `promptDialog`, `menuDialog`, `DialogHost` |
 | `ui/timelineTheme.ts` | canvas palette and contrast/corner derivation |

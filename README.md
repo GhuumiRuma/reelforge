@@ -1,6 +1,6 @@
 # ReelForge
 
-A full video editor for content creators that runs on your phone. Edit, caption and export without an account, uploads, watermark or subscription. Everything, including speech-to-text and video encoding, happens on the device.
+A full video editor for content creators that runs on your phone. Edit, caption and export without an account, automatic uploads, watermark or subscription. Everything, including speech-to-text and video encoding, happens on the device.
 
 **Open it:** https://ghuumiruma.github.io/reelforge/
 
@@ -31,7 +31,7 @@ If Android says **App not installed** because the app **conflicts with an existi
 - **Layers:** picture-in-picture overlays, text and audio tracks.
 - **Export:** MP4 at up to 4K and 60 fps with a size estimate, then share straight to TikTok, Instagram or YouTube. You can also save a single frame as a thumbnail.
 - **Safety net:** unlimited undo and redo, and autosave of every project to the device.
-- **Make it yours:** the app follows your phone's light or dark setting and uses a pink accent until you change it. Tap the **Appearance** button at the top of the home screen to choose:
+- **Make it yours:** the app follows your phone's light or dark setting and uses a pink accent until you change it. Tap **Settings** at the top of the home screen, then **Appearance** to choose:
   - **Mode:** System default, Light or Dark.
   - **Style:** Standard (the original look), Pure (true black and neutral grays), Warm (soft, paper-like tones), Slate (cool blue-gray) or High contrast (the strongest text and clear borders).
   - **Accent color:** one of 15 swatches (Pink, Red, Orange, Amber, Lime, Green, Mint, Teal, Sky, Blue, Indigo, Violet, Magenta, Copper or Graphite), or any color of your own with the color picker. Where a color would make text hard to read, it is adjusted a little for you.
@@ -74,18 +74,20 @@ Saved pieces are the same clips as under **Clips** on the home screen, so you ca
 
 ## Back up and restore
 
-Tap **Back up and restore** at the top of the home screen, next to Appearance.
+Tap **Settings** at the top of the home screen, then **Back up and restore**.
 
+- **Connect Azure Blob Storage:** under **Settings → Cloud storage**, paste a container SAS URL generated in Azure with Read, Create and Write permissions, test it, and choose whether ReelForge should remember it on this device. Use a short-lived URL for one container, never an account key. The SAS is kept outside ReelForge backups and can be removed with **Disconnect**.
 - **Save a backup** (**Download a backup** in a browser) writes one `.rfbackup` file with your projects and folders, the videos, photos and audio they use, your saved clips and your settings. The sheet shows how big it will be first, and with all your footage in it, it can be large. Turn off **Include videos, photos and clips** for a small file that has only your project layouts and settings.
+- **Upload a backup** writes that file directly to the connected Azure container in bounded pieces and shows progress. You can also choose **Upload files** in **Storage account** to send other finished files. Nothing uploads until you choose the upload action.
 - In the Android app the file is saved to `Documents/ReelForge`. Tap **Share a copy** to send it to Google Drive, email or anywhere else, and keep a copy off the phone: a backup that lives only on the phone is lost along with it. Sharing makes a temporary copy first, so it needs that much free space again, and the app deletes old temporary copies the next time you share.
 - **Restore from a backup** shows what is in the file before it changes anything. A restore only adds: nothing already in the app is deleted, a project is replaced only when the backup's copy is newer, and a setting is filled in only when it is missing. Restoring the same file again changes nothing.
 - After an update, the Android app asks **Back up now** if it holds projects or clips and you haven't made a backup in the last 7 days.
 
-A backup is never uploaded. It isn't encrypted either, so anyone who has the file can open your projects.
+A backup isn't encrypted, so anyone who can open a downloaded or uploaded copy can open your projects. Use a private Azure container and keep the SAS URL protected.
 
 ## Privacy
 
-Projects, clips and media are stored in your browser's storage on this device and are never uploaded. The automatic cutout and caption models may download their weights, but neither receives nor sends your media. Clearing the site's data or uninstalling the app deletes your local data, so save finished videos to your camera roll and [make a backup](#back-up-and-restore) of anything you want to keep.
+Projects, clips and media start in your browser's storage on this device. Saving or downloading creates another local copy; they are sent to an external service only when you explicitly share a file or upload through a connected Azure container. The automatic cutout and caption models may download their weights, but neither processing feature receives or sends your media. Clearing the site's data or uninstalling the app deletes local data, so save finished videos to your camera roll and [make a backup](#back-up-and-restore) of anything you want to keep.
 
 ## Browser support
 
