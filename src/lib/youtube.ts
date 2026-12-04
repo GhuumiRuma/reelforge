@@ -183,6 +183,22 @@ export interface Downloaded {
   duration: number;
 }
 
+/** One resolved direct stream; Android can hand this URL to DownloadManager without the WebView. */
+export interface PreparedYouTubeStream {
+  url: string;
+  mime: string;
+  bytes?: number;
+}
+
+/** Fully resolved YouTube streams and metadata, ready for either WebView or system downloading. */
+export interface PreparedYouTubeDownload {
+  video: PreparedYouTubeStream | null;
+  audio: PreparedYouTubeStream | null;
+  title: string;
+  channel: string;
+  duration: number;
+}
+
 /** Formats chosen for a download and whether the returned video is already muxed with sound. */
 interface Pick {
   video: FormatT | null;
@@ -277,7 +293,11 @@ async function fetchStream(url: string, total: number | undefined, mime: string,
  * be returned separately for the caller to mux; errors preserve the most useful bot-check,
  * download refusal, or playability reason. Cancellation propagates without trying later clients.
  */
-export async function downloadYouTube(id: string, o: DownloadOptions): Promise<Downloaded> {
+async function prepareYouTube<T>(
+  id: string,
+  o: DownloadOptions,
+  finish: (prepared: PreparedYouTubeDownload, label: string) => Promise<T>,
+): Promise<T> {
   const yt = await innertube();
   // Why it failed, most useful first: YouTube's bot check, then the first client that offered the video
   // but couldn't download it, then the first reason a client gave for not playing it. (A client that
@@ -314,22 +334,23 @@ export async function downloadYouTube(id: string, o: DownloadOptions): Promise<D
         continue;
       }
 
-      const vLen = pick.video?.content_length;
-      const aLen = pick.audio?.content_length;
-      const total = (vLen ?? 0) + (aLen ?? 0);
-      let base = 0;
-      const step = (label: string) => (got: number) => o.onProgress?.(total ? Math.min(1, (base + got) / total) : 0, label);
       const label = o.kind === 'audio' ? 'Downloading sound' : `Downloading ${pick.video?.quality_label ?? 'video'}`;
-      const video = vUrl && pick.video ? await fetchStream(vUrl, vLen, pick.video.mime_type, o, step(label)) : null;
-      base += vLen ?? 0;
-      const audio = aUrl && pick.audio ? await fetchStream(aUrl, aLen, pick.audio.mime_type, o, step(label)) : null;
-      return {
-        video,
-        audio,
-        title: info.basic_info.title ?? 'YouTube video',
-        channel: info.basic_info.author ?? '',
-        duration: info.basic_info.duration ?? 0,
-      };
+      return await finish(
+        {
+          video:
+            vUrl && pick.video
+              ? { url: vUrl, mime: pick.video.mime_type.split(';')[0], bytes: pick.video.content_length }
+              : null,
+          audio:
+            aUrl && pick.audio
+              ? { url: aUrl, mime: pick.audio.mime_type.split(';')[0], bytes: pick.audio.content_length }
+              : null,
+          title: info.basic_info.title ?? 'YouTube video',
+          channel: info.basic_info.author ?? '',
+          duration: info.basic_info.duration ?? 0,
+        },
+        label,
+      );
     } catch (e) {
       if (o.signal?.aborted || (e as Error)?.name === 'AbortError') throw e;
       console.warn(`YouTube client ${client} failed`, e);
@@ -345,6 +366,43 @@ export async function downloadYouTube(id: string, o: DownloadOptions): Promise<D
     failed ??
     new YouTubeError(reason || 'Couldn’t download this video from YouTube. It may be private, age-restricted, or YouTube changed something.')
   );
+}
+
+/**
+ * Resolves and probes a downloadable YouTube stream without transferring the file.
+ *
+ * Android uses the returned signed URL with DownloadManager. The same client fallback and refusal
+ * probes as foreground downloads run before control leaves the WebView.
+ */
+export function prepareYouTubeDownload(id: string, o: DownloadOptions): Promise<PreparedYouTubeDownload> {
+  return prepareYouTube(id, o, async (prepared) => prepared);
+}
+
+/**
+ * Downloads a YouTube video in the WebView, retaining the existing testable transfer implementation.
+ */
+export function downloadYouTube(id: string, o: DownloadOptions): Promise<Downloaded> {
+  return prepareYouTube(id, o, async (prepared, label) => {
+    const vLen = prepared.video?.bytes;
+    const aLen = prepared.audio?.bytes;
+    const total = (vLen ?? 0) + (aLen ?? 0);
+    let base = 0;
+    const step = (got: number) => o.onProgress?.(total ? Math.min(1, (base + got) / total) : 0, label);
+    const video = prepared.video
+      ? await fetchStream(prepared.video.url, prepared.video.bytes, prepared.video.mime, o, step)
+      : null;
+    base += vLen ?? 0;
+    const audio = prepared.audio
+      ? await fetchStream(prepared.audio.url, prepared.audio.bytes, prepared.audio.mime, o, step)
+      : null;
+    return {
+      video,
+      audio,
+      title: prepared.title,
+      channel: prepared.channel,
+      duration: prepared.duration,
+    };
+  });
 }
 
 /**

@@ -45,4 +45,12 @@ describe('Android data origin', () => {
     const manifest = read('android/app/src/main/AndroidManifest.xml');
     expect(manifest).toMatch(/<application[^>]*android:hasFragileUserData="true"/);
   });
+
+  it('registers system-owned downloads and their completion recovery', () => {
+    const manifest = read('android/app/src/main/AndroidManifest.xml');
+    const activity = read('android/app/src/main/java/io/github/monicariverawork/reelforge/MainActivity.java');
+    expect(manifest).toContain('android:name=".BackgroundDownloadReceiver"');
+    expect(manifest).toContain('android:name="android.permission.POST_NOTIFICATIONS"');
+    expect(activity).toContain('registerPlugin(ReelForgeDownloadPlugin.class)');
+  });
 });

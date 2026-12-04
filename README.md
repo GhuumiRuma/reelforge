@@ -48,7 +48,7 @@ To record a snippet, tap the video-camera button and allow camera and microphone
 1. **Find a video.** In the Android app, type in the search box to search YouTube, or paste a YouTube, TikTok or Instagram link. TikTok and Instagram videos download straight away (public posts only; for an Instagram carousel, the link's `img_index` picks the item, otherwise its first video). In any browser you can paste a YouTube link to watch it, paste a direct link to a video or audio file, or tap the folder button to open a file from your device.
 2. **Mark the clip.** Play the video and tap **Now** to set the start and end, or type the times. Tap **Play the clip** to check it.
 3. **Choose video or audio,** and pick a crop shape (9:16, 1:1, 4:5, 16:9 or free). Drag the box to move it; drag its corner to resize it.
-4. **YouTube videos** download first (Android app only): pick 360p, 720p or 1080p and tap **Download to crop and clip**. Your start and end stay marked.
+4. **YouTube videos** download first (Android app only): pick 360p, 720p or 1080p and tap **Download to crop and clip**. Android keeps the download running when ReelForge is in the background or closed; reopen Clip studio when the download-ready notification appears. Your start and end stay marked.
 5. **Choose Remove background** if needed: **Color** keys out green, blue or any picked color; **Auto** works best with a clearly separated person in portrait view. The automatic model downloads once, and the source file is never uploaded or changed.
 6. **Name it, pick a folder and tap Save.** Video clips are saved as MP4 and audio clips as .m4a (or .wav). Background-removal choices are restored when that clip is added to a ReelForge project.
 
@@ -144,7 +144,7 @@ Pushing to `main` deploys to GitHub Pages through `.github/workflows/deploy.yml`
 
 ### Android app
 
-The Android app wraps the same web app with [Capacitor](https://capacitorjs.com). Native networking lets it reach YouTube, which browsers block.
+The Android app wraps the same web app with [Capacitor](https://capacitorjs.com). Native networking lets it reach YouTube, which browsers block, and Android's system downloader keeps resolved video/audio transfers running when the WebView is closed.
 
 ```sh
 npm run build:android    # build the web app for the app and copy it into android/

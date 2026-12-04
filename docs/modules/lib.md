@@ -112,19 +112,24 @@ describes how those contracts cooperate.
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`.
 - **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `anyFetch`,
   `nativeNet`, `WriteOptions`, `nativeShare`, `nativeSave`.
+- **`backgroundDownload.ts`** — `BackgroundDownloadPlan`,
+  `BackgroundDownloadJob`, `startBackgroundDownload`,
+  `listBackgroundDownloads`, `readBackgroundDownload`,
+  `cancelBackgroundDownload`, `discardBackgroundDownload`. It hands resolved
+  Android media URLs to the system downloader and recovers durable files later.
 - **`haptics.ts`** — `haptic`, using Vibration on Android and a hidden native
   switch compatibility path on iOS.
 - **`route.ts`** — `Route`, `useRoute`, `openProject`, `openStudio`, `goHome`.
   Routing is hash based and uses `useSyncExternalStore`.
 - **`youtube.ts`** — `YtVideo`, `YouTubeError`, `canUseYouTubeApi`,
   `searchYouTube`, `DownloadOptions`, `Downloaded`, `downloadYouTube`,
-  `youTubeDetails`.
+  `PreparedYouTubeDownload`, `prepareYouTubeDownload`, `youTubeDetails`.
 - **`social.ts`** — `SocialSite`, `SITE_NAMES`, `SocialLink`, `SocialError`,
   `parseSocialLink`, `tikTokId`, `instagramShortcode`, `instagramMediaId`,
   `HttpRequest`, `HttpTextResponse`, `SocialNet`, `cookieFrom`, `SocialPost`,
   `parseTikTokPage`, `InstagramPageInfo`, `parseInstagramPage`,
   `parseInstagramMedia`, `SocialDownloadOptions`, `SocialDownload`,
-  `downloadSocial`.
+  `PreparedSocialDownload`, `prepareSocialDownload`, `downloadSocial`.
 - **`util.ts`** — `uid`, `clamp`, `lerp`, `easeInOut`, `easeOut`, `backOut`,
   `formatTime`, `formatClock`, `parseTime`, `formatDuration`, `formatBytes`,
   `ago`, `hexToRgb`, `rgba`, `debounce`, `isIOS`, `isAndroid`,
