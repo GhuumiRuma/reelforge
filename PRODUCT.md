@@ -16,7 +16,7 @@ ReelForge is a complete video editor for creators that installs from the browser
 
 ## Positioning
 
-Everything happens on the phone: editing, speech-to-text captions and encoding all run on-device. No account, no uploads, no watermark, no subscription. Media never leaves the device.
+Everything required to edit stays on the phone: speech-to-text captions, rendering and encoding all run on-device. No account or subscription is required, no upload happens automatically, and the app has no watermark. Media leaves the device through an OS share destination or an explicit upload to a storage account the creator connects.
 
 ## Operating Context
 
@@ -30,6 +30,7 @@ Everything happens on the phone: editing, speech-to-text captions and encoding a
 
 - Built as a PWA (React, WebCodecs via Mediabunny, WebGL2 compositing), hosted on GitHub Pages at `/reelforge/`.
 - Projects and media are stored in the browser's IndexedDB on the device; clearing site data deletes them.
+- Settings can connect one Azure Blob container with a limited, expiring container SAS URL. Connection validation, file uploads and backup uploads are explicit user actions; the SAS URL is never included in backups and uses session storage unless the creator chooses to remember it on the device.
 - Features still being tried live in the Experimental features section (`src/experimental/`). Only the separate ReelForge Experimental Android app contains them, and only the owner downloads it, from the admin section of the owner's website. The public website and APK never include them: their builds stop if experimental code would end up in them.
 - iOS Safari limits: no background export, memory ceilings on long or 4K exports, and some codecs depend on OS version.
 - Appearance reaches the app's own screens only. The app icon, the Android launcher and splash screen, the installed web app's frame and splash color (the PWA manifest) and the Android WebView's background before the page loads stay dark (`#0b0b0f`), and the Android status and navigation bar icons follow Light or Dark but not the Style or Accent. The iOS standalone status-bar strip and the Android bars have not been tested on a real device.
@@ -40,8 +41,8 @@ Everything happens on the phone: editing, speech-to-text captions and encoding a
 - Name: ReelForge (confirmed).
 - Free, private, no watermark.
 - Visual direction (user choice): the category standard, played straight. A dark InShot/CapCut-style mobile editor with one bright accent, pink by default, held to the craft level of InShot and CapCut. Do not swap it for a novel visual world without asking.
-- Themes (user choice): dark is the signature look and a light theme sits beside it, with the same layout and, by default, the same pink accent. The app follows the system setting unless the creator picks Light or Dark under Appearance on the home screen. Keep both themes at the same craft level, and give any new color a token for each.
-- Appearance options (user choice): under Appearance on the home screen the creator can also set the Style (Standard, Pure, Warm, Slate, High contrast), the Accent (15 swatches or a custom color) and the Corners (Sharp, Standard, Round), with a live preview and Reset to default. The defaults are System, Standard, pink and Standard corners: with nothing chosen the app looks as it always has and stores nothing. The layout never changes with these options, and every Style and accent is held to the same craft level in both themes.
+- Themes (user choice): dark is the signature look and a light theme sits beside it, with the same layout and, by default, the same pink accent. The app follows the system setting unless the creator picks Light or Dark under Settings > Appearance on the home screen. Keep both themes at the same craft level, and give any new color a token for each.
+- Appearance options (user choice): under Settings > Appearance on the home screen the creator can also set the Style (Standard, Pure, Warm, Slate, High contrast), the Accent (15 swatches or a custom color) and the Corners (Sharp, Standard, Round), with a live preview and Reset to default. The defaults are System, Standard, pink and Standard corners: with nothing chosen the app looks as it always has and stores nothing. The layout never changes with these options, and every Style and accent is held to the same craft level in both themes.
 - Appearance safety: text stays readable under every option. Built-in options keep text, dim text and accent text at 4.5:1 or better on the surfaces they sit on, and a custom accent is always adjusted (hue kept, lightness moved) instead of applied raw. Errors and destructive actions stay red whatever the accent, and anything drawn over video stays legible under every Style. When adding UI, give any new color a token for each theme and Style, and write any corner radius of 5px or more as `calc(Npx * var(--rs))` so Corners can scale it.
 
 ## Evidence on Hand
@@ -54,7 +55,7 @@ No testimonials, user counts, benchmarks or press exist. Do not fabricate any.
 2. Every edit is one thumb away and always undoable; nothing is destructive.
 3. Familiar before novel: match InShot-style gestures and placement unless a change is clearly better.
 4. Honest about the device: show progress, size estimates and limits plainly instead of failing silently.
-5. Private by construction: no feature may require uploading the creator's media.
+5. Private by construction: no feature may require uploading the creator's media. Any optional external storage connection must remain explicit, show destination and progress, and support a local-only workflow without it.
 
 ## Accessibility & Inclusion
 

@@ -15,6 +15,7 @@ import {
   type BackupProblem,
   type BackupStore,
 } from './backup';
+import { CLOUD_STORAGE_KEY } from './cloudStorage';
 import type { ClipRecord } from './db';
 import { audioItem, imageItem, newProject, textItem, videoItem } from './defaults';
 
@@ -219,6 +220,7 @@ describe('writing a backup', () => {
     const s = seeded();
     s.settings.set('rf-install-hint', '1');
     s.settings.set('something-else', 'x');
+    s.settings.set(CLOUD_STORAGE_KEY, 'sensitive-sas-url');
     const opened = await openBackup((await backUp(s)).blob);
     expect(Object.keys(opened.index.settings).sort()).toEqual(['rf-export', 'rf-theme']);
   });

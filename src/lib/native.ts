@@ -83,6 +83,35 @@ export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit):
   return response;
 }
 
+/**
+ * Uploads a bounded binary body through Capacitor's native HTTP bridge. `dataType: file`
+ * tells Android to decode base64 bytes instead of UTF-8 text, which is required for
+ * ReelForge backups and source-media files.
+ */
+export async function nativePut(input: RequestInfo | URL, blob: Blob, init: RequestInit = {}): Promise<Response> {
+  if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const url = input instanceof Request ? input.url : String(input);
+  const headers: Record<string, string> = {};
+  new Headers(init.headers).forEach((value, key) => {
+    headers[key] = value;
+  });
+  const data = toBase64(new Uint8Array(await blob.arrayBuffer()));
+  if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const res = await CapacitorHttp.request({
+    url,
+    method: 'PUT',
+    headers,
+    data,
+    dataType: 'file',
+    responseType: 'text',
+    shouldEncodeUrlParams: false,
+    connectTimeout: 20_000,
+    readTimeout: 60_000,
+  });
+  if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  return new Response(typeof res.data === 'string' ? res.data : '', { status: res.status, headers: res.headers });
+}
+
 /** fetch() that works for any http(s) link: native in the app, normal fetch in a browser. */
 export function anyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   return isNative() ? nativeFetch(input, init) : fetch(input, init);

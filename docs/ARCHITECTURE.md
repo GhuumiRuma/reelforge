@@ -12,7 +12,9 @@ device. JavaScript owns product state and orchestration; browser APIs provide me
 decoding, WebCodecs, WebGL2, Web Audio, IndexedDB, file access and workers. Capacitor
 adds Android-only file sharing, filesystem access and a native network path. There is
 no application server and the persisted project model never needs an account or
-upload service.
+upload service. A creator can optionally connect one Azure Blob container from
+Settings; direct uploads use that container's limited SAS only after an explicit
+button press.
 
 The main architectural boundary is between:
 
@@ -34,6 +36,7 @@ flowchart LR
     Preview["Preview scene and WebGL"]
     Export["Mediabunny export"]
     Native["Capacitor / native file & share APIs"]
+    Cloud[("Optional Azure Blob container")]
 
     UI -->|"actions / gestures"| Store
     Store -->|"Immer recipe"| Layout
@@ -44,6 +47,7 @@ flowchart LR
     Native --> DB
     Preview --> UI
     Export --> Native
+    UI -->|"explicit file / backup upload"| Cloud
 ```
 
 ## Startup and top-level lifecycle
@@ -54,7 +58,7 @@ keyboard tracking, registers the PWA update bridge only for browser builds and m
 
 `App` is intentionally small. It chooses one of three history-driven views:
 
-- `Home`: project, clip and appearance management;
+- `Home`: project, clip, storage-account and appearance management;
 - `Studio`: external/direct-media viewing, cropping, clipping and background removal;
 - `Editor`: one opened project and its interactive timeline.
 

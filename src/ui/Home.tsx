@@ -3,7 +3,7 @@
  * app-install/backup notices, while route changes and pending-import handoff move
  * selected work into the editor or clip studio.
  */
-import { Clapperboard, Copy, DatabaseBackup, EllipsisVertical, Film, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, X } from 'lucide-react';
+import { Clapperboard, Copy, EllipsisVertical, Film, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
 import type { Project } from '../types';
@@ -22,7 +22,7 @@ import { BackupSheet } from './BackupSheet';
 import { ClipsLibrary } from './Clips';
 import { Progress, Segmented } from './common';
 import { confirmDialog, menuDialog, promptDialog } from './dialog';
-import { ThemeButton } from './ThemeButton';
+import { SettingsButton } from './SettingsButton';
 
 const INSTALL_HINT_KEY = 'rf-install-hint';
 const TAB_KEY = 'rf-home-tab';
@@ -123,10 +123,13 @@ export function Home() {
         </h1>
         <div className="head-actions">
           {ExperimentalButton && <ExperimentalButton />}
-          <button className="icon-btn" aria-label="Back up and restore" onClick={() => setBackupOpen(true)}>
-            <DatabaseBackup size={22} />
-          </button>
-          <ThemeButton />
+          <SettingsButton
+            onRestored={() => {
+              refresh();
+              setRestores((n) => n + 1);
+            }}
+            onBackedUp={answerBackupReminder}
+          />
         </div>
       </header>
 
@@ -205,7 +208,7 @@ export function Home() {
             {formatBytes(storage.usage)} used of {formatBytes(storage.quota)} available on this device
           </span>
           <Progress value={storage.usage / storage.quota} label="Storage used" />
-          <span>Projects and clips are stored on this device and never uploaded.</span>
+          <span>Projects and clips stay on this device unless you choose to share or upload them.</span>
         </div>
       )}
 

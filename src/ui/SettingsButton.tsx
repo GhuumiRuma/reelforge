@@ -1,0 +1,203 @@
+import { ChevronRight, CloudUpload, DatabaseBackup, HardDrive, Palette, Settings as SettingsIcon, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { readLastBackup } from '../lib/backupReminder';
+import { readCloudConnection } from '../lib/cloudStorage';
+import { requestPersistence, storageInfo } from '../lib/db';
+import { ago, formatBytes } from '../lib/util';
+import { STYLES } from '../state/appearance';
+import { useTheme } from '../state/theme';
+import { toast } from '../state/store';
+import { AppearanceSheet } from './AppearanceSheet';
+import { BackupSheet } from './BackupSheet';
+import { Progress, Sheet } from './common';
+import { StorageAccountSheet } from './StorageAccountSheet';
+
+type Panel = 'settings' | 'storage' | 'appearance' | 'backup' | null;
+type Storage = Awaited<ReturnType<typeof storageInfo>>;
+
+interface SettingsButtonProps {
+  onRestored: () => void;
+  onBackedUp: () => void;
+}
+
+/** Opens the home screen's app-wide preferences and storage workflows. */
+export function SettingsButton({ onRestored, onBackedUp }: SettingsButtonProps) {
+  const [panel, setPanel] = useState<Panel>(null);
+
+  return (
+    <>
+      <button
+        className="icon-btn"
+        aria-label="Settings"
+        aria-haspopup="dialog"
+        aria-expanded={panel !== null}
+        onClick={() => setPanel('settings')}
+      >
+        <SettingsIcon size={22} />
+      </button>
+      {panel === 'settings' &&
+        createPortal(
+          <SettingsSheet
+            onClose={() => setPanel(null)}
+            onStorage={() => setPanel('storage')}
+            onAppearance={() => setPanel('appearance')}
+            onBackup={() => setPanel('backup')}
+          />,
+          document.body,
+        )}
+      {panel === 'storage' &&
+        createPortal(<StorageAccountSheet onClose={() => setPanel('settings')} />, document.body)}
+      {panel === 'appearance' &&
+        createPortal(<AppearanceSheet onClose={() => setPanel('settings')} />, document.body)}
+      {panel === 'backup' &&
+        createPortal(
+          <BackupSheet
+            onClose={() => setPanel('settings')}
+            onRestored={onRestored}
+            onBackedUp={onBackedUp}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
+interface SettingsSheetProps {
+  onClose: () => void;
+  onStorage: () => void;
+  onAppearance: () => void;
+  onBackup: () => void;
+}
+
+/** Centralizes the local-storage status and the app's persistent settings. */
+export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: SettingsSheetProps) {
+  const [storage, setStorage] = useState<Storage | null>(null);
+  const [protecting, setProtecting] = useState(false);
+  const pref = useTheme((s) => s.pref);
+  const look = useTheme((s) => s.look);
+  const lastBackup = readLastBackup();
+  const cloud = readCloudConnection();
+  const persistSupported = typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function';
+
+  useEffect(() => {
+    let live = true;
+    void storageInfo().then((info) => {
+      if (live) setStorage(info);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const protectStorage = async () => {
+    setProtecting(true);
+    await requestPersistence();
+    const info = await storageInfo();
+    setStorage(info);
+    setProtecting(false);
+    toast(
+      info.persisted
+        ? 'This browser will keep ReelForge data when space is low'
+        : 'The browser did not allow persistent storage. Keep a backup instead.',
+      info.persisted ? 'success' : 'info',
+    );
+  };
+
+  const mode = pref === 'system' ? 'System' : pref === 'light' ? 'Light' : 'Dark';
+  const backupDetail = lastBackup ? `Last backup: ${ago(lastBackup)}` : 'Save, share or restore a backup';
+  const used = storage?.usage ?? 0;
+  const quota = storage?.quota ?? 0;
+
+  return (
+    <Sheet title="Settings" onClose={onClose} tall closeIcon="x">
+      <section className="settings-section" aria-label="Device storage">
+        <h3 className="settings-section-title">Device storage</h3>
+        <div className="settings-storage">
+          <div className="settings-storage-head">
+            <span className="settings-storage-icon" aria-hidden>
+              <HardDrive size={22} />
+            </span>
+            <span className="settings-storage-copy">
+              <b>Stored on this device</b>
+              <small>
+                {storage === null
+                  ? 'Checking available storage...'
+                  : quota > 0
+                    ? `${formatBytes(used)} used of ${formatBytes(quota)}`
+                    : 'Your browser does not report an estimate.'}
+              </small>
+            </span>
+            {storage?.persisted && (
+              <span className="settings-storage-state">
+                <ShieldCheck size={16} aria-hidden />
+                Protected
+              </span>
+            )}
+          </div>
+
+          {quota > 0 && (
+            <div className="settings-storage-meter">
+              <Progress value={used / quota} label="Device storage used" />
+              <span>{formatBytes(Math.max(0, quota - used))} available</span>
+            </div>
+          )}
+
+          {storage && !storage.persisted && persistSupported && (
+            <button className="secondary-btn" disabled={protecting} onClick={() => void protectStorage()}>
+              <ShieldCheck size={18} aria-hidden />
+              {protecting ? 'Checking...' : 'Protect local data'}
+            </button>
+          )}
+        </div>
+        <p className="note">
+          Projects stay local unless you explicitly upload a file or backup to a storage account you connected.
+        </p>
+      </section>
+
+      <section className="settings-section" aria-label="Storage account">
+        <h3 className="settings-section-title">Cloud storage</h3>
+        <div className="settings-list">
+          <button className="settings-row" onClick={onStorage}>
+            <span className="settings-row-icon" aria-hidden>
+              <CloudUpload size={21} />
+            </span>
+            <span className="settings-row-copy">
+              <b>{cloud ? 'Azure Blob Storage' : 'Connect storage account'}</b>
+              <small>{cloud ? `${cloud.account}/${cloud.container} · Connected` : 'Upload files directly from ReelForge'}</small>
+            </span>
+            <ChevronRight size={20} aria-hidden />
+          </button>
+        </div>
+      </section>
+
+      <section className="settings-section" aria-label="App settings">
+        <h3 className="settings-section-title">App</h3>
+        <div className="settings-list">
+          <button className="settings-row" onClick={onAppearance}>
+            <span className="settings-row-icon" aria-hidden>
+              <Palette size={21} />
+            </span>
+            <span className="settings-row-copy">
+              <b>Appearance</b>
+              <small>
+                {mode} / {STYLES[look.style].name}
+              </small>
+            </span>
+            <ChevronRight size={20} aria-hidden />
+          </button>
+          <button className="settings-row" onClick={onBackup}>
+            <span className="settings-row-icon" aria-hidden>
+              <DatabaseBackup size={21} />
+            </span>
+            <span className="settings-row-copy">
+              <b>Back up and restore</b>
+              <small>{backupDetail}</small>
+            </span>
+            <ChevronRight size={20} aria-hidden />
+          </button>
+        </div>
+      </section>
+    </Sheet>
+  );
+}
