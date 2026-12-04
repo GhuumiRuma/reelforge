@@ -4,14 +4,16 @@
 
 | Yesterday | Last 7 days | Last 30 days |
 | ---: | ---: | ---: |
-| 6 | 28 | 53 |
+| 0 | 29 | 59 |
 
-Counting since Thu 12 Nov 2026, so the longer periods only cover the days since then. Updated Wed 2 Dec 2026 at 21:36 UTC. Days run from midnight to midnight UTC. Each finished week is also posted as an [issue](https://github.com/GhuumiRuma/reelforge/issues?q=label%3Adownload-report).
+Counting since Thu 12 Nov 2026, so the longer periods only cover the days since then. Updated Fri 4 Dec 2026 at 01:02 UTC. Days run from midnight to midnight UTC. Each finished week is also posted as an [issue](https://github.com/GhuumiRuma/reelforge/issues?q=label%3Adownload-report).
 
 ## Last 30 days
 
 | Day | Downloads | |
 | --- | ---: | --- |
+| Thu 3 Dec | 0 |  |
+| Wed 2 Dec | 6 | ██████████████ |
 | Tue 1 Dec | 6 | ██████████████ |
 | Mon 30 Nov | 7 | █████████████████ |
 | Sun 29 Nov | 5 | ████████████ |
@@ -40,8 +42,6 @@ Counting since Thu 12 Nov 2026, so the longer periods only cover the days since 
 | Fri 6 Nov | – |  |
 | Thu 5 Nov | – |  |
 | Wed 4 Nov | – |  |
-| Tue 3 Nov | – |  |
-| Mon 2 Nov | – |  |
 
 \* Counting started part-way through this day.
 
