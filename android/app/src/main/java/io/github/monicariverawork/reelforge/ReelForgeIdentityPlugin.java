@@ -2,6 +2,7 @@ package io.github.monicariverawork.reelforge;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Looper;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -22,18 +23,38 @@ import net.openid.appauth.ResponseTypeValues;
 @CapacitorPlugin(name = "ReelForgeIdentity")
 public final class ReelForgeIdentityPlugin extends Plugin {
     private AuthorizationService service;
-    private volatile AuthState session;
-    private volatile PluginCall pendingSignIn;
-    private volatile String expectedState;
-    private volatile long generation;
+    // All identity state and call completion are confined to the main thread.
+    private AuthState session;
+    private PluginCall pendingSignIn;
+    private String expectedState;
+    private long generation;
+    private boolean destroyed;
+
+    private void onMainThread(Runnable action) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run();
+        } else {
+            getBridge().executeOnMainThread(action);
+        }
+    }
 
     @Override
     public void load() {
-        service = new AuthorizationService(getContext());
+        onMainThread(() -> {
+            if (!destroyed) service = new AuthorizationService(getContext());
+        });
     }
 
     @PluginMethod
     public void signIn(PluginCall call) {
+        onMainThread(() -> beginSignIn(call));
+    }
+
+    private void beginSignIn(PluginCall call) {
+        if (destroyed) {
+            call.reject("The Microsoft storage connection was disconnected.");
+            return;
+        }
         if (pendingSignIn != null) {
             call.reject("A Microsoft sign-in is already in progress.");
             return;
@@ -73,6 +94,10 @@ public final class ReelForgeIdentityPlugin extends Plugin {
 
     @ActivityCallback
     private void authorizationResult(PluginCall call, ActivityResult result) {
+        onMainThread(() -> finishAuthorization(call, result));
+    }
+
+    private void finishAuthorization(PluginCall call, ActivityResult result) {
         if (call == null || call != pendingSignIn) return;
         Intent data = result.getData();
         AuthorizationResponse response = data == null ? null : AuthorizationResponse.fromIntent(data);
@@ -93,7 +118,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
         }
         long attempt = generation;
         AuthState candidate = new AuthState(response, null);
-        service.performTokenRequest(response.createTokenExchangeRequest(), (tokens, tokenError) -> {
+        service.performTokenRequest(response.createTokenExchangeRequest(), (tokens, tokenError) -> onMainThread(() -> {
             if (attempt != generation || pendingSignIn != call) return;
             pendingSignIn = null;
             if (tokens == null || tokenError != null || tokens.accessToken == null) {
@@ -103,18 +128,22 @@ public final class ReelForgeIdentityPlugin extends Plugin {
             candidate.update(tokens, null);
             session = candidate;
             call.resolve();
-        });
+        }));
     }
 
     @PluginMethod
     public void getAccessToken(PluginCall call) {
+        onMainThread(() -> returnAccessToken(call));
+    }
+
+    private void returnAccessToken(PluginCall call) {
         AuthState current = session;
         long attempt = generation;
         if (current == null || !current.isAuthorized()) {
             call.reject("Sign in to Microsoft again from Settings > Cloud storage.");
             return;
         }
-        current.performActionWithFreshTokens(service, (token, idToken, error) -> {
+        current.performActionWithFreshTokens(service, (token, idToken, error) -> onMainThread(() -> {
             if (attempt != generation || session != current) {
                 call.reject("The Microsoft storage connection was disconnected.");
             } else if (error != null || token == null) {
@@ -124,25 +153,32 @@ public final class ReelForgeIdentityPlugin extends Plugin {
                 value.put("accessToken", token);
                 call.resolve(value);
             }
-        });
+        }));
     }
 
     @PluginMethod
     public void signOut(PluginCall call) {
+        onMainThread(() -> {
+            invalidateSession();
+            call.resolve();
+        });
+    }
+
+    private void invalidateSession() {
         generation++;
         session = null;
         expectedState = null;
         PluginCall pending = pendingSignIn;
         pendingSignIn = null;
         if (pending != null) pending.reject("Microsoft sign-in was cancelled.", "CANCELLED");
-        call.resolve();
     }
 
     @Override
     protected void handleOnDestroy() {
-        generation++;
-        session = null;
-        pendingSignIn = null;
-        if (service != null) service.dispose();
+        onMainThread(() -> {
+            destroyed = true;
+            invalidateSession();
+            if (service != null) service.dispose();
+        });
     }
 }

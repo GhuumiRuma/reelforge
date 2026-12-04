@@ -194,6 +194,7 @@ export function StorageAccountSheet({ onClose }: Props) {
               <span className="field-label">Connection method</span>
               <select className="input" value={method} disabled={!!busy} onChange={(event) => {
                 setMethod(event.target.value === 'microsoft' ? 'microsoft' : 'sas');
+                setRemember(false);
                 setError(null);
               }}>
                 <option value="microsoft">Microsoft sign-in</option>
