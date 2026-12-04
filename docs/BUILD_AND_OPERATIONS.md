@@ -94,7 +94,9 @@ distribution:
 - the source and build workflow are public, but the APK is not an artifact or
   GitHub release;
 - signing, package ID and certificate are checked before upload;
-- the APK is uploaded to a private Azure Blob container through OIDC; and
+- the APK and its metadata are retained under versioned names in a private
+  Azure Blob container, then uploaded again under the fixed names used as latest
+  aliases; and
 - its JSON metadata is written only after the APK upload.
 
 If signing or Azure settings are absent, the workflow deliberately reports a
