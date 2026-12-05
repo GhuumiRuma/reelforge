@@ -62,10 +62,16 @@ interface UploadOptions {
   onProgress?: (progress: UploadProgress) => void;
 }
 
+/** What went wrong, for screens that explain a specific fix instead of showing the raw message. */
+export type CloudErrorCode = 'no-list-permission' | 'denied' | 'cors' | 'not-found' | 'unavailable';
+
 export class CloudStorageError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  readonly code?: CloudErrorCode;
+
+  constructor(message: string, options?: ErrorOptions & { code?: CloudErrorCode }) {
     super(message, options);
     this.name = 'CloudStorageError';
+    this.code = options?.code;
   }
 }
 
@@ -278,7 +284,7 @@ async function request(url: URL, init: RequestInit = {}): Promise<Response> {
     if (!isNativeApp() && e instanceof TypeError) {
       throw new CloudStorageError(
         `The browser blocked the Azure request. Add ${window.location.origin} to this container's CORS origins with GET, HEAD, PUT and OPTIONS allowed, and allow all headers.`,
-        { cause: e },
+        { cause: e, code: 'cors' },
       );
     }
     throw new CloudStorageError('Could not reach Azure Blob Storage. Check the connection and try again.', { cause: e });
@@ -401,4 +407,283 @@ export async function uploadAzureBlob(
   });
   if (!response.ok) throw responseError(response.status, connection);
   return { blobName: name, size: blob.size };
+}
+
+// ---------------------------------------------------------------------------
+// Browsing and downloading
+
+const API_VERSION = '2023-11-03';
+const LIST_PAGE = 200;
+const DOWNLOAD_CHUNK = 4 * 1024 * 1024;
+/** Streamed bytes are folded into a Blob this often, so a big file isn't held in the JavaScript heap. */
+const FLUSH_BYTES = 8 * 1024 * 1024;
+
+/** A folder in the container. Azure has no real folders: these are shared name prefixes ending in "/". */
+export interface CloudFolder {
+  kind: 'folder';
+  /** last segment, e.g. "exports" */
+  name: string;
+  /** full prefix, e.g. "reelforge/exports/" */
+  path: string;
+}
+
+export interface CloudFile {
+  kind: 'file';
+  /** last segment of the blob name */
+  name: string;
+  /** full blob name, e.g. "reelforge/exports/2026-08-03/clip.mp4" */
+  path: string;
+  size: number;
+  /** milliseconds since the epoch, or null when Azure sent no date */
+  modified: number | null;
+  contentType: string;
+}
+
+export type CloudEntry = CloudFolder | CloudFile;
+
+export interface CloudListing {
+  /** the folder that was listed; "" is the container root */
+  prefix: string;
+  folders: CloudFolder[];
+  files: CloudFile[];
+  /** pass back as `marker` for the next page; null on the last page */
+  nextMarker: string | null;
+}
+
+export interface ListOptions {
+  /** folder to list, ending in "/"; "" or undefined is the container root */
+  prefix?: string;
+  /** "/" (the default) groups names into folders; null lists every blob below the prefix */
+  delimiter?: '/' | null;
+  marker?: string;
+  pageSize?: number;
+  signal?: AbortSignal;
+}
+
+export interface DownloadProgress {
+  received: number;
+  /** 0 when Azure didn't say how large the file is */
+  total: number;
+}
+
+export interface DownloadOptions {
+  /** size from the listing; gives progress and tells Android how many ranges to ask for */
+  size?: number;
+  contentType?: string;
+  signal?: AbortSignal;
+  onProgress?: (progress: DownloadProgress) => void;
+}
+
+/** Listing needs Azure's List permission. A SAS says so in `sp`; a signed-in user's role is checked by Azure. */
+export function canListCloudFiles(connection: AzureBlobConnection): boolean {
+  if (connection.auth === 'microsoft') return true;
+  return (new URL(connection.containerUrl).searchParams.get('sp')?.toLowerCase() ?? '').includes('l');
+}
+
+/** A direct, signed link for previews. Microsoft sign-in has no link form (it needs a header), so it gives null. */
+export function signedBlobUrl(connection: AzureBlobConnection, name: string): string | null {
+  return connection.auth === 'microsoft' ? null : blobUrl(connection, name).toString();
+}
+
+function transferError(status: number, connection: AzureBlobConnection, action: 'list' | 'download'): CloudStorageError {
+  if (status === 401 || status === 403) {
+    const listing = action === 'list';
+    return connection.auth === 'microsoft'
+      ? new CloudStorageError(
+          `Azure would not let your signed-in user ${listing ? 'list this container' : 'read this file'}. Give your user or group Storage Blob Data Reader (or Contributor) on the container, then sign in again.`,
+          { code: 'denied' },
+        )
+      : new CloudStorageError(
+          `Azure rejected the SAS. It may have expired, or it may not allow ${listing ? 'listing' : 'reading'}. Generate a new container SAS with Read and List permissions.`,
+          { code: 'denied' },
+        );
+  }
+  if (status === 404) {
+    return new CloudStorageError(
+      action === 'list' ? 'Azure could not find this container or folder.' : 'This file is no longer in the container. Refresh the list.',
+      { code: 'not-found' },
+    );
+  }
+  if (status === 429 || status >= 500) {
+    return new CloudStorageError('Azure Storage is busy or temporarily unavailable. Try again in a moment.', { code: 'unavailable' });
+  }
+  return new CloudStorageError(`Azure Storage returned HTTP ${status}. Check the container permissions and CORS settings.`);
+}
+
+async function requestHeaders(connection: AzureBlobConnection): Promise<Record<string, string>> {
+  return { ...await authorizationHeaders(connection), 'x-ms-version': API_VERSION };
+}
+
+const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/** Decodes the five XML entities and numeric references in one pass, so "&amp;lt;" stays "&lt;". */
+function decodeXml(text: string): string {
+  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (whole, body: string) => {
+    if (body[0] !== '#') return XML_ENTITIES[body];
+    const code = body[1] === 'x' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
+}
+
+/** Reads the first `<tag>`: its decoded text, and whether Azure percent-encoded it (`Encoded="true"`). */
+function readTag(xml: string, tag: string): { text: string; encoded: boolean } | null {
+  const match = new RegExp(`<${tag}(\\s[^>]*?)?(?:/>|>([\\s\\S]*?)</${tag}>)`).exec(xml);
+  if (!match) return null;
+  return { text: decodeXml(match[2] ?? ''), encoded: /\bEncoded\s*=\s*["']true["']/.test(match[1] ?? '') };
+}
+
+function readName(xml: string): string | null {
+  const name = readTag(xml, 'Name');
+  if (!name) return null;
+  if (!name.encoded) return name.text;
+  try {
+    return decodeURIComponent(name.text);
+  } catch {
+    return name.text;
+  }
+}
+
+const lastSegment = (path: string) => path.replace(/\/$/, '').split('/').pop() ?? path;
+
+/**
+ * Reads an Azure "List Blobs" response. The XML is read by hand: Azure sends a flat, regular shape,
+ * and a DOM parser isn't available everywhere this runs (workers, tests).
+ */
+export function parseBlobList(xml: string, prefix = ''): Omit<CloudListing, 'prefix'> {
+  const folders: CloudFolder[] = [];
+  const files: CloudFile[] = [];
+
+  for (const [, inner] of xml.matchAll(/<BlobPrefix>([\s\S]*?)<\/BlobPrefix>/g)) {
+    const path = readName(inner);
+    if (path && path !== prefix) folders.push({ kind: 'folder', name: lastSegment(path), path });
+  }
+
+  for (const [, inner] of xml.matchAll(/<Blob>([\s\S]*?)<\/Blob>/g)) {
+    const path = readName(inner);
+    // Tools that make "empty folders" leave a zero-byte blob named like the folder itself.
+    if (!path || path === prefix || path.endsWith('/')) continue;
+    const props = /<Properties>([\s\S]*?)<\/Properties>/.exec(inner)?.[1] ?? '';
+    const modified = Date.parse(readTag(props, 'Last-Modified')?.text ?? '');
+    files.push({
+      kind: 'file',
+      name: lastSegment(path),
+      path,
+      size: Number(readTag(props, 'Content-Length')?.text) || 0,
+      modified: Number.isFinite(modified) ? modified : null,
+      contentType: readTag(props, 'Content-Type')?.text ?? '',
+    });
+  }
+
+  return { folders, files, nextMarker: readTag(xml, 'NextMarker')?.text || null };
+}
+
+/**
+ * Lists one page of a folder. Azure returns blobs and, with the "/" delimiter, the folders directly
+ * below the prefix. The caller pages through `nextMarker`.
+ */
+export async function listAzureBlobs(connection: AzureBlobConnection, options: ListOptions = {}): Promise<CloudListing> {
+  stopIfCancelled(options.signal);
+  if (!canListCloudFiles(connection)) {
+    throw new CloudStorageError(
+      'This connection can\u2019t list files yet. Generate the container SAS with the List permission too, then reconnect.',
+      { code: 'no-list-permission' },
+    );
+  }
+  const prefix = options.prefix ?? '';
+  const delimiter = options.delimiter === undefined ? '/' : options.delimiter;
+  const url = new URL(connection.containerUrl);
+  url.searchParams.set('restype', 'container');
+  url.searchParams.set('comp', 'list');
+  if (prefix) url.searchParams.set('prefix', prefix);
+  if (delimiter) url.searchParams.set('delimiter', delimiter);
+  if (options.marker) url.searchParams.set('marker', options.marker);
+  url.searchParams.set('maxresults', String(options.pageSize ?? LIST_PAGE));
+
+  const response = await request(url, { headers: await requestHeaders(connection), signal: options.signal });
+  if (!response.ok) throw transferError(response.status, connection, 'list');
+  return { prefix, ...parseBlobList(await response.text(), prefix) };
+}
+
+/** Browsers stream the response into a Blob; each finished stretch is folded in so memory stays flat. */
+async function streamBlob(connection: AzureBlobConnection, url: URL, options: DownloadOptions): Promise<Blob> {
+  const response = await request(url, { headers: await requestHeaders(connection), signal: options.signal });
+  if (!response.ok) throw transferError(response.status, connection, 'download');
+  const type = response.headers.get('content-type') || options.contentType || 'application/octet-stream';
+  const total = Number(response.headers.get('content-length')) || options.size || 0;
+  if (!response.body) {
+    const whole = await response.blob();
+    options.onProgress?.({ received: whole.size, total: whole.size });
+    return new Blob([whole], { type });
+  }
+
+  const reader = response.body.getReader();
+  let saved = new Blob([], { type });
+  let queued: Uint8Array<ArrayBuffer>[] = [];
+  let queuedBytes = 0;
+  let received = 0;
+  try {
+    for (;;) {
+      stopIfCancelled(options.signal);
+      const { done, value } = await reader.read();
+      if (done) break;
+      queued.push(value);
+      queuedBytes += value.byteLength;
+      received += value.byteLength;
+      if (queuedBytes >= FLUSH_BYTES) {
+        saved = new Blob([saved, ...queued], { type });
+        queued = [];
+        queuedBytes = 0;
+      }
+      options.onProgress?.({ received, total });
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+  return queued.length ? new Blob([saved, ...queued], { type }) : saved;
+}
+
+/**
+ * The Android bridge returns a whole response as one base64 string, so a big file is asked for in
+ * 4 MiB ranges. A server that ignores the range sends the whole file with a 200, which ends the loop.
+ */
+async function fetchRanges(connection: AzureBlobConnection, url: URL, options: DownloadOptions): Promise<Blob> {
+  const type = options.contentType || 'application/octet-stream';
+  let saved = new Blob([], { type });
+  let received = 0;
+  let total = options.size ?? 0;
+  for (;;) {
+    stopIfCancelled(options.signal);
+    const last = (total > 0 ? Math.min(total, received + DOWNLOAD_CHUNK) : received + DOWNLOAD_CHUNK) - 1;
+    const response = await request(url, {
+      headers: { ...await requestHeaders(connection), Range: `bytes=${received}-${last}` },
+      signal: options.signal,
+    });
+    // A range starting at or past the end of the file: an empty file, or we already have all of it.
+    if (response.status === 416) break;
+    if (!response.ok) throw transferError(response.status, connection, 'download');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (response.status === 200) {
+      saved = new Blob([bytes], { type });
+      options.onProgress?.({ received: bytes.byteLength, total: bytes.byteLength });
+      break;
+    }
+    const size = /\/(\d+)\s*$/.exec(response.headers.get('content-range') ?? '');
+    if (size) total = Number(size[1]);
+    saved = new Blob([saved, bytes], { type });
+    received += bytes.byteLength;
+    options.onProgress?.({ received, total });
+    if (bytes.byteLength === 0 || (total > 0 ? received >= total : bytes.byteLength < DOWNLOAD_CHUNK)) break;
+  }
+  return saved;
+}
+
+/** Downloads one blob with progress. Cancelling rejects with an `AbortError` and keeps nothing. */
+export async function downloadAzureBlob(connection: AzureBlobConnection, name: string, options: DownloadOptions = {}): Promise<Blob> {
+  stopIfCancelled(options.signal);
+  if (options.size === 0) {
+    options.onProgress?.({ received: 0, total: 0 });
+    return new Blob([], { type: options.contentType || 'application/octet-stream' });
+  }
+  const url = blobUrl(connection, name);
+  return isNativeApp() ? fetchRanges(connection, url, options) : streamBlob(connection, url, options);
 }

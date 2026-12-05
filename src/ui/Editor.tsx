@@ -52,7 +52,11 @@ export function Editor({ id }: { id: string }) {
       setStatus('ready');
       const pending = takePendingImport(id);
       if (pending?.files.length) {
-        void importAndInsert(pending.files, 'main', { autoAspect: true, backgroundRemoval: pending.backgroundRemoval }).then(() => {
+        void importAndInsert(pending.files, 'main', {
+          autoAspect: true,
+          backgroundRemoval: pending.backgroundRemoval,
+          speeds: pending.speeds,
+        }).then(() => {
           // A new project starts with its first import; Undo shouldn't take it back to empty.
           const s = useEditor.getState();
           if (!alive || s.project?.id !== id) return;

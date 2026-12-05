@@ -1318,7 +1318,7 @@ select.input {
   min-height: 100dvh;
   max-width: 640px;
   margin: 0 auto;
-  padding: calc(var(--sat) + 8px) calc(16px + var(--sar)) calc(24px + var(--sab)) calc(16px + var(--sal));
+  padding: calc(var(--sat) + 8px) calc(16px + var(--sar)) calc(104px + var(--sab)) calc(16px + var(--sal));
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -2467,6 +2467,53 @@ select.input {
   color: var(--accent);
 }
 
+.new-project.alt.wide {
+  grid-column: 1 / -1;
+  min-height: 64px;
+}
+
+/* The camera starts a project, so its button stays in reach however far the clips scroll. */
+.home-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding: 0 0 calc(16px + var(--sab));
+  pointer-events: none;
+}
+
+.dock-camera {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  /* A ring in the page color keeps the button apart from the clips that scroll under it. */
+  box-shadow:
+    0 0 0 4px var(--stage),
+    var(--shadow-pop);
+  pointer-events: auto;
+  transition:
+    transform 0.15s var(--ease-out),
+    background-color 0.15s;
+}
+
+.dock-camera:active {
+  background: var(--accent-press);
+  transform: scale(0.94);
+}
+
+@media (hover: hover) {
+  .dock-camera:hover {
+    background: var(--accent-press);
+  }
+}
+
 .clips {
   display: flex;
   flex-direction: column;
@@ -2809,6 +2856,1403 @@ select.input {
   margin-top: 4px;
   font-size: 12px;
   color: var(--dim);
+}
+
+/* ------------------------------------------------------------------ cloud file explorer */
+
+.cx {
+  max-width: 840px;
+}
+
+/* room under the last row for the selection bar, which floats over the list */
+.cx.has-bar {
+  padding-bottom: calc(150px + var(--sab));
+}
+
+.cx-head h1 {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.cx-head h1 span,
+.cx-head h1 small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-head h1 small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dim);
+}
+
+/* The path scrolls sideways when it is long, and runs to the screen edge like the filter chips. */
+.cx-crumbs {
+  margin: 0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));
+}
+
+.cx-crumbs ol {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0 calc(16px + var(--sar)) 0 calc(16px + var(--sal));
+  overflow-x: auto;
+  list-style: none;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.cx-crumbs ol::-webkit-scrollbar {
+  display: none;
+}
+
+.cx-crumbs li {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--dim);
+}
+
+.cx-crumbs button,
+.cx-crumbs [aria-current='page'] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: calc(8px * var(--rs));
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cx-crumbs [aria-current='page'] {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.cx-crumbs button:active {
+  background: var(--raised);
+}
+
+.cx-search .input {
+  padding-right: 52px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.cx-search .input::-webkit-search-cancel-button,
+.cx-search .input::-webkit-search-decoration {
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.cx-search .icon-btn {
+  position: absolute;
+  right: 2px;
+}
+
+.cx .chips {
+  margin: 0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));
+  padding: 2px calc(16px + var(--sar)) 2px calc(16px + var(--sal));
+}
+
+.cx-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  outline: none;
+}
+
+.cx-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  min-height: 44px;
+}
+
+.cx-count {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+/* Stays 16px, like every field, so iOS doesn't zoom in when it opens. */
+.cx-sort .input {
+  width: auto;
+  min-height: 44px;
+}
+
+.cx-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cx-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px 10px;
+}
+
+.cx-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.cx-item {
+  position: relative;
+  min-width: 0;
+}
+
+.cx-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  border-radius: calc(12px * var(--rs));
+  text-align: left;
+}
+
+.cx-thumb {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised);
+  color: var(--dim);
+  transition: transform 0.15s var(--ease-out);
+}
+
+/* No backing color on the picture: until it loads, the file's icon shows through. */
+.cx-thumb img,
+.cx-thumb video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cx-thumb em {
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.cx-thumb.folder {
+  color: var(--text);
+}
+
+.cx-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.62);
+  color: var(--on-media-text);
+}
+
+.cx-check {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.cx-check span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.5);
+  color: transparent;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+
+.cx-check[aria-pressed='true'] span {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+/* The ring is its own layer because the picture is absolutely positioned and would paint over a border or inset shadow on the box. */
+.cx-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: calc(12px * var(--rs));
+  box-shadow: inset 0 0 0 3px var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+.cx-item[data-selected] .cx-thumb::after {
+  opacity: 1;
+}
+
+.cx-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cx-name b {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.cx-name small {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-grid .cx-open:active .cx-thumb {
+  transform: scale(0.97);
+}
+
+/* grid view: folders get a short strip of their own, so the first screen is files and not empty squares */
+.cx-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px 10px;
+  margin-bottom: 14px;
+}
+
+.cx-folders .cx-open {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 12px;
+  background: var(--raised);
+  transition: transform 0.15s var(--ease-out);
+}
+
+.cx-folders .cx-open:active {
+  transform: scale(0.97);
+}
+
+.cx-folders .cx-thumb {
+  flex: none;
+  width: auto;
+  aspect-ratio: auto;
+  overflow: visible;
+  background: none;
+}
+
+.cx-folders .cx-name {
+  flex: 1;
+}
+
+.cx-folders .cx-name b {
+  -webkit-line-clamp: 1;
+}
+
+/* list view: one row per file, with the picture at 48px and the select circle in line with it */
+.cx-list .cx-item {
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cx-list .cx-check {
+  position: static;
+  flex: none;
+}
+
+.cx-list .cx-open {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  width: auto;
+  padding: 8px 8px 8px 0;
+}
+
+.cx-list .cx-folder .cx-open {
+  padding-left: 44px;
+}
+
+.cx-list .cx-thumb {
+  flex: none;
+  gap: 2px;
+  width: 48px;
+}
+
+.cx-list .cx-thumb::after {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* at 48px the play badge would sit on top of the file icon, so both shrink */
+.cx-list .cx-thumb:not(.folder) > svg {
+  width: 22px;
+  height: 22px;
+}
+
+.cx-list .cx-badge {
+  left: 3px;
+  bottom: 3px;
+  width: 16px;
+  height: 16px;
+}
+
+.cx-list .cx-badge svg {
+  width: 9px;
+  height: 9px;
+}
+
+.cx-list .cx-name {
+  flex: 1;
+}
+
+.cx-list .cx-name b {
+  -webkit-line-clamp: 1;
+}
+
+.cx-list .cx-open:active {
+  background: var(--raised);
+}
+
+.cx-list .cx-open > svg {
+  flex: none;
+  color: var(--dim);
+}
+
+/* loading: the same shapes as the listing, so nothing jumps when the files arrive */
+.cx-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cx-list .cx-skel {
+  flex-direction: row;
+  gap: 12px;
+  padding: 8px 8px 8px 44px;
+}
+
+.cx-skel .cx-thumb,
+.cx-skel b,
+.cx-skel small {
+  display: block;
+  background: var(--raised);
+  animation: cx-pulse 1.4s ease-in-out infinite;
+}
+
+.cx-skel b {
+  width: 80%;
+  height: 14px;
+  border-radius: 4px;
+}
+
+.cx-skel small {
+  width: 50%;
+  height: 11px;
+  border-radius: 4px;
+}
+
+@keyframes cx-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.cx-empty p {
+  max-width: 360px;
+}
+
+.cx-empty-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 8px;
+}
+
+.cx-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 360px;
+  margin: 4px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+  text-align: left;
+}
+
+.cx-steps li::marker {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* The selection bar and the progress bar are the same strip: what you picked, then what is happening to it. */
+.cx-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  padding: 0 calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal));
+  pointer-events: none;
+  animation: cx-bar-in 0.2s var(--ease-out);
+}
+
+@keyframes cx-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+html[data-kb] .cx-bar {
+  display: none;
+}
+
+.cx-bar-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 12px 12px 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: calc(20px * var(--rs));
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  pointer-events: auto;
+}
+
+.cx-bar-info {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1;
+  min-width: 0;
+}
+
+.cx-bar-info b {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.cx-bar-info small {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cx-bar-inner > .icon-btn {
+  grid-column: 2;
+}
+
+.cx-bar .progress,
+.cx-bar-actions {
+  grid-column: 1 / -1;
+}
+
+.cx-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cx-bar-actions > button {
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 15px;
+}
+
+.cx-bar-actions > small {
+  flex: 2 1 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* file detail sheet */
+.cx-preview {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 180px;
+  max-height: 46dvh;
+  overflow: hidden;
+  border-radius: calc(12px * var(--rs));
+  background: #000;
+}
+
+.cx-preview img,
+.cx-preview video {
+  display: block;
+  width: 100%;
+  max-height: 46dvh;
+  object-fit: contain;
+}
+
+.cx-preview.audio,
+.cx-preview.empty {
+  gap: 12px;
+  padding: 24px 16px;
+  background: var(--raised);
+  text-align: center;
+}
+
+.cx-preview.empty {
+  color: var(--dim);
+}
+
+.cx-preview audio {
+  width: 100%;
+}
+
+.cx-preview-load {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 280px;
+}
+
+.cx-preview-load .progress {
+  flex: 1;
+}
+
+.cx-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.cx-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.cx-facts > div:last-child {
+  border-bottom: 0;
+}
+
+.cx-facts dt {
+  flex: none;
+  color: var(--dim);
+}
+
+.cx-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  text-align: right;
+}
+
+@media (hover: hover) {
+  .cx-list .cx-open:hover,
+  .cx-crumbs button:hover {
+    background: var(--raised);
+  }
+
+  .cx-crumbs button:hover {
+    color: var(--text);
+  }
+
+  .cx-check:hover span {
+    background: rgba(0, 0, 0, 0.7);
+  }
+
+  .cx-check[aria-pressed='true']:hover span {
+    border-color: var(--accent-press);
+    background: var(--accent-press);
+  }
+}
+
+/* ------------------------------------------------------------------ camera */
+
+.cam {
+  /* The camera is dark whatever theme the app is in. The shared sliders, segments and buttons inside it read these. */
+  --stage: #0b0b0f;
+  --panel: #16161d;
+  --raised: #1d1d26;
+  --raised-2: #262632;
+  --line: #262631;
+  --text: #f4f4f7;
+  --dim: #9a9aa8;
+  /* the accent that reads on black, so a chosen accent color still shows up here */
+  --accent: var(--accent-bright);
+  --danger: var(--accent-bright);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --shadow-pop: 0 6px 24px rgba(0, 0, 0, 0.45);
+  --mark: #5a5a6a;
+  --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  --seg-on: #34343f;
+  --seg-on-shadow: none;
+  --swatch-ring: rgba(255, 255, 255, 0.18);
+  --switch-off: #3a3a48;
+  color-scheme: dark;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: #000;
+  color: var(--text);
+  container-type: size;
+}
+
+/* The picture is always 9:16, centered, so what you see is what a take records. A taller screen letterboxes it. */
+.cam-stage {
+  position: relative;
+  grid-area: 1 / 1;
+  width: min(100vw, calc(100dvh * 9 / 16));
+  width: min(100cqw, calc(100cqh * 9 / 16));
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  background: #000;
+}
+
+.cam-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.cam-view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cam-view video {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The controls sit over the picture. The layer lets touches through, and each control takes its own. */
+.cam-ui {
+  position: relative;
+  z-index: 2;
+  grid-area: 1 / 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(100vw, max(320px, calc(100dvh * 9 / 16)));
+  width: min(100cqw, max(320px, calc(100cqh * 9 / 16)));
+  height: 100%;
+  padding-bottom: var(--kb);
+  pointer-events: none;
+}
+
+.cam-top {
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: calc(var(--sat) + 8px) calc(12px + var(--sar)) 0 calc(12px + var(--sal));
+}
+
+.cam-takebar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  padding: 2px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.cam-takebar i {
+  flex: 0 1 0%;
+  min-width: 2px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--on-media-text);
+}
+
+.cam-takebar i.live {
+  background: var(--accent-fill);
+}
+
+.cam-takebar b {
+  flex: 0 1 0%;
+}
+
+.cam-top-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+}
+
+.cam-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.66);
+  color: var(--on-media-text);
+  pointer-events: auto;
+}
+
+.cam-close:active {
+  background: rgba(0, 0, 0, 0.85);
+}
+
+.cam-readout {
+  grid-column: 2;
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--on-media-text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cam-readout-limit {
+  font-weight: 500;
+}
+
+.cam-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  animation: cam-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes cam-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* The settings that apply to the next take, down the right edge. Short screens tighten them rather than push the controls off. */
+.cam-rail {
+  grid-row: 2;
+  justify-self: end;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 100%;
+  padding: 12px calc(12px + var(--sar)) 12px 12px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.cam-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.cam-rail-btn {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 52px;
+  min-height: 56px;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, 0.66);
+  color: var(--on-media-text);
+  pointer-events: auto;
+  transition:
+    background-color 0.15s,
+    transform 0.15s var(--ease-out);
+}
+
+.cam-rail-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cam-rail-icon {
+  display: grid;
+  place-items: center;
+}
+
+.cam-rail-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+/* An accent fill with white text is the one pairing here that holds 4.5:1 over any picture. */
+.cam-rail-btn[data-on],
+.cam-rail-btn[aria-pressed='true'],
+.cam-tab[aria-expanded='true'] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.cam-count {
+  grid-row: 2;
+  place-self: center;
+  display: grid;
+  place-items: center;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--on-media-text);
+  font-size: 96px;
+  font-weight: 800;
+  line-height: 1;
+  animation: cam-tick 0.22s var(--ease-out);
+}
+
+@keyframes cam-tick {
+  from {
+    opacity: 0.4;
+    transform: scale(1.25);
+  }
+}
+
+.cam-bottom {
+  grid-row: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal));
+  pointer-events: none;
+}
+
+html[data-kb] .cam-bottom {
+  padding-bottom: 8px;
+}
+
+/* while the keyboard is up for text, the tray is all that is left above it */
+.cam-ui[data-typing] .cam-tabs,
+.cam-ui[data-typing] .cam-controls {
+  display: none;
+}
+
+.cam-tray-wrap {
+  pointer-events: auto;
+}
+
+.cam-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(42dvh, 340px);
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(14, 14, 18, 0.94);
+  box-shadow: var(--shadow-pop);
+  animation: cam-rise 0.2s var(--ease-out);
+}
+
+.cam-tray > * {
+  flex-shrink: 0;
+}
+
+@keyframes cam-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.cam-tiles {
+  display: flex;
+  gap: 8px;
+  margin: 0 -12px;
+  padding: 2px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cam-tiles::-webkit-scrollbar {
+  display: none;
+}
+
+.cam-tile {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 64px;
+}
+
+.cam-tile-art {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: calc(14px * var(--rs));
+  background: var(--raised-2);
+  color: var(--text);
+  transition:
+    border-color 0.15s,
+    transform 0.15s var(--ease-out);
+}
+
+.cam-tile:active .cam-tile-art {
+  transform: scale(0.94);
+}
+
+.cam-tile[aria-pressed='true'] .cam-tile-art {
+  border-color: var(--accent);
+}
+
+.cam-tile-label {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  max-width: 64px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--dim);
+  text-align: center;
+}
+
+.cam-tile[aria-pressed='true'] .cam-tile-label {
+  color: var(--accent);
+}
+
+.cam-aa {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cam-hint,
+.cam-field-label {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.cam-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cam-keyrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cam-keyrow .swatches {
+  flex: 1;
+  min-width: 0;
+}
+
+.cam-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.cam-status:empty {
+  display: none;
+}
+
+.cam-more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.cam-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cam-more > summary::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-right: 2px solid var(--dim);
+  border-bottom: 2px solid var(--dim);
+  transform: rotate(45deg);
+  transition: transform 0.15s var(--ease-out);
+}
+
+.cam-more[open] > summary::after {
+  transform: rotate(-135deg);
+}
+
+.cam-more > :not(summary) {
+  margin-top: 8px;
+}
+
+.cam-textrow {
+  display: flex;
+  gap: 8px;
+}
+
+.cam-textrow .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.cam-textrow .primary-btn {
+  flex: none;
+}
+
+.cam-pick {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+  padding: 6px 6px 6px 16px;
+  border-radius: calc(22px * var(--rs));
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--on-media-text);
+  font-size: 14px;
+  pointer-events: auto;
+}
+
+.cam-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, 0.66);
+  pointer-events: auto;
+}
+
+.cam-tab {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 4px 2px;
+  border-radius: calc(12px * var(--rs));
+  color: var(--on-media-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  transition: background-color 0.15s;
+}
+
+.cam-tab svg {
+  flex: none;
+}
+
+.cam-tab:active:not([aria-expanded='true']) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.cam-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 4px;
+}
+
+.cam-controls > * {
+  pointer-events: auto;
+}
+
+.cam-side {
+  display: grid;
+  place-items: center;
+  justify-self: start;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.66);
+  color: var(--on-media-text);
+}
+
+.cam-side:active:not(:disabled) {
+  background: rgba(0, 0, 0, 0.85);
+}
+
+.cam-record {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 80px;
+  height: 80px;
+  border: 4px solid var(--on-media-text);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s var(--ease-out);
+}
+
+.cam-record:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cam-record span {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  transition:
+    width 0.18s var(--ease-out),
+    height 0.18s var(--ease-out),
+    border-radius 0.18s var(--ease-out);
+}
+
+.cam-record[data-state='recording'] span,
+.cam-record[data-state='counting'] span {
+  width: 30px;
+  height: 30px;
+  border-radius: calc(8px * var(--rs));
+}
+
+.cam-next {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 6px;
+  min-height: 52px;
+  padding: 0 14px;
+  border-radius: calc(26px * var(--rs));
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: 15px;
+  font-weight: 600;
+  transition: background-color 0.15s;
+}
+
+.cam-next:active:not(:disabled) {
+  background: var(--accent-press);
+}
+
+.cam-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: calc(11px * var(--rs));
+  background: #fff;
+  color: var(--accent-press);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Over the picture while the camera opens, and in place of it when it can't. */
+.cam-opening,
+.cam-problem {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.cam-opening {
+  color: var(--on-media-text);
+  font-weight: 600;
+}
+
+.cam-opening .progress,
+.cam-busy .progress {
+  width: min(220px, 60%);
+}
+
+.cam-problem {
+  background: var(--stage);
+  color: var(--dim);
+}
+
+.cam-problem h1 {
+  margin-top: 4px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cam-problem p {
+  max-width: 320px;
+  font-size: 15px;
+}
+
+.cam-problem-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 12px;
+}
+
+/* Starting the project: the screen stays up, but nothing under the message can be touched. */
+.cam-busy {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--on-media-text);
+  font-weight: 600;
+}
+
+/* touches on the picture itself: drag, pinch and twist a sticker or caption, or pick the key color */
+.cam-surface {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+
+.cam-surface[data-picking] {
+  cursor: crosshair;
+}
+
+.cam-select {
+  position: absolute;
+  border: 1.5px solid var(--accent-bright);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.cam-tools {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.cam-tools[data-edge='above'] {
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+.cam-tools[data-edge='below'] {
+  transform: translate(-50%, 8px);
+}
+
+.cam-tool {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--on-media-text);
+  pointer-events: auto;
+}
+
+.cam-tool:active {
+  background: rgba(0, 0, 0, 0.92);
+}
+
+@media (hover: hover) {
+  .cam-close:hover,
+  .cam-side:hover:not(:disabled),
+  .cam-tool:hover {
+    background: rgba(0, 0, 0, 0.85);
+  }
+
+  .cam-rail-btn:hover:not(:disabled):not([data-on]):not([aria-pressed='true']),
+  .cam-tab:hover:not([aria-expanded='true']) {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .cam-next:hover:not(:disabled) {
+    background: var(--accent-press);
+  }
+}
+
+@media (max-height: 700px) {
+  .cam-rail {
+    gap: 6px;
+  }
+
+  .cam-rail-btn {
+    min-height: 48px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

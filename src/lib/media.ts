@@ -233,12 +233,14 @@ export async function probe(blob: Blob, name: string, type: string): Promise<Med
  *
  * One bad file does not abort the remaining imports. Successful assets schedule thumbnail and
  * waveform work in the background, while `errors` preserves each source filename and reason.
+ * `sources[k]` is the position in `files` that `assets[k]` came from, so per-file settings survive a skipped file.
  */
 export async function importFiles(
   files: File[] | Blob[],
   onProgress?: (done: number, total: number, name: string) => void,
-): Promise<{ assets: MediaAsset[]; errors: string[] }> {
+): Promise<{ assets: MediaAsset[]; errors: string[]; sources: number[] }> {
   const out: MediaAsset[] = [];
+  const sources: number[] = [];
   const errors: string[] = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -249,6 +251,7 @@ export async function importFiles(
       await putMedia(asset, f);
       registerAsset(asset, f);
       out.push(asset);
+      sources.push(i);
       void ensureThumbs(asset.id);
       if (asset.hasAudio) void ensurePeaks(asset.id);
     } catch (e) {
@@ -256,7 +259,7 @@ export async function importFiles(
     }
   }
   onProgress?.(files.length, files.length, '');
-  return { assets: out, errors };
+  return { assets: out, errors, sources };
 }
 
 // ---------------------------------------------------------------------------

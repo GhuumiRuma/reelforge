@@ -2,9 +2,11 @@
 
 The engine is the browser-side runtime that turns a project timeline into live
 preview, encoded video, still images, captions, and standalone audio/video
-clips. It deliberately keeps timeline semantics in `scene.ts`, GPU behavior in
-`gl.ts`, and decode/mix/encode ownership in specialized modules so preview and
-export share composition rules without sharing mutable timing state.
+clips. It also runs the in-app camera (`live/`), which composes and records
+through the same compositor. It deliberately keeps timeline semantics in
+`scene.ts`, GPU behavior in `gl.ts`, and decode/mix/encode ownership in
+specialized modules so preview and export share composition rules without
+sharing mutable timing state.
 
 ## Responsibilities and boundaries
 
@@ -22,6 +24,13 @@ export share composition rules without sharing mutable timing state.
 | [`clip.ts`](../../src/engine/clip.ts) | Transcode trimmed/cropped clips, packet-mux separate downloads, and create poster frames. |
 | [`soundbite.ts`](../../src/engine/soundbite.ts) | Validate suggested ranges and encode extracted audio as M4A or WAV. |
 | [`sfx.ts`](../../src/engine/sfx.ts) | Procedurally build effects, render offline audio, and import them through the media library. |
+| [`live/session.ts`](../../src/engine/live/session.ts) | Own the camera and microphone, draw each live frame through `Compositor`, and record that canvas as takes. |
+| [`live/scene.ts`](../../src/engine/live/scene.ts) | Pure: turn a `LiveState` and its textures into one compositor `FrameSpec` plus hit-test quads. |
+| [`live/state.ts`](../../src/engine/live/state.ts) | Everything switched on in the camera as plain data and a reducer, plus the drag/pinch pose math. |
+| [`live/effects.ts`](../../src/engine/live/effects.ts), [`live/builtins.ts`](../../src/engine/live/builtins.ts) | The effect registry (`registerEffect`) and the looks, backdrops, stickers and frames registered through it. |
+| [`live/painted.ts`](../../src/engine/live/painted.ts) | Keep one canvas per painted effect and repaint it only when it must. |
+| [`live/takes.ts`](../../src/engine/live/takes.ts) | Take arithmetic (speed, length limit, countdown), recorder format choice and take file naming. |
+| [`live/errors.ts`](../../src/engine/live/errors.ts) | Classify why the camera cannot open into a problem the screen can show. |
 
 ## One frame: scene model to pixels
 
@@ -54,8 +63,10 @@ t, context)`:
 
 `TexRef.version` is the invalidation contract. Preview video slots increment a
 version whenever their canvas changes, `TextCache` increments one when a
-signature changes, and export frame providers issue versions as they advance.
-The compositor therefore avoids uploading unchanged browser objects.
+signature changes, the live camera bumps one for every frame it draws and
+`PaintedCache` one for every repaint, and export frame providers issue versions
+as they advance. The compositor therefore avoids uploading unchanged browser
+objects.
 
 ## Editor preview path
 
@@ -174,6 +185,108 @@ rejects it, but already-running worker inference may finish harmlessly. The
 coordinator starts a two-minute termination timer after requests settle so
 model memory is released when the worker is no longer useful.
 
+## Live camera path
+
+`LiveSession` (`live/session.ts`) is the whole engine of the in-app camera. The
+React screen (`ui/Camera.tsx`, through the `ui/camera/useLiveSession.ts` hook)
+calls a few methods and receives callbacks; it never touches a stream or a
+recorder. The session draws the picture and everything placed on it through the
+same `Compositor` the editor uses, onto a 720 × 1280 canvas, and records that
+canvas, so a take is exactly what the preview showed. Effects are baked into the
+file; nothing is re-applied later.
+
+Per animation frame (capped near 30 fps):
+
+1. The screen keeps its `LiveState` (look and strength, green-screen settings,
+   backdrop, frame, mirror, stickers and text) in `useReducer(liveReducer)` and
+   hands the latest value to the session through `setState`. `liveReducer` in
+   `live/state.ts` is the only thing that changes it, and it clamps every pose.
+2. `draw` gathers `LiveAssets`: the camera `<video>`, the cutout matte (Auto
+   cutout only), the look's grade values, the backdrop, the frame overlay and a
+   per-item texture lookup.
+3. `buildLiveFrame` (`live/scene.ts`, pure) turns them into a `FrameSpec`. The
+   camera covers the frame (`coverSize`), mirrored through its UVs and graded by
+   `fxFromPreset`. In **Green screen** mode the picture carries a `chroma` key;
+   in **Auto cutout** mode it carries a `cutout` matte with a feather. A color
+   or painted backdrop is a layer under the picture; "Blur my room" (Auto
+   cutout only) is instead the compositor's blurred page background, made from a
+   copy of the camera picture. The frame overlay, then stickers and text in list
+   order, go over the page. It also returns each item's frame-pixel quad for hit
+   testing (`hitTopmost` reuses the editor's `hitTest`) and the selection
+   outline.
+4. `Compositor.render` draws the spec. `PaintedCache` and `TextCache` are swept
+   once per frame.
+
+The key is the editor's own shader, which measures distance from the key color in
+the CbCr plane, and gray, black and white sit `chromaReach(color)` from any key.
+That is why the camera does not start at the editor's 0.4 / 0.08, which suit a pure
+`#00ff00` but key out nearly everything in front of a cloth like `#00b140`.
+`keyTolerance(color)` sets strength to half the reach and softness to a quarter, so
+gray, black, white and skin stay fully opaque, and `mergeGreen` retunes both
+whenever the key color changes (a patch that names a value wins, and the same color
+sent again keeps a slider the person moved). While a color is being picked the screen
+hands the session `pictureOnly(state)`: the camera's own picture, with no look, key
+or backdrop, because `sampleColor` reads the raw `<video>` and the tap should land
+on the cloth. A take records what the session draws, so the screen never offers a
+pick while filming.
+
+A take records `canvas.captureStream(30)` together with the live microphone
+track in a `MediaRecorder` (`startTake`). `pickRecorderMime` prefers MP4
+(H.264/AAC), then WebM (VP9, then VP8, with Opus), and `recorderFor` retries
+without the bitrates and then with the browser's defaults if the options are
+rejected. Because the canvas is what is recorded, a look, sticker, backdrop,
+frame or green-screen change made mid-take is in the take as it happened.
+`flip` shows the new camera in a second element and swaps only once it has a
+picture, so a recording does not go dark, and the microphone track keeps
+running. If the microphone cannot open, the camera alone still works and
+`hasAudio` is false.
+
+A take ends when the person stops it, when the `maxSeconds` it was started with
+runs out, when the page is hidden, when the GL context is lost, or when the
+camera track ends. The screen works `maxSeconds` out with `takeAllowance` from
+the length limit, what is left of it and the timer's "stop after", all counted
+in seconds of finished video, so a faster take is allowed to run longer in real
+time. The take is kept in every case; only one under `MIN_TAKE` (0.5 s) or with
+no data is dropped, with a notice. `dispose` abandons a take still in progress.
+Speed is not recorded into the picture: filming always runs in real time, and
+the speed travels beside the file so the project can apply it.
+
+In Auto cutout mode `startMatte` sends the live video to `subjectMatte` (the
+same on-device model, worker and cache as the editor's background removal), up
+to `SUBJECT_SAMPLE_RATE` (six) times a second, and keeps the latest matte. The
+cutout therefore trails the picture by a beat. A failure is reported through
+`onCutout` and stops cutting out without stopping the camera; leaving the mode
+aborts the loop and releases the matte texture.
+
+Effects live in the registry in `live/effects.ts`. `registerEffect(def)` accepts
+a `LookEffect`, `BackdropEffect`, `StickerEffect` or `FrameEffect`, replaces an
+entry with the same kind and id in the same place in the list, and returns a
+function that removes it again. The trays list whatever is registered (they
+re-read it through `effectsVersion` and `onEffectsChanged`) and the compositor
+draws it, so a new effect needs no change to either. A backdrop gives a `paint`
+function, a `color` or `blurred`; stickers and frames give a `paint` function
+and may be `animated`. A `Painter` is `(ctx, w, h, t)`: it draws with the plain
+2D canvas API at whatever size it is given, and `t` is seconds, for animation.
+`live/builtins.ts` registers the shipped effects through that same call, and
+`installBuiltins` is idempotent. `PaintedCache` keeps one canvas per effect,
+paints a still effect once and an animated one once per frame, and so uploads
+nothing for an unchanged canvas, because the compositor re-uploads a texture
+only when its `TexRef.version` changes. A painter that throws is skipped from
+then on and logged, so one broken effect cannot stop the camera. Animated
+backdrops are painted at 0.75 scale and scaled up to the frame; stickers are
+painted 512 px on their longer side. Canvases unused for a while are released by
+`sweep`. Text uses the editor's `textItem`, `TEXT_PRESETS` and `TextCache`, so
+camera text looks like editor text.
+
+The constructor throws a `LiveError` (`unsupported`, `insecure` or `webgl`) when
+the device cannot run the camera at all. `open` rejects with the browser's own
+error, or with a `busy` `LiveError` if no picture arrives within eight seconds.
+`classifyLiveError` turns any of these into a title, a message and whether
+trying again can help. `LiveSession` holds a screen wake lock while open and
+re-acquires it when the page returns to the front. Frames, audio and takes stay
+on the device; the only network use is the cutout model's download, as in the
+editor.
+
 ## Audio ownership and mixing
 
 `AudioMixer` is pull-based. It selects active, audible main/overlay video and
@@ -218,15 +331,22 @@ by procedural effects and soundbite fallback paths.
 | Text canvases | `TextCache` | stale sweep or engine disposal |
 | WebGL textures/FBOs/context | `Compositor` | reference release, GC, or `dispose` |
 | Cutout/ASR workers and models | respective main-thread coordinators | idle timeout, abort, or fatal worker error |
+| Camera and microphone tracks, hidden `<video>` elements, screen wake lock | `LiveSession` | `flip` (the replaced camera), `dispose`; the browser also drops the wake lock when the page is hidden |
+| Take recorder and its canvas capture track | `LiveSession` | `finish` once the recorder stops, or `dispose` |
+| Painted effect canvases and text textures | `PaintedCache`, `TextCache` | `sweep` once unused for a while, `clear` on `dispose` |
+| Live matte texture, backdrop photo/video and its object URL | `LiveSession` | `stopMatte`, `dropMedia`, `dispose` |
 | Mediabunny encoders/outputs | clip/soundbite/export function | Finalization; input/listener cleanup; output cancellation where the API owns a partial stream |
 | Temporary poster URL/video/canvas | `posterFrame` in `clip.ts` | function `finally` / element unload |
 
 Failures in a single source read are generally logged and skipped so the rest
-of a mix/preview continues. Export, transcription, soundbite, and clip jobs
-instead reject their public operation; owned resources are released by the
-relevant `finally` blocks and cleanup paths. Worker failures cross a typed
-`error` message, are converted to friendly errors where applicable, and reach
-the caller through progress/error state or a rejected promise.
+of a mix/preview continues. The live camera follows the same rule for a frame
+that fails to draw, and reports `onFail` only after 30 in a row; failures to
+open it are typed (`LiveError`, `classifyLiveError`) so the screen can say what
+went wrong. Export, transcription, soundbite, and clip jobs instead reject their
+public operation; owned resources are released by the relevant `finally` blocks
+and cleanup paths. Worker failures cross a typed `error` message, are converted
+to friendly errors where applicable, and reach the caller through progress/error
+state or a rejected promise.
 
 ## Navigable API index
 
@@ -268,6 +388,37 @@ the caller through progress/error state or a rejected promise.
   `subjectMatteBusy`, `subjectMatte`
 - [`background.worker.ts`](../../src/engine/background.worker.ts):
   `BackgroundRequest`, `BackgroundWorkerMessage`
+
+### Live camera
+
+- [`live/session.ts`](../../src/engine/live/session.ts): `OUTPUT_W`,
+  `OUTPUT_H`, `Facing`, `CutoutStatus`, `RecordingInfo`, `TakeResult`,
+  `LiveCallbacks`, `LiveSession` (`open`, `setState`, `flip`, `setTorch`,
+  `sampleColor`, `setBackdropMedia`, `startTake`, `stopTake`, `dispose`)
+- [`live/scene.ts`](../../src/engine/live/scene.ts): `LiveBackdrop`, `LiveTex`,
+  `LiveAssets`, `LiveQuad`, `CLEAR`, `STICKER_SIZE`, `coverSize`, `itemSize`,
+  `buildLiveFrame`, `hitTopmost`, `frameToSource`
+- [`live/state.ts`](../../src/engine/live/state.ts): `GreenMode`, `GreenState`,
+  `DEFAULT_GREEN`, `chromaReach`, `keyTolerance`, `pictureOnly`, `StickerLive`,
+  `TextLive`, `LiveItem`, `LiveState`, `MAX_ITEMS`, `MIN_SCALE`, `MAX_SCALE`,
+  `initialLiveState`, `ItemPatch`, `LiveAction`, `liveReducer`, `spawnPosition`,
+  `newSticker`, `newText`, `wrapDegrees`, `Gesture`, `Point`, `applyGesture`,
+  `pinchDelta`
+- [`live/effects.ts`](../../src/engine/live/effects.ts): `Painter`, `LookEffect`,
+  `BackdropEffect`, `StickerEffect`, `FrameEffect`, `EffectDef`, `EffectKind`,
+  `EffectOf`, `registerEffect`, `effectsOf`, `getEffect`, `onEffectsChanged`,
+  `effectsVersion`
+- [`live/builtins.ts`](../../src/engine/live/builtins.ts): `installBuiltins`
+- [`live/painted.ts`](../../src/engine/live/painted.ts): `PaintedCache` (`get`,
+  `sweep`, `clear`)
+- [`live/takes.ts`](../../src/engine/live/takes.ts): `SPEEDS`, `LIMITS`,
+  `MIN_TAKE`, `COUNTDOWNS`, `STOP_AFTERS`, `CameraPrefs`, `DEFAULT_PREFS`,
+  `cleanPrefs`, `Take`, `outputSeconds`, `totalDuration`, `remainingBudget`,
+  `takeSpeeds`, `takeAllowance`, `formatSpeed`, `pickRecorderMime`, `baseMime`,
+  `extensionFor`, `takeFile`
+- [`live/errors.ts`](../../src/engine/live/errors.ts): `LiveErrorCode`,
+  `LiveProblem`, `LiveError`, `LiveEnvironment`, `unsupportedReason`,
+  `classifyLiveError`
 
 ### Standalone media utilities
 

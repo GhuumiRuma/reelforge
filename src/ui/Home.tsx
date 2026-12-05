@@ -3,21 +3,20 @@
  * app-install/backup notices, while route changes and pending-import handoff move
  * selected work into the editor or clip studio.
  */
-import { Clapperboard, Copy, EllipsisVertical, Film, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, X } from 'lucide-react';
+import { Clapperboard, Cloud, Copy, EllipsisVertical, Film, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, Video, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
 import type { Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
-import { deleteProject, listProjects, requestPersistence, saveProject, storageInfo } from '../lib/db';
-import { newProject } from '../lib/defaults';
+import { deleteProject, listProjects, saveProject, storageInfo } from '../lib/db';
 import { canEncodeVideo, pickFiles } from '../lib/device';
 import { projectDuration } from '../lib/layout';
 import { ensureThumbs, getThumbStrip, mediaEvents } from '../lib/media';
-import { openProject, openStudio } from '../lib/route';
+import { openCamera, openCloud, openProject, openStudio } from '../lib/route';
 import { ago, formatBytes, formatDuration, isAndroid, isIOS, isNativeApp, isStandalone, uid } from '../lib/util';
 import { useApp } from '../state/app';
 import { toast } from '../state/store';
-import { setPendingImport } from './actions';
+import { startProject } from './actions';
 import { BackupSheet } from './BackupSheet';
 import { BackgroundDownloadNotice } from './BackgroundDownloadNotice';
 import { ClipsLibrary } from './Clips';
@@ -95,23 +94,13 @@ export function Home() {
   };
 
   /**
-   * Opens the picker inside the tap, creates an empty saved project, and stores the
+   * Opens the picker inside the tap, then creates an empty saved project and stores the
    * chosen files for Editor's one-time import rather than importing on Home.
    */
   const startNew = () => {
     // The picker has to open synchronously inside the tap.
-    void pickFiles('video/*,image/*').then(async (files) => {
-      if (!files.length) return;
-      const p = newProject(uniqueName(defaultName(), projects ?? []));
-      try {
-        await saveProject(p);
-      } catch {
-        toast('Could not create the project: device storage may be full', 'error');
-        return;
-      }
-      void requestPersistence();
-      setPendingImport(p.id, files);
-      openProject(p.id);
+    void pickFiles('video/*,image/*').then((files) => {
+      if (files.length) void startProject(files);
     });
   };
 
@@ -171,6 +160,13 @@ export function Home() {
             <small>{isNativeApp() ? 'YouTube, links and files' : 'Links and files'}</small>
           </span>
         </button>
+        <button className="new-project alt wide" onClick={openCloud}>
+          <Cloud size={26} aria-hidden />
+          <span>
+            <b>Cloud files</b>
+            <small>Browse and download from your storage</small>
+          </span>
+        </button>
       </div>
 
       <Segmented
@@ -200,7 +196,7 @@ export function Home() {
         <div className="empty">
           <Film size={32} aria-hidden />
           <b>No projects yet</b>
-          <span>Tap New project to pick clips from your phone. Everything is saved on this device as you edit.</span>
+          <span>Tap New project to pick clips from your phone, or the camera button to film something new. Everything is saved on this device as you edit.</span>
         </div>
       )}
 
@@ -224,6 +220,12 @@ export function Home() {
           onBackedUp={answerBackupReminder}
         />
       )}
+
+      <div className="home-dock">
+        <button className="dock-camera" onClick={openCamera} aria-label="Record with the camera" title="Record with the camera">
+          <Video size={30} aria-hidden />
+        </button>
+      </div>
     </main>
   );
 }
@@ -453,11 +455,6 @@ function Cover({ project }: { project: Project }) {
 }
 
 // ---------------------------------------------------------------------------
-
-/** Builds the locale-aware base name offered for a newly created project. */
-function defaultName(): string {
-  return `Video – ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-}
 
 /** Avoids colliding saved project names by adding the first available numeric suffix. */
 function uniqueName(base: string, projects: Project[]): string {

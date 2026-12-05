@@ -239,3 +239,15 @@ export function safeFileName(name: string, fallback = 'video'): string {
     .replace(/^\.+/, '');
   return Array.from(s).slice(0, 80).join('').trim() || fallback;
 }
+
+/** Splits "clip.final.mp4" into ["clip.final", ".mp4"]. Dotfiles, trailing dots and long tails have no extension. */
+export function splitExtension(name: string): [string, string] {
+  const match = /^(.+?)(\.[A-Za-z0-9]{1,10})$/.exec(name);
+  return match ? [match[1], match[2]] : [name, ''];
+}
+
+/** "clip.mp4" and 2 give "clip (2).mp4": the counter goes before the extension. */
+export function numberedName(name: string, n: number): string {
+  const [stem, ext] = splitExtension(name);
+  return `${stem} (${n})${ext}`;
+}

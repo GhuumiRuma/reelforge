@@ -1,9 +1,11 @@
 import { ChevronRight, CloudUpload, DatabaseBackup, HardDrive, Palette, Settings as SettingsIcon, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { afterClosing } from '../lib/back';
 import { readLastBackup } from '../lib/backupReminder';
 import { readCloudConnection } from '../lib/cloudStorage';
 import { requestPersistence, storageInfo } from '../lib/db';
+import { openCloud } from '../lib/route';
 import { ago, formatBytes } from '../lib/util';
 import { STYLES } from '../state/appearance';
 import { useTheme } from '../state/theme';
@@ -47,7 +49,17 @@ export function SettingsButton({ onRestored, onBackedUp }: SettingsButtonProps) 
           document.body,
         )}
       {panel === 'storage' &&
-        createPortal(<StorageAccountSheet onClose={() => setPanel('settings')} />, document.body)}
+        createPortal(
+          <StorageAccountSheet
+            onClose={() => setPanel('settings')}
+            onBrowse={() => {
+              setPanel(null);
+              // The sheet's history entry has to be gone before the route changes.
+              void afterClosing().then(openCloud);
+            }}
+          />,
+          document.body,
+        )}
       {panel === 'appearance' &&
         createPortal(<AppearanceSheet onClose={() => setPanel('settings')} />, document.body)}
       {panel === 'backup' &&

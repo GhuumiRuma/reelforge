@@ -1,4 +1,4 @@
-import { Check, CloudUpload as CloudUploadIcon, FileUp, Link, ShieldCheck, Unplug } from 'lucide-react';
+import { Check, CloudUpload as CloudUploadIcon, FileUp, FolderOpen, Link, ShieldCheck, Unplug } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   CloudStorageError,
@@ -22,6 +22,8 @@ import { Progress, Sheet, Toggle } from './common';
 
 interface Props {
   onClose: () => void;
+  /** Opens the file explorer; the caller closes this sheet first. Omit it to hide the button. */
+  onBrowse?: () => void;
 }
 
 interface UploadState {
@@ -40,8 +42,8 @@ const expires = (time: number) =>
 
 const appOrigin = typeof window === 'undefined' ? 'the ReelForge origin' : window.location.origin;
 
-/** Connects an Azure Blob container and exposes explicit, cancellable file uploads. */
-export function StorageAccountSheet({ onClose }: Props) {
+/** Connects an Azure Blob container, opens its file explorer, and exposes explicit, cancellable file uploads. */
+export function StorageAccountSheet({ onClose, onBrowse }: Props) {
   const [connection, setConnection] = useState<AzureBlobConnection | null>(() => readCloudConnection());
   const [method, setMethod] = useState<'microsoft' | 'sas'>(() => supportsMicrosoftStorage() ? 'microsoft' : 'sas');
   const [settings, setSettings] = useState(() => readMicrosoftStorageSettings() ?? { tenantId: '', clientId: '', containerUrl: '' });
@@ -268,7 +270,7 @@ export function StorageAccountSheet({ onClose }: Props) {
             </div>
           ) : <div className="storage-help">
             <b>Use a limited container SAS</b>
-            <p>In Azure, generate the URL for one existing container with Read, Create and Write permissions. Do not paste an account key.</p>
+            <p>In Azure, generate the URL for one existing container with Read, Create and Write permissions. Add List too if you want to browse its files in ReelForge. Do not paste an account key.</p>
             <p>The signed URL is never included in a ReelForge backup. If you remember it, anyone who can access this app's local site data may be able to use it until it expires.</p>
             <details>
               <summary>Browser upload requirements</summary>
@@ -341,7 +343,13 @@ export function StorageAccountSheet({ onClose }: Props) {
 
           {!busy ? (
             <>
-              <button className="primary-btn block" onClick={chooseFiles}>
+              {onBrowse && (
+                <button className="primary-btn block" onClick={onBrowse}>
+                  <FolderOpen size={20} aria-hidden />
+                  Browse files
+                </button>
+              )}
+              <button className={onBrowse ? 'secondary-btn block' : 'primary-btn block'} onClick={chooseFiles}>
                 <CloudUploadIcon size={20} aria-hidden />
                 Upload files
               </button>

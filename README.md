@@ -23,6 +23,8 @@ If Android says **App not installed** because the app **conflicts with an existi
 ## What you can do
 
 - **Clips:** import videos, photos and audio, then trim, split, duplicate, reorder, replace, rotate, flip, freeze a frame, extract the audio and make soundbites. Save any piece of a clip to **My clips** and reuse it in this or any other project.
+- **Camera:** film vertical takes inside the app with live looks, a green screen or automatic cutout over a backdrop, stickers, text and frames, then start a project from them. See [Record with the camera](#record-with-the-camera).
+- **Cloud files:** browse the folders in your connected Azure container, preview a file and download what you pick. See [Browse your cloud files](#browse-your-cloud-files).
 - **Speed:** 0.1× to 10×, with pitch that follows the speed.
 - **Canvas:** 9:16, 16:9, 1:1, 4:5, 3:4, 4:3 and 21:9; fit or fill; a blurred or solid color background.
 - **Text and stickers:** styled text presets, 12 fonts, outline, shadow, background, emoji stickers, and in and out animations.
@@ -58,6 +60,34 @@ Saved clips appear under **Clips** on the home screen. There you can make folder
 
 Only download and clip videos you own or have permission to use, and follow the Terms of Service of YouTube, TikTok and Instagram. These sites change how they serve videos from time to time, so searches or downloads may stop working until the app is updated.
 
+## Record with the camera
+
+Tap the camera button at the bottom of the home screen to film a vertical video the way you would in TikTok or Instagram Reels, then start a project from it. Allow camera and microphone access when asked. Browsers only offer the camera on a secure page, so use the installed app or the HTTPS site. If the microphone is unavailable the camera still records, without sound.
+
+- **Record:** tap the red button to start a take and tap it again to stop. Each take is a segment in the bar across the top, and the counter shows the length of the finished video against **Longest video** (15 seconds, 1 minute or 3 minutes). The undo button beside the record button deletes the last take.
+- **Edit while you film:** the tabs under the picture change what is recorded, and they keep working during a take.
+  - **Looks:** the 20 filters at the strength you choose.
+  - **Green screen:** choose **Green screen** to remove a green or blue screen, or any color you tap on the picture with the eyedropper, or **Auto cutout** to keep just the person with no screen at all. Then pick what shows behind you: a solid color, a gradient, an animated scene, a blurred copy of your own room (Auto cutout only) or a photo or video from your device.
+  - **Stickers** and **Text:** add emoji, badges and styled text, then drag, pinch and twist them on the picture. Tap one to select it, then delete it or, for text, change what it says.
+  - **Frames:** vignette, film, neon, camcorder, polaroid and cinema bars.
+- **Side buttons:** flip between cameras, set the speed the next take plays at (0.3× to 3×; you still film in real time), set a 3 or 10 second countdown, stop each take after 5 to 30 seconds of finished video, switch the flash on (when the camera has one) and mirror the picture. Speed and the timer are locked while a take is running.
+- **Next:** tap **Next** to open a new project with every take as a clip, in the order you filmed them. The speed you picked for a take is the speed of its clip. The effects are baked into each take, so what you saw is what you get, and each clip stays an ordinary clip you can trim, split, caption and restyle. If the camera can't open (access refused, no camera, or a page that isn't secure), the screen says why and **Pick a video instead** starts a project from a file.
+
+Nothing is uploaded. Auto cutout runs the on-device model that Clip studio uses and downloads it once the first time. Going back with takes recorded asks before it discards them.
+
+New effects are one `registerEffect` call in `src/engine/live/effects.ts`; see [the engine notes](docs/modules/engine.md#live-camera-path).
+
+## Browse your cloud files
+
+Once a storage account is connected (see [Back up and restore](#back-up-and-restore)), tap **Cloud files** on the home screen to look inside the container the way you would in a file explorer.
+
+- **Look around:** open folders, move up with the breadcrumb or the back arrow, switch between a grid of thumbnails and a list, sort by name, newest or largest, and filter to videos, photos or audio. The search box filters the folder you are in; turn on **Include subfolders** to list and search every file below it in one view.
+- **Pick files:** tap the circle on a file to select it, and once anything is selected, tapping any file adds or removes it. With nothing selected, tapping a file opens its details, with a preview of photos, video and audio that loads only when you ask for it.
+- **Download:** **Download** saves the selection to the device: to `Documents/ReelForge/Cloud` in the Android app, never replacing a file that is already there, and as ordinary browser downloads in a browser. Keep ReelForge open while it runs; progress and **Cancel** stay on screen.
+- **Start project:** with videos or photos selected, **Start project** fetches them and opens a new project with each as a clip.
+
+Browsing needs a connection that is allowed to list files. A Microsoft sign-in with **Storage Blob Data Reader** or **Contributor** can. A container SAS must include **List** as well as Read, Create and Write; if it does not, the screen tells you and shows how to make a new one.
+
 ## Make a soundbite
 
 1. Tap a video clip on the timeline, then tap **Soundbite**.
@@ -79,7 +109,7 @@ Saved pieces are the same clips as under **Clips** on the home screen, so you ca
 Tap **Settings** at the top of the home screen, then **Back up and restore**.
 
 - **Connect Azure Blob Storage:** in the Android app, open **Settings → Cloud storage**, choose **Microsoft sign-in**, and enter your directory (tenant) ID, application (client) ID and container URL without a SAS. Your browser handles sign-in; ReelForge keeps tokens only in memory and refreshes access while running. **Remember connection details** saves only those IDs and the URL; sign in again after closing the app. See [Microsoft storage setup](#microsoft-storage-setup) below.
-- **Container SAS alternative:** the browser and Android app also accept a container SAS generated in Azure with Read, Create and Write permissions. Use a short-lived URL for one container, never an account key. Session/device persistence is opt-in; the SAS is excluded from backups. **Disconnect** clears the app's active Microsoft session or saved SAS, without signing your browser out of Microsoft.
+- **Container SAS alternative:** the browser and Android app also accept a container SAS generated in Azure with Read, Create and Write permissions, plus List if you want to [browse your cloud files](#browse-your-cloud-files). Use a short-lived URL for one container, never an account key. Session/device persistence is opt-in; the SAS is excluded from backups. **Disconnect** clears the app's active Microsoft session or saved SAS, without signing your browser out of Microsoft.
 - **Save a backup** (**Download a backup** in a browser) writes one `.rfbackup` file with your projects and folders, the videos, photos and audio they use, your saved clips and your settings. The sheet shows how big it will be first, and with all your footage in it, it can be large. Turn off **Include videos, photos and clips** for a small file that has only your project layouts and settings.
 - **Upload a backup** writes that file directly to the connected Azure container in bounded pieces and shows progress. You can also choose **Upload files** in **Storage account** to send other finished files. Nothing uploads until you choose the upload action.
 - In the Android app the file is saved to `Documents/ReelForge`. Tap **Share a copy** to send it to Google Drive, email or anywhere else, and keep a copy off the phone: a backup that lives only on the phone is lost along with it. Sharing makes a temporary copy first, so it needs that much free space again, and the app deletes old temporary copies the next time you share.
@@ -101,7 +131,7 @@ Microsoft sign-in currently supports the Android app and Azure public cloud. Bro
 
 ## Privacy
 
-Projects, clips and media start in your browser's storage on this device. Saving or downloading creates another local copy; they are sent to an external service only when you explicitly share a file or upload through a connected Azure container. The automatic cutout and caption models may download their weights, but neither processing feature receives or sends your media. Clearing the site's data or uninstalling the app deletes local data, so save finished videos to your camera roll and [make a backup](#back-up-and-restore) of anything you want to keep.
+Projects, clips and media start in your browser's storage on this device. Saving or downloading creates another local copy; they are sent to an external service only when you explicitly share a file or upload through a connected Azure container. The camera records and applies its effects on the device, and your cloud files are listed or downloaded only while you have Cloud files open and choose to. The automatic cutout and caption models may download their weights, but neither processing feature receives or sends your media. Clearing the site's data or uninstalling the app deletes local data, so save finished videos to your camera roll and [make a backup](#back-up-and-restore) of anything you want to keep.
 
 ## Browser support
 

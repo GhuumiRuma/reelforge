@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { formatClock, formatDuration, formatTime, parseTime, safeFileName } from './util';
+import { formatClock, formatDuration, formatTime, numberedName, parseTime, safeFileName, splitExtension } from './util';
+
+describe('splitExtension', () => {
+  it('splits off the last short alphanumeric extension', () => {
+    expect(splitExtension('clip.mp4')).toEqual(['clip', '.mp4']);
+    expect(splitExtension('my.final.cut.MOV')).toEqual(['my.final.cut', '.MOV']);
+  });
+
+  it('leaves names without a real extension whole', () => {
+    expect(splitExtension('README')).toEqual(['README', '']);
+    expect(splitExtension('.gitignore')).toEqual(['.gitignore', '']);
+    expect(splitExtension('trailing.')).toEqual(['trailing.', '']);
+    expect(splitExtension('...')).toEqual(['...', '']);
+    expect(splitExtension('notes.' + 'x'.repeat(30))).toEqual(['notes.' + 'x'.repeat(30), '']);
+  });
+});
+
+describe('numberedName', () => {
+  it('puts the counter before the extension', () => {
+    expect(numberedName('clip.mp4', 2)).toBe('clip (2).mp4');
+    expect(numberedName('a.b.c.png', 10)).toBe('a.b.c (10).png');
+  });
+
+  it('adds it to the end when there is no extension', () => {
+    expect(numberedName('README', 3)).toBe('README (3)');
+  });
+});
 
 describe('safeFileName', () => {
   it('keeps spaces, dashes, accents and emoji', () => {

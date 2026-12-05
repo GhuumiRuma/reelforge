@@ -87,6 +87,11 @@ export const DEFAULT_TEXT_STYLE: TextStyle = {
   highlightOn: false,
 };
 
+/** The locale-aware name offered for a project that has not been named yet, such as "Video – Jun 3". */
+export function defaultProjectName(): string {
+  return `Video – ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+}
+
 /**
  * Creates an empty, vertically oriented project at the current clock time.
  *

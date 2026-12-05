@@ -233,3 +233,14 @@ export async function nativeSave(blob: Blob, name: string, opts?: WriteOptions):
   await writeNative(blob, `ReelForge/${name}`, 'documents', opts);
   return `Documents/ReelForge/${name}`;
 }
+
+/** Whether Documents/ReelForge/<name> is already there, so a save can pick another name instead of replacing it. */
+export async function nativeSavedFileExists(name: string): Promise<boolean> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  try {
+    await Filesystem.stat({ path: `ReelForge/${name}`, directory: Directory.Documents });
+    return true;
+  } catch {
+    return false;
+  }
+}
