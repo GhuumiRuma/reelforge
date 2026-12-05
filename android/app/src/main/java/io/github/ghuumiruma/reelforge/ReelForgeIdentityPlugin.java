@@ -1,4 +1,4 @@
-package io.github.monicariverawork.reelforge;
+package io.github.ghuumiruma.reelforge;
 
 import android.content.Intent;
 import android.net.Uri;

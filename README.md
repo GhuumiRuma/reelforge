@@ -16,6 +16,8 @@ After the first visit it works offline. Auto-captions download a speech model (a
 
 Install the new **ReelForge.apk** right over the app you already have. Android shows **Update**, and your projects, clips and settings stay. **Don't uninstall first**: that deletes everything the app has stored. After an update, the app offers to [back up your work](#back-up-and-restore).
 
+**One-time exception:** this version has a new app ID, so Android installs it as a second app next to the ReelForge you already have instead of updating it, and the two don't share projects or clips. In the old app, tap **Settings → Back up and restore** and save a backup that includes your videos, photos and clips. Open the new app, restore that backup, check that everything is there, then uninstall the old one. The same goes for ReelForge Experimental.
+
 If Android says **App not installed** because the app **conflicts with an existing package**, your copy of ReelForge comes from one of the first builds. Each of those was signed with a different key, so Android can't see the new app as an update of it, and they have no backup button. Save your finished videos to your camera roll, uninstall once (that deletes the projects stored in the app), then install the new version. Every build from here on installs over the one before it.
 
 ## What you can do
@@ -90,7 +92,7 @@ A backup isn't encrypted, so anyone who can open a downloaded or uploaded copy c
 
 Use an existing Microsoft Entra app registration in your storage account's tenant:
 
-1. Under **Authentication → Add a platform → Mobile and desktop applications**, add `io.github.monicariverawork.reelforge://oauth2redirect` for ReelForge and `io.github.monicariverawork.reelforge.experimental://oauth2redirect` for Experimental. These are native public-client redirects, not Web or SPA redirects; no client secret is needed.
+1. Under **Authentication → Add a platform → Mobile and desktop applications**, add `io.github.ghuumiruma.reelforge://oauth2redirect` for ReelForge and `io.github.ghuumiruma.reelforge.experimental://oauth2redirect` for Experimental. These are native public-client redirects, not Web or SPA redirects; no client secret is needed.
 2. Under **API permissions**, add **Azure Storage → Delegated permissions → user_impersonation**. Grant consent if tenant policy requires it. Sign-in uses authorization code with S256 PKCE through Android's browser, via AppAuth; refresh tokens never cross into the WebView or get saved to disk.
 3. Assign **Storage Blob Data Contributor** to the signed-in user or their group at the container or account scope. Ordinary **Contributor** and roles assigned only to the service principal do not authorize delegated user access. New role assignments can take time to propagate.
 4. Enter the registration's tenant/client IDs and an existing `https://account.blob.core.windows.net/container` URL in ReelForge. The app verifies access before connecting. Uploads and backup uploads remain explicit actions and use the same connection.
@@ -129,7 +131,7 @@ Features that are still being tried live in the **Experimental features** sectio
 - **Try it on your computer:** run `npm run dev:experimental`.
 - **Add a feature:** see [`src/experimental/README.md`](src/experimental/README.md).
 
-`.github/workflows/experimental.yml` builds the app on every push to `main`. It's signed with the same permanent key as ReelForge, and the workflow checks that its package is `io.github.monicariverawork.reelforge.experimental`, so it can never install over ReelForge. The APK never goes into a release or a workflow artifact, because both would be public here. Instead the workflow uploads it to a private Azure Storage container, which your website's deployment creates. Each run keeps versioned APK and JSON blobs named after the app version (for example, `ReelForge-Experimental-1.42-experimental.apk`) and also refreshes the fixed `ReelForge-Experimental.apk` and `ReelForge-Experimental.json` names used as the website's latest aliases. It signs in to Azure with a federated credential: GitHub vouches for the run, so no password or key is stored here. Azure accepts it only from jobs in this repository's `experimental` environment, and it can write to that one container and nothing else.
+`.github/workflows/experimental.yml` builds the app on every push to `main`. It's signed with the same permanent key as ReelForge, and the workflow checks that its package is `io.github.ghuumiruma.reelforge.experimental`, so it can never install over ReelForge. The APK never goes into a release or a workflow artifact, because both would be public here. Instead the workflow uploads it to a private Azure Storage container, which your website's deployment creates. Each run keeps versioned APK and JSON blobs named after the app version (for example, `ReelForge-Experimental-1.42-experimental.apk`) and also refreshes the fixed `ReelForge-Experimental.apk` and `ReelForge-Experimental.json` names used as the website's latest aliases. It signs in to Azure with a federated credential: GitHub vouches for the run, so no password or key is stored here. Azure accepts it only from jobs in this repository's `experimental` environment, and it can write to that one container and nothing else.
 
 To set it up, once:
 

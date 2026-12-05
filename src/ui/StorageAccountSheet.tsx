@@ -261,8 +261,8 @@ export function StorageAccountSheet({ onClose }: Props) {
               <details>
                 <summary>Azure app registration setup</summary>
                 <p>Under Authentication, add a Mobile and desktop applications redirect URI for the app you use:</p>
-                <p>ReelForge: <code>io.github.monicariverawork.reelforge://oauth2redirect</code></p>
-                <p>Experimental: <code>io.github.monicariverawork.reelforge.experimental://oauth2redirect</code></p>
+                <p>ReelForge: <code>io.github.ghuumiruma.reelforge://oauth2redirect</code></p>
+                <p>Experimental: <code>io.github.ghuumiruma.reelforge.experimental://oauth2redirect</code></p>
                 <p>Add the Azure Storage delegated permission <code>user_impersonation</code> and grant consent if your tenant requires it. Do not create a client secret.</p>
               </details>
             </div>
