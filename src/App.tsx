@@ -1,8 +1,10 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect } from 'react';
 import { backDepth } from './lib/back';
-import { useRoute } from './lib/route';
+import { useRoute, type Route } from './lib/route';
 import { useEditor } from './state/store';
+import { Camera } from './ui/Camera';
+import { CloudExplorer } from './ui/CloudExplorer';
 import { Progress } from './ui/common';
 import { DialogHost } from './ui/dialog';
 import { Editor } from './ui/Editor';
@@ -31,12 +33,28 @@ export function App() {
   }, []);
   return (
     <>
-      {route.name === 'editor' ? <Editor key={route.id} id={route.id} /> : route.name === 'studio' ? <Studio /> : <Home />}
+      <Screen route={route} />
       <TaskPill />
       <Toasts />
       <DialogHost />
     </>
   );
+}
+
+/** Mounts the screen for a route. A different project ID remounts the editor so no state carries over. */
+function Screen({ route }: { route: Route }) {
+  switch (route.name) {
+    case 'editor':
+      return <Editor key={route.id} id={route.id} />;
+    case 'studio':
+      return <Studio />;
+    case 'camera':
+      return <Camera />;
+    case 'cloud':
+      return <CloudExplorer />;
+    default:
+      return <Home />;
+  }
 }
 
 /**

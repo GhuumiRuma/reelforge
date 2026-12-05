@@ -571,7 +571,7 @@ export function buildFrame(p: Project, t: number, ctx: SceneContext): { spec: Fr
  * `pad` expands every edge and is useful for touch targets; dimensions are
  * already normalized to positive values when the quad is produced.
  */
-export function hitTest(q: HitQuad, px: number, py: number, pad = 0): boolean {
+export function hitTest(q: Pick<HitQuad, 'cx' | 'cy' | 'w' | 'h' | 'rot'>, px: number, py: number, pad = 0): boolean {
   const c = Math.cos(-q.rot);
   const s = Math.sin(-q.rot);
   const dx = px - q.cx;

@@ -137,3 +137,16 @@ export function settled(timeoutMs = 600): Promise<void> {
     check();
   });
 }
+
+/**
+ * Resolves once the sheets and dialogs closed a moment ago have unmounted and given their history entries back.
+ *
+ * Await it before navigating from a screen that had one open: an entry still on the stack is the one a route
+ * change would replace or pop.
+ */
+export async function afterClosing(): Promise<void> {
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await frame();
+  await frame();
+  await settled();
+}

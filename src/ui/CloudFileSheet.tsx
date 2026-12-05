@@ -1,0 +1,138 @@
+import { Clapperboard, Download, File as FileIcon, Image as ImageIcon, Music, Play } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { displayName, fileKind, isVisual, mimeFor, relativeFolder } from '../lib/cloudBrowse';
+import { downloadAzureBlob, signedBlobUrl, type AzureBlobConnection, type CloudFile } from '../lib/cloudStorage';
+import { formatBytes } from '../lib/util';
+import { Progress, Sheet } from './common';
+
+/** Beyond this a Microsoft-signed connection won't pull a file into memory just to preview it. */
+const PREVIEW_LIMIT = 100 * 1024 * 1024;
+
+interface Props {
+  connection: AzureBlobConnection;
+  file: CloudFile;
+  /** a transfer is already running, so the actions wait */
+  busy: boolean;
+  onClose: () => void;
+  onDownload: () => void;
+  onStart: () => void;
+}
+
+/** One file from the container: a preview where the connection allows one, its details, and the two things to do with it. */
+export function CloudFileSheet({ connection, file, busy, onClose, onDownload, onStart }: Props) {
+  const name = displayName(file.name);
+  const folder = relativeFolder(file.path, '');
+  return (
+    <Sheet title={name} onClose={onClose} tall closeIcon="x">
+      <Preview connection={connection} file={file} name={name} />
+      <dl className="cx-facts">
+        <div><dt>Size</dt><dd>{formatBytes(file.size)}</dd></div>
+        <div>
+          <dt>Modified</dt>
+          <dd>{file.modified === null ? 'Unknown' : new Date(file.modified).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</dd>
+        </div>
+        <div><dt>Type</dt><dd>{mimeFor(file.name, file.contentType)}</dd></div>
+        <div><dt>Folder</dt><dd>{folder || 'Top of the container'}</dd></div>
+      </dl>
+      <button className="primary-btn block" disabled={busy} onClick={onDownload}>
+        <Download size={20} aria-hidden />
+        Download
+      </button>
+      {isVisual(file) && (
+        <button className="secondary-btn block" disabled={busy} onClick={onStart}>
+          <Clapperboard size={20} aria-hidden />
+          Start project
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+interface PreviewProps {
+  connection: AzureBlobConnection;
+  file: CloudFile;
+  name: string;
+}
+
+/**
+ * A SAS link plays straight from the container. A Microsoft-signed connection has no link to hand
+ * the player, so a small file is loaded into memory on request instead.
+ */
+function Preview({ connection, file, name }: PreviewProps) {
+  const kind = fileKind(file.name, file.contentType);
+  const direct = signedBlobUrl(connection, file.path);
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const abort = useRef<AbortController | null>(null);
+  const url = direct ?? loaded;
+
+  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => () => {
+    if (loaded) URL.revokeObjectURL(loaded);
+  }, [loaded]);
+
+  const load = async () => {
+    const controller = new AbortController();
+    abort.current = controller;
+    setProblem(null);
+    setProgress(0);
+    try {
+      const blob = await downloadAzureBlob(connection, file.path, {
+        size: file.size,
+        contentType: mimeFor(file.name, file.contentType),
+        signal: controller.signal,
+        onProgress: ({ received, total }) => setProgress(Math.min(1, received / Math.max(1, total || file.size))),
+      });
+      if (!controller.signal.aborted) setLoaded(URL.createObjectURL(blob));
+    } catch (e) {
+      if (!controller.signal.aborted) setProblem(e instanceof Error ? e.message : 'Could not load the preview.');
+    } finally {
+      if (abort.current === controller) abort.current = null;
+      setProgress(null);
+    }
+  };
+
+  const Icon = kind === 'audio' ? Music : kind === 'image' ? ImageIcon : kind === 'video' ? Play : FileIcon;
+
+  if (url && !failed && kind !== 'other') {
+    const broken = () => setFailed(true);
+    return (
+      <div className={`cx-preview ${kind}`}>
+        {kind === 'image' && <img src={url} alt={name} onError={broken} />}
+        {kind === 'video' && <video src={url} controls playsInline preload="metadata" aria-label={name} onError={broken} />}
+        {kind === 'audio' && (
+          <>
+            <Music size={36} aria-hidden />
+            <audio src={url} controls preload="metadata" aria-label={name} onError={broken} />
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const canLoad = !direct && kind !== 'other' && file.size <= PREVIEW_LIMIT;
+  return (
+    <div className="cx-preview empty">
+      <Icon size={36} aria-hidden />
+      {progress !== null ? (
+        <div className="cx-preview-load" role="status">
+          <Progress value={progress} label="Loading preview" />
+          <button className="text-btn" onClick={() => abort.current?.abort()}>Cancel</button>
+        </div>
+      ) : canLoad ? (
+        <button className="secondary-btn" onClick={() => void load()}>Load preview</button>
+      ) : (
+        <p className="note">
+          {failed
+            ? 'This file would not play here. Download it to open it.'
+            : kind === 'other'
+              ? 'No preview for this kind of file.'
+              : 'Too large to preview here. Download it to watch.'}
+        </p>
+      )}
+      {problem && <p className="error-text" role="alert">{problem}</p>}
+    </div>
+  );
+}

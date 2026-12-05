@@ -20,8 +20,8 @@ import type {
 import { ClipError, encodeClip, posterFrame } from '../engine/clip';
 import { hasBackgroundRemoval, readBackgroundRemoval, writeBackgroundRemoval } from '../lib/background';
 import { clipSourceRange, timeStamp, uniqueName } from '../lib/clip';
-import { listClips, putClip, requestPersistence } from '../lib/db';
-import { aspectFor, audioItem, colorItem, imageItem, textItem, videoItem } from '../lib/defaults';
+import { listClips, listProjects, putClip, requestPersistence, saveProject } from '../lib/db';
+import { aspectFor, audioItem, colorItem, defaultProjectName, imageItem, newProject, textItem, videoItem } from '../lib/defaults';
 import { acquireWakeLock, primeKeyboard } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import {
@@ -35,6 +35,7 @@ import {
   MIN_DUR,
   pickLane,
   sampleKeyframes,
+  setSpeed,
   sourceTime,
   splitItem,
   upsertKeyframe,
@@ -42,6 +43,7 @@ import {
 } from '../lib/layout';
 import { importClip } from '../lib/library';
 import { captureFrame, getAsset, getBlob, importFiles } from '../lib/media';
+import { openProject } from '../lib/route';
 import { clamp, formatClock, safeFileName, uid } from '../lib/util';
 import { duration, now, pause, seek } from '../state/runtime';
 import { selectedItem, toast, useEditor, type ApplyOptions } from '../state/store';
@@ -53,21 +55,63 @@ const ed = () => useEditor.getState();
 // ---------------------------------------------------------------------------
 // Files picked on Home for a brand-new project, imported once the editor opens.
 
-const pendingImports = new Map<string, { files: File[]; backgroundRemoval?: BackgroundRemoval }>();
+/** What a new project's editor imports as soon as it opens. */
+interface PendingImport {
+  files: File[];
+  backgroundRemoval?: BackgroundRemoval;
+  /** playback speed of each file, in order (1 where missing) */
+  speeds?: number[];
+}
+
+const pendingImports = new Map<string, PendingImport>();
 
 /**
  * Hands files selected before route transition to the editor that will own the
  * newly created project. A copy of removal settings avoids later mutation.
  */
-export function setPendingImport(projectId: string, files: File[], backgroundRemoval?: BackgroundRemoval) {
-  pendingImports.set(projectId, { files, backgroundRemoval: backgroundRemoval ? { ...backgroundRemoval } : undefined });
+export function setPendingImport(projectId: string, files: File[], backgroundRemoval?: BackgroundRemoval, speeds?: number[]) {
+  pendingImports.set(projectId, {
+    files,
+    backgroundRemoval: backgroundRemoval ? { ...backgroundRemoval } : undefined,
+    speeds: speeds ? [...speeds] : undefined,
+  });
 }
 
 /** Atomically consumes a pending project import so a remount cannot insert it twice. */
-export function takePendingImport(projectId: string): { files: File[]; backgroundRemoval?: BackgroundRemoval } | null {
+export function takePendingImport(projectId: string): PendingImport | null {
   const f = pendingImports.get(projectId) ?? null;
   pendingImports.delete(projectId);
   return f;
+}
+
+export interface StartProjectOptions {
+  /** the project's name; the default is "Video – <date>", made unique among the saved projects */
+  name?: string;
+  /** playback speed of each file, in order (1 where missing) */
+  speeds?: number[];
+  /** swap the current screen for the editor, so leaving it goes Home (for screens that only exist to make a project) */
+  replace?: boolean;
+}
+
+/**
+ * Saves an empty project, queues the files for the editor that opens it, and opens it.
+ * Resolves to false, after telling the user, when the project could not be saved.
+ *
+ * Close any sheet before calling it with `replace`: a sheet's history entry is the one a replace would take.
+ */
+export async function startProject(files: File[], opts: StartProjectOptions = {}): Promise<boolean> {
+  const taken = (await listProjects().catch(() => [])).map((p) => p.name);
+  const p = newProject(uniqueName(opts.name ?? defaultProjectName(), taken));
+  try {
+    await saveProject(p);
+  } catch {
+    toast('Could not create the project: device storage may be full', 'error');
+    return false;
+  }
+  void requestPersistence();
+  setPendingImport(p.id, files, undefined, opts.speeds);
+  openProject(p.id, { replace: opts.replace });
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -345,6 +389,11 @@ export interface InsertOptions {
   autoAspect?: boolean;
   /** effect saved with a reusable library clip */
   backgroundRemoval?: BackgroundRemoval;
+  /**
+   * Playback speed of each main-track clip, in order (1 where missing).
+   * `importAndInsert` reads it per picked file; `insertMedia` per asset.
+   */
+  speeds?: number[];
 }
 
 /** Imports picked files and puts visual media on the main track or as overlays; audio becomes music. */
@@ -353,7 +402,7 @@ export async function importAndInsert(files: File[], target: 'main' | 'overlay',
   const s = ed();
   s.setTask({ label: files.length > 1 ? `Importing 1 of ${files.length}…` : 'Importing…', progress: 0 });
   try {
-    const { assets, errors } = await importFiles(files, (done, total) => {
+    const { assets, errors, sources } = await importFiles(files, (done, total) => {
       if (done < total) ed().setTask({ label: total > 1 ? `Importing ${done + 1} of ${total}…` : 'Importing…', progress: done / total });
     });
     if (errors.length === 1) toast(`Couldn't import ${errors[0]}`, 'error');
@@ -361,7 +410,9 @@ export async function importAndInsert(files: File[], target: 'main' | 'overlay',
     if (!ed().project) return;
     const visual = assets.filter((a) => a.kind !== 'audio');
     const audio = assets.filter((a) => a.kind === 'audio');
-    if (visual.length) insertMedia(visual, target, opts);
+    // A skipped file shifts the assets, so each keeps the speed of the file it came from.
+    const speeds = opts.speeds && visual.map((a) => opts.speeds![sources[assets.indexOf(a)]] ?? 1);
+    if (visual.length) insertMedia(visual, target, { ...opts, speeds });
     for (const a of audio) addAudio(a, 'music');
     if (assets.some((a) => a.kind === 'video' && !a.canDecodeVideo)) {
       toast('Some video uses a format this device may not export. If saving fails, convert it to H.264 MP4.', 'error');
@@ -394,6 +445,10 @@ export function insertMedia(assets: MediaAsset[], target: 'main' | 'overlay', op
     }
     ed().apply((d) => {
       d.main.splice(idx, 0, ...(items as MainItem[]));
+      items.forEach((it, i) => {
+        const speed = opts.speeds?.[i];
+        if (it.type === 'video' && speed && speed !== 1) setSpeed(d as Project, it.id, speed, assets[i]);
+      });
       if (aspect) d.aspect = aspect;
     });
     const first = ed().project!.main.find((m) => m.id === items[0].id);

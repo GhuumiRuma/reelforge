@@ -21,19 +21,19 @@ describes how those contracts cooperate.
 | --- | --- | --- |
 | Timeline domain helpers | `defaults.ts`, `layout.ts`, `clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
 | Persistence | `db.ts`, `backup.ts`, `backupStore.ts`, `backupReminder.ts`, `build.ts` | IndexedDB schema, backup container, merge restore, live preference adapter and update reminders |
-| Cloud storage | `cloudStorage.ts`, `azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime and upload block blobs with cancellation/progress |
+| Cloud storage | `cloudStorage.ts`, `cloudBrowse.ts`, `cloudTransfer.ts`, `azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
 | Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
 | Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
-| External media adapters | `social.ts`, `youtube.ts`, `route.ts` | Parse/extract public posts and YouTube results, download on Android, and expose hash routes |
+| External media adapters | `social.ts`, `youtube.ts`, `route.ts` | Parse/extract public posts and YouTube results, download on Android, and expose hash routes (home, Studio, editor, camera, cloud files) |
 | General utilities | `util.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names |
 
 ## File and public-API index
 
 ### Project construction and timeline behavior
 
-- **`defaults.ts`** — `DEFAULT_ADJUST`, `DEFAULT_TEXT_STYLE`, `defaultVisual`,
-  `newProject`, `videoItem`, `imageItem`, `colorItem`, `textItem`,
+- **`defaults.ts`** — `DEFAULT_ADJUST`, `DEFAULT_TEXT_STYLE`, `defaultProjectName`,
+  `defaultVisual`, `newProject`, `videoItem`, `imageItem`, `colorItem`, `textItem`,
   `audioItem`, `aspectFor`. Factories create independent nested objects and
   stable client IDs; they do not persist the project.
 - **`layout.ts`** — `MIN_DUR`, `FREE_TRACKS`, `ALL_TRACKS`, `itemEnd`,
@@ -65,7 +65,21 @@ describes how those contracts cooperate.
 - **`cloudStorage.ts`** — `AzureBlobConnection` discriminates Microsoft and SAS
   connections; validates container URLs, tests access and uploads cancellable
   block blobs. Microsoft sessions are memory-only; remembered setup details and
-  SAS credentials are excluded from the backup settings whitelist.
+  SAS credentials are excluded from the backup settings whitelist. Browsing adds
+  `CloudFolder`/`CloudFile`/`CloudEntry`/`CloudListing`, `ListOptions`,
+  `DownloadOptions`/`DownloadProgress`, `canListCloudFiles`, `signedBlobUrl`,
+  `parseBlobList`, `listAzureBlobs` and `downloadAzureBlob`.
+- **`cloudBrowse.ts`** — pure helpers behind the file explorer: `fileKind`,
+  `mimeFor`, `isMedia`, `isVisual`, `displayName`, `breadcrumbs`,
+  `relativeFolder`, `parentPrefix`, `filterEntries`, `sortEntries`,
+  `mergeEntries`, `toggleSelected`, `selectedFiles`, `selectionSummary`,
+  `saveNames`, `explainCloudError`, plus `FileKind`, `KindFilter`, `SortKey`,
+  `Crumb` and `CloudProblem`. No I/O.
+- **`cloudTransfer.ts`** — `downloadToDevice` saves a selection (Android:
+  `Documents/ReelForge/Cloud`, never replacing an existing file; browsers: one
+  download per file) and `fetchAsFiles` returns it as `File`s for a new project;
+  `overallFraction`, `downloadSummary`, `TransferProgress`, `TransferOptions`,
+  `DeviceDownload` and `FetchedFiles` describe progress and results.
 - **`azureIdentity.ts`** — Android identity bridge. `ReelForgeIdentityPlugin`
   uses AppAuth's browser authorization-code/PKCE flow, keeps refresh tokens in
   native memory and supplies a fresh access token for verification, each upload
@@ -87,7 +101,9 @@ describes how those contracts cooperate.
 
 - **`media.ts`** — `mediaEvents`, `registerAsset`,
   `getAsset`, `loadAssets`, `getBlob`, `getObjectUrl`, `peekObjectUrl`;
-  `kindOf`, `probe`, `importFiles`, `makeCanvas`, `canvasToBlob`,
+  `kindOf`, `probe`, `importFiles` (returns `assets`, `errors` and `sources`, the
+  index in the input of the file each asset came from, so per-file settings such
+  as a take's speed survive a skipped file), `makeCanvas`, `canvasToBlob`,
   `loadVideoElement`, `seekElement`;
   `getImage`/`peekImage`; `ThumbStrip`, `getThumbStrip`, `ensureThumbs`;
   `PEAK_RATE`, `getPeaksSync`, `ensurePeaks`, `decodeWholeAudio`,
@@ -103,8 +119,10 @@ describes how those contracts cooperate.
   `TextRenderOpts`,
   `renderTextCanvas`, `textCharCount`.
 - **`filters.ts`** — `FxParams`, `ADJUST_KEYS`, `ADJUST_DEFS`, `FilterDef`,
-  `FILTERS`, `computeFx`. A `null` result tells the renderer that no effect
-  pass is needed.
+  `FILTERS`, `fxFromPreset`, `computeFx`. A `null` result tells the renderer
+  that no effect pass is needed. `fxFromPreset` scales one preset by an amount
+  and is what the live camera uses; `computeFx` adds a clip's manual adjustments
+  on top of it.
 - **`color.ts`** — `RGB`, `HSL`, `parseHex`, `toRgb`, `toHex`, `toHsl`,
   `fromHsl`, `luminance`, `ratio`, `contrast`, `nearestLightness`. These
   routines are pure and use WCAG sRGB luminance.
@@ -115,12 +133,14 @@ describes how those contracts cooperate.
 
 ### Platform, routing and external services
 
-- **`back.ts`** — `pushBack`, `useBack`, `backDepth`, `settled`; maintains a
-  stack over browser history so the top sheet consumes Android/iOS back.
+- **`back.ts`** — `pushBack`, `useBack`, `backDepth`, `settled`, `afterClosing`;
+  maintains a stack over browser history so the top sheet consumes Android/iOS
+  back. A screen that closes a sheet and then navigates awaits `afterClosing()`
+  first, so the sheet's history entry is gone before the route changes.
 - **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`.
 - **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
-  `nativeNet`, `WriteOptions`, `nativeShare`, `nativeSave`.
+  `nativeNet`, `WriteOptions`, `nativeShare`, `nativeSave`, `nativeSavedFileExists`.
 - **`backgroundDownload.ts`** — `BackgroundDownloadPlan`,
   `BackgroundDownloadJob`, `startBackgroundDownload`,
   `listBackgroundDownloads`, `readBackgroundDownload`,
@@ -128,8 +148,9 @@ describes how those contracts cooperate.
   Android media URLs to the system downloader and recovers durable files later.
 - **`haptics.ts`** — `haptic`, using Vibration on Android and a hidden native
   switch compatibility path on iOS.
-- **`route.ts`** — `Route`, `useRoute`, `openProject`, `openStudio`, `goHome`.
-  Routing is hash based and uses `useSyncExternalStore`.
+- **`route.ts`** — `Route`, `parseRoute`, `useRoute`, `openProject`, `openStudio`,
+  `openCamera`, `openCloud`, `goHome`. Routing is hash based (`#/studio`,
+  `#/camera`, `#/cloud`, `#/p/<id>`) and uses `useSyncExternalStore`.
 - **`youtube.ts`** — `YtVideo`, `YouTubeError`, `canUseYouTubeApi`,
   `searchYouTube`, `DownloadOptions`, `Downloaded`, `downloadYouTube`,
   `PreparedYouTubeDownload`, `prepareYouTubeDownload`, `youTubeDetails`.
@@ -143,7 +164,7 @@ describes how those contracts cooperate.
   `formatTime`, `formatClock`, `parseTime`, `formatDuration`, `formatBytes`,
   `ago`, `hexToRgb`, `rgba`, `debounce`, `isIOS`, `isAndroid`,
   `isStandalone`, `nextFrame`, `sleep`, `even`, `deepClone`, `isNativeApp`,
-  `downloadBlob`, `safeFileName`.
+  `downloadBlob`, `safeFileName`, `splitExtension`, `numberedName`.
 
 ## Main data flows
 
@@ -294,7 +315,15 @@ should be treated as sensitive.
 - Filesystem writes use 3 MiB chunks. Cancellation/error removes a partial
   native file. Sharing writes to cache and the next share removes cache copies
   older than 24 hours; retention avoids racing a receiving app that still reads
-  the shared URI. `nativeSave` writes under `Documents/ReelForge`.
+  the shared URI. `nativeSave` writes under `Documents/ReelForge`, and
+  `nativeSavedFileExists` reports whether a name there is taken so cloud downloads
+  can pick `clip (2).mp4` instead of replacing an earlier file.
+- Cloud downloads (`downloadAzureBlob`) stream in browsers into a `Blob` that is
+  folded together every 8 MiB, so a large file is not held in the heap. The
+  Android bridge returns a response as one base64 string, so there a file is
+  requested in 4 MiB `Range` slices; a server that ignores the range ends the loop
+  with the whole file. Listing responses are read by hand rather than with a DOM
+  parser, which is not available in workers and tests.
 - `SystemBars`, share and filesystem imports are dynamic so browser builds do
   not initialize native-only packages.
 
@@ -315,9 +344,14 @@ while unexpected formats remain errors at the caller boundary.
 
 ## Browser behavior, routing and UI helpers
 
-`route.ts` stores route snapshots in a tiny external store. `openProject` and
-`openStudio` append hash entries and mark them as eligible for a one-step
-history return; routes opened directly fall back to hash replacement.
+`route.ts` stores route snapshots in a tiny external store. `openProject`,
+`openStudio`, `openCamera` and `openCloud` append hash entries and mark them as
+eligible for a one-step history return; routes opened directly fall back to hash
+replacement. `openProject(id, { replace: true })` swaps the current entry
+instead. The camera and the cloud explorer use it because they exist only to
+make a project, so leaving the editor goes Home rather than back to a used-up
+recording or list. A sheet's history entry is the one a replace would take, so
+callers close sheets and await `afterClosing()` before navigating.
 
 `back.ts` layers modal entries onto browser history independently of route
 hashes. It ignores `popstate` events caused by its own programmatic rewinds and
@@ -344,8 +378,10 @@ ephemeral browser download object URL that is revoked after one minute.
 Font loading is deduplicated and failures intentionally fall through to CSS
 fallback fonts. `fontEvents` asks renderers to retry after an attempt.
 
-`computeFx` multiplies preset parameters by `filterAmount` and adds manual
-adjustments. `background.ts` validates untrusted persisted settings, clamps
+`fxFromPreset` scales one filter preset by an amount; `computeFx` delegates to it
+(multiplying preset parameters by `filterAmount`) and adds manual adjustments.
+The live camera calls `fxFromPreset` directly because it has no adjustments.
+`background.ts` validates untrusted persisted settings, clamps
 renderer ranges and translates older chroma-only projects without mutating
 them on read. `writeBackgroundRemoval` makes modern and legacy persisted shapes
 consistent.
@@ -362,4 +398,5 @@ Across the subsystem:
   an external URL or explicitly downloads/shares the result. Android social
   and YouTube adapters send only the network requests needed for that selected
   public source and rely on the platform cookie jar rather than a ReelForge
-  service.
+  service. Container listing, previews and downloads are requested only by the
+  explorer, after the person opens it and asks.

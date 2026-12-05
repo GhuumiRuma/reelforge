@@ -1,0 +1,230 @@
+/**
+ * Everything the person has switched on in the camera: the look, the green screen and its backdrop, the frame, and the
+ * stickers and text they placed. It is plain data and a reducer, so the screen, the compositor and the tests all read
+ * the same thing, and the pose maths for dragging and pinching lives here rather than in a pointer handler.
+ */
+import type { BackgroundRemoval } from '../../types';
+import { normalizeBackgroundRemoval } from '../../lib/background';
+import { clamp, hexToRgb, uid } from '../../lib/util';
+
+export type GreenMode = BackgroundRemoval['mode'];
+export type GreenState = BackgroundRemoval;
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * How far a color sits from gray in the shader's color-difference space, where the key measures its radius. Gray,
+ * white and black are all exactly this far from the key, so a radius that reaches it would cut them out too.
+ */
+export function chromaReach(hex: string): number {
+  const [r, g, b] = hexToRgb(hex);
+  return Math.hypot(r * -0.100644 + g * -0.338572 + b * 0.439216, r * 0.439216 + g * -0.398942 + b * -0.040274);
+}
+
+/**
+ * The strength and edge softness a key color starts at. A dull cloth sits close to gray in that space, so the 0.4 that
+ * suits pure #00ff00 is wider than everything in view and removes the whole picture. Half the reach clears the cloth
+ * through shadows and folds, and the softness ends the fade well short of gray, so the person stays in.
+ */
+export function keyTolerance(hex: string): Pick<GreenState, 'similarity' | 'smoothness'> {
+  const reach = Math.max(chromaReach(hex), 0.1);
+  return { similarity: round2(reach * 0.5), smoothness: round2(reach * 0.25) };
+}
+
+const START_KEY = '#00b140';
+
+/** Colors a real green screen is closest to, so the key starts near the cloth and not at pure #00ff00. */
+export const DEFAULT_GREEN: GreenState = {
+  mode: 'off',
+  color: START_KEY,
+  ...keyTolerance(START_KEY),
+  feather: 0.12,
+};
+
+interface Placed {
+  id: string;
+  /** position of the centre, as a fraction of the picture's width and height from its middle */
+  x: number;
+  y: number;
+  /** 1 is the size it is added at */
+  scale: number;
+  /** degrees, clockwise */
+  rotation: number;
+}
+
+export interface StickerLive extends Placed {
+  kind: 'sticker';
+  effectId: string;
+}
+
+export interface TextLive extends Placed {
+  kind: 'text';
+  text: string;
+  /** an entry in `TEXT_PRESETS` */
+  presetId: string;
+}
+
+export type LiveItem = StickerLive | TextLive;
+
+export interface LiveState {
+  look: string;
+  /** how much of the look is applied, 0 to 1 */
+  lookAmount: number;
+  green: GreenState;
+  /** an effect id, `none`, or `media` for the photo or video the person picked */
+  backdrop: string;
+  frame: string;
+  mirror: boolean;
+  items: LiveItem[];
+}
+
+/** Stickers and text together stop here, so the picture stays readable and the GPU memory bounded. */
+export const MAX_ITEMS = 24;
+export const MIN_SCALE = 0.2;
+export const MAX_SCALE = 6;
+
+export function initialLiveState(mirror = true): LiveState {
+  return { look: 'none', lookAmount: 1, green: { ...DEFAULT_GREEN }, backdrop: 'none', frame: 'none', mirror, items: [] };
+}
+
+/** The same state with the look, the green screen and the backdrop off, so the camera's own picture shows. */
+export function pictureOnly(state: LiveState): LiveState {
+  return { ...state, look: 'none', green: { ...state.green, mode: 'off' }, backdrop: 'none' };
+}
+
+export type ItemPatch = Partial<Pick<Placed, 'x' | 'y' | 'scale' | 'rotation'>> & { text?: string; presetId?: string };
+
+export type LiveAction =
+  | { type: 'look'; id: string }
+  | { type: 'lookAmount'; value: number }
+  | { type: 'green'; patch: Partial<GreenState> }
+  | { type: 'backdrop'; id: string }
+  | { type: 'frame'; id: string }
+  | { type: 'mirror'; on: boolean }
+  | { type: 'add'; item: LiveItem }
+  | { type: 'update'; id: string; patch: ItemPatch }
+  | { type: 'remove'; id: string }
+  | { type: 'raise'; id: string };
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** Applies a green screen change, keeping only values the renderer can use and clamping the rest. */
+function mergeGreen(prev: GreenState, patch: Partial<GreenState>): GreenState {
+  const next: GreenState = { ...prev };
+  if (patch.mode === 'off' || patch.mode === 'color' || patch.mode === 'subject') next.mode = patch.mode;
+  const color = typeof patch.color === 'string' && /^#[0-9a-f]{6}$/i.test(patch.color) ? patch.color.toLowerCase() : null;
+  if (color !== null && color !== prev.color) {
+    // Each key color has its own useful radius, so a new one starts there. A value sent with it still wins below.
+    Object.assign(next, { color }, keyTolerance(color));
+  }
+  if (finite(patch.similarity)) next.similarity = patch.similarity;
+  if (finite(patch.smoothness)) next.smoothness = patch.smoothness;
+  if (finite(patch.feather)) next.feather = patch.feather;
+  return normalizeBackgroundRemoval(next);
+}
+
+function patchItem(item: LiveItem, patch: ItemPatch): LiveItem {
+  const pose: Pick<Placed, 'x' | 'y' | 'scale' | 'rotation'> = {
+    x: finite(patch.x) ? clamp(patch.x, -0.5, 0.5) : item.x,
+    y: finite(patch.y) ? clamp(patch.y, -0.5, 0.5) : item.y,
+    scale: finite(patch.scale) ? clamp(patch.scale, MIN_SCALE, MAX_SCALE) : item.scale,
+    rotation: finite(patch.rotation) ? wrapDegrees(patch.rotation) : item.rotation,
+  };
+  if (item.kind === 'text') {
+    return { ...item, ...pose, text: patch.text ?? item.text, presetId: patch.presetId ?? item.presetId };
+  }
+  return { ...item, ...pose };
+}
+
+export function liveReducer(state: LiveState, action: LiveAction): LiveState {
+  switch (action.type) {
+    case 'look':
+      return state.look === action.id ? state : { ...state, look: action.id };
+    case 'lookAmount':
+      return { ...state, lookAmount: clamp(action.value, 0, 1) };
+    case 'green':
+      return { ...state, green: mergeGreen(state.green, action.patch) };
+    case 'backdrop': {
+      // A backdrop only shows where something is cut out, so choosing one turns the cutout on.
+      const needsCutout = action.id !== 'none' && state.green.mode === 'off';
+      return {
+        ...state,
+        backdrop: action.id,
+        green: needsCutout ? mergeGreen(state.green, { mode: 'subject' }) : state.green,
+      };
+    }
+    case 'frame':
+      return state.frame === action.id ? state : { ...state, frame: action.id };
+    case 'mirror':
+      return state.mirror === action.on ? state : { ...state, mirror: action.on };
+    case 'add':
+      if (state.items.length >= MAX_ITEMS || state.items.some((item) => item.id === action.item.id)) return state;
+      // Through the same limits as an update, so no item can start outside them.
+      return { ...state, items: [...state.items, patchItem(action.item, action.item)] };
+    case 'update':
+      return { ...state, items: state.items.map((item) => (item.id === action.id ? patchItem(item, action.patch) : item)) };
+    case 'remove':
+      return { ...state, items: state.items.filter((item) => item.id !== action.id) };
+    case 'raise': {
+      const at = state.items.findIndex((item) => item.id === action.id);
+      if (at < 0 || at === state.items.length - 1) return state;
+      return { ...state, items: [...state.items.filter((_, i) => i !== at), state.items[at]!] };
+    }
+  }
+}
+
+/** Where the next sticker goes: the middle, nudged so ones added in a row do not hide each other. */
+export function spawnPosition(count: number): { x: number; y: number } {
+  const step = (count % 5) - 2;
+  return { x: step * 0.04, y: -0.05 + step * -0.03 };
+}
+
+export function newSticker(effectId: string, count: number): StickerLive {
+  return { kind: 'sticker', id: uid('ls_'), effectId, ...spawnPosition(count), scale: 1, rotation: 0 };
+}
+
+export function newText(text: string, presetId: string, count: number): TextLive {
+  return { kind: 'text', id: uid('lt_'), text, presetId, ...spawnPosition(count), scale: 1, rotation: 0 };
+}
+
+/** An angle in degrees brought into (-180, 180]. */
+export function wrapDegrees(deg: number): number {
+  const wrapped = ((((deg + 180) % 360) + 360) % 360) - 180;
+  return wrapped === -180 ? 180 : wrapped;
+}
+
+/** How a finger or two moved an item since the gesture began: pixels, a scale factor, and degrees. */
+export interface Gesture {
+  dx: number;
+  dy: number;
+  scale: number;
+  rotation: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** The pose an item takes after a gesture, measured from where it was when the gesture started. */
+export function applyGesture(item: Pick<Placed, 'x' | 'y' | 'scale' | 'rotation'>, g: Gesture, width: number, height: number) {
+  return {
+    x: clamp(item.x + g.dx / width, -0.5, 0.5),
+    y: clamp(item.y + g.dy / height, -0.5, 0.5),
+    scale: clamp(item.scale * g.scale, MIN_SCALE, MAX_SCALE),
+    rotation: wrapDegrees(item.rotation + g.rotation),
+  };
+}
+
+/** What two fingers did between their start points (`a0`, `b0`) and now (`a1`, `b1`): the midpoint's move, the spread, the twist. */
+export function pinchDelta(a0: Point, b0: Point, a1: Point, b1: Point): Gesture {
+  const d0 = Math.hypot(b0.x - a0.x, b0.y - a0.y);
+  const d1 = Math.hypot(b1.x - a1.x, b1.y - a1.y);
+  const turn = Math.atan2(b1.y - a1.y, b1.x - a1.x) - Math.atan2(b0.y - a0.y, b0.x - a0.x);
+  return {
+    dx: (a1.x + b1.x) / 2 - (a0.x + b0.x) / 2,
+    dy: (a1.y + b1.y) / 2 - (a0.y + b0.y) / 2,
+    scale: d0 > 1e-6 && d1 > 1e-6 ? d1 / d0 : 1,
+    rotation: wrapDegrees((turn * 180) / Math.PI),
+  };
+}

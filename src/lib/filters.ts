@@ -93,16 +93,24 @@ export const FILTERS: FilterDef[] = [
  */
 export function computeFx(v: Pick<Visual, 'filter' | 'filterAmount' | 'adjust'>): FxParams | null {
   const def = FILTERS.find((f) => f.id === v.filter);
-  const a = def && def.id !== 'none' ? v.filterAmount : 0;
+  return fxFromPreset(def && def.id !== 'none' ? def.params : undefined, v.filterAmount, v.adjust);
+}
+
+/**
+ * The same hand-off for preset parameters that are not in `FILTERS`, such as a look registered by the live camera.
+ * `params` are scaled by `amount`, `adjust` is added, and `null` means nothing changes the image.
+ */
+export function fxFromPreset(params: Partial<FxParams> | undefined, amount: number, adjust?: Partial<Adjust>): FxParams | null {
+  const a = params ? amount : 0;
   let any = false;
   const out = {
-    sepia: (def?.params.sepia ?? 0) * a,
-    splitShadow: def?.params.splitShadow ?? [0.5, 0.5, 0.5],
-    splitHighlight: def?.params.splitHighlight ?? [0.5, 0.5, 0.5],
-    splitAmount: (def?.params.splitAmount ?? 0) * a,
+    sepia: (params?.sepia ?? 0) * a,
+    splitShadow: params?.splitShadow ?? [0.5, 0.5, 0.5],
+    splitHighlight: params?.splitHighlight ?? [0.5, 0.5, 0.5],
+    splitAmount: (params?.splitAmount ?? 0) * a,
   } as FxParams;
   for (const k of ADJUST_KEYS) {
-    const val = (def?.params[k] ?? 0) * a + (v.adjust?.[k] ?? 0);
+    const val = (params?.[k] ?? 0) * a + (adjust?.[k] ?? 0);
     out[k] = val;
     if (Math.abs(val) > 1e-4) any = true;
   }

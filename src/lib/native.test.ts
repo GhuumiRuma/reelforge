@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { nativeFetch, nativePut, nativeShare } from './native';
+import { nativeFetch, nativePut, nativeSavedFileExists, nativeShare } from './native';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -8,6 +8,7 @@ const DAY = 24 * HOUR;
 const fake = vi.hoisted(() => ({
   log: [] as string[],
   files: [] as { name: string; type: 'file' | 'directory'; mtime: number }[],
+  saved: [] as string[],
   listFails: false,
   deleteFails: false,
   requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string }[],
@@ -38,6 +39,10 @@ vi.mock('@capacitor/filesystem', () => ({
     },
     writeFile: async ({ path }: { path: string }) => void fake.log.push(`write ${path}`),
     appendFile: async () => undefined,
+    stat: async ({ path }: { path: string }) => {
+      if (!fake.saved.includes(path)) throw new Error('File does not exist');
+      return { type: 'file', size: 1, mtime: 0, uri: `file:///documents/${path}` };
+    },
     getUri: async ({ path }: { path: string }) => ({ uri: `file:///cache/${path}` }),
   },
 }));
@@ -79,6 +84,19 @@ describe('sharing a file from the Android app', () => {
     fake.deleteFails = true;
     await expect(nativeShare(file(), 'ReelForge backup')).resolves.toBe('shared');
     expect(fake.log).toEqual(['list share', 'delete share/old.rfbackup', ...newCopy]);
+  });
+});
+
+describe('checking for a file already saved on the phone', () => {
+  beforeEach(() => {
+    fake.saved = [];
+  });
+
+  it('finds files under Documents/ReelForge and reports the rest as absent', async () => {
+    fake.saved = ['ReelForge/Cloud/clip.mp4'];
+    await expect(nativeSavedFileExists('Cloud/clip.mp4')).resolves.toBe(true);
+    await expect(nativeSavedFileExists('Cloud/clip (2).mp4')).resolves.toBe(false);
+    await expect(nativeSavedFileExists('clip.mp4')).resolves.toBe(false);
   });
 });
 

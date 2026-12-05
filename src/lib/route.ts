@@ -7,17 +7,24 @@
 import { useSyncExternalStore } from 'react';
 
 /** Reachable top-level routes; project-specific URLs carry the stable project ID in the hash. */
-export type Route = { name: 'home' } | { name: 'editor'; id: string } | { name: 'studio' };
+export type Route =
+  | { name: 'home' }
+  | { name: 'editor'; id: string }
+  | { name: 'studio' }
+  | { name: 'camera' }
+  | { name: 'cloud' };
 
-/** Parses the current hash, falling back to Home for unknown or incomplete paths. */
-function parse(): Route {
-  if (/^#\/studio\b/.test(location.hash)) return { name: 'studio' };
-  const m = /^#\/p\/([\w-]+)/.exec(location.hash);
+/** Parses a location hash, falling back to Home for unknown or incomplete paths. */
+export function parseRoute(hash: string): Route {
+  if (/^#\/studio\b/.test(hash)) return { name: 'studio' };
+  if (/^#\/camera\b/.test(hash)) return { name: 'camera' };
+  if (/^#\/cloud\b/.test(hash)) return { name: 'cloud' };
+  const m = /^#\/p\/([\w-]+)/.exec(hash);
   return m ? { name: 'editor', id: m[1] } : { name: 'home' };
 }
 
 /** Current route snapshot consumed by `useSyncExternalStore`. */
-let current: Route = typeof location !== 'undefined' ? parse() : { name: 'home' };
+let current: Route = typeof location !== 'undefined' ? parseRoute(location.hash) : { name: 'home' };
 /** Subscribers notified only after the hash changes to a meaningfully different route. */
 const listeners = new Set<() => void>();
 /** Whether the editor entry was pushed on top of Home (so leaving can simply go back). */
@@ -25,7 +32,7 @@ let pushedFromHome = false;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('hashchange', () => {
-    const next = parse();
+    const next = parseRoute(location.hash);
     if (next.name === 'home') pushedFromHome = false;
     if (next.name !== current.name || (next.name === 'editor' && current.name === 'editor' && next.id !== current.id)) {
       current = next;
@@ -54,16 +61,33 @@ export function useRoute(): Route {
 /**
  * Opens a project by appending a hash-history entry from the current screen.
  * The entry is marked as having a previous in-app screen so `goHome` can try one history rewind.
+ *
+ * `replace` swaps the current entry instead, for a screen that exists only to make the project (the camera, the
+ * cloud files): leaving the editor then goes Home, not back to a recording or a list that has been used up.
+ * Close any sheet first, since its history entry is the one a replace would take.
  */
-export function openProject(id: string) {
+export function openProject(id: string, opts: { replace?: boolean } = {}) {
   pushedFromHome = true;
-  location.hash = `#/p/${id}`;
+  if (opts.replace) location.replace(`#/p/${id}`);
+  else location.hash = `#/p/${id}`;
 }
 
 /** Opens the studio hash route and records that a previous in-app history entry may be available. */
 export function openStudio() {
   pushedFromHome = true;
   location.hash = '#/studio';
+}
+
+/** Opens the in-app camera, which makes a new project from what it records. */
+export function openCamera() {
+  pushedFromHome = true;
+  location.hash = '#/camera';
+}
+
+/** Opens the explorer for the files in the connected cloud storage. */
+export function openCloud() {
+  pushedFromHome = true;
+  location.hash = '#/cloud';
 }
 
 /**
