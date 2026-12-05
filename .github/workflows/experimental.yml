@@ -21,7 +21,7 @@ env:
   # The same permanent key as ReelForge (see android.yml), so each build installs over the one before it.
   EXPECTED_CERT_SHA256: 7671c92462d13c9c7725ddbef4d21e3cb7e50d519c0c645d49fccf4f036c65cc
   # Its own package id, so it can never install over ReelForge (the experimental build type in build.gradle).
-  EXPECTED_PACKAGE: io.github.monicariverawork.reelforge.experimental
+  EXPECTED_PACKAGE: io.github.ghuumiruma.reelforge.experimental
   CONTAINER: reelforge-experimental
 
 jobs:

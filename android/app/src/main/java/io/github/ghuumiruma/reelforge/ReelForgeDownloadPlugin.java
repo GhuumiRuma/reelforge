@@ -1,4 +1,4 @@
-package io.github.monicariverawork.reelforge;
+package io.github.ghuumiruma.reelforge;
 
 import android.Manifest;
 import android.content.pm.PackageManager;

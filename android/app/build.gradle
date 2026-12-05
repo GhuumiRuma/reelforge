@@ -1,11 +1,11 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "io.github.monicariverawork.reelforge"
+    namespace = "io.github.ghuumiruma.reelforge"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "io.github.monicariverawork.reelforge"
-        manifestPlaceholders = [appAuthRedirectScheme: "io.github.monicariverawork.reelforge"]
+        applicationId "io.github.ghuumiruma.reelforge"
+        manifestPlaceholders = [appAuthRedirectScheme: "io.github.ghuumiruma.reelforge"]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // CI passes the run number so each build installs over the previous one.
@@ -42,7 +42,7 @@ android {
         experimental {
             initWith release
             applicationIdSuffix ".experimental"
-            manifestPlaceholders = [appAuthRedirectScheme: "io.github.monicariverawork.reelforge.experimental"]
+            manifestPlaceholders = [appAuthRedirectScheme: "io.github.ghuumiruma.reelforge.experimental"]
             versionNameSuffix "-experimental"
             // The Capacitor libraries only have debug and release.
             matchingFallbacks = ['release']
