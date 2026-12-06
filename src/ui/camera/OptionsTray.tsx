@@ -9,16 +9,20 @@ const FRAMING: { value: CameraFraming; label: string }[] = [
   { value: 'fill', label: 'Fill frame' },
 ];
 
+const EXPOSURE_TIME_UNIT_MICROSECONDS = 100;
+
 const choiceLabel = (value: string) => value.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase());
 
-function formatRange(value: number, min: number, max: number, format: CameraOptionFormat): string {
+export function formatRange(value: number, min: number, max: number, format: CameraOptionFormat): string {
   switch (format) {
     case 'signed':
       return `${value > 0 ? '+' : ''}${Number(value.toFixed(2))}`;
     case 'percent':
       return `${Math.round(((value - min) / (max - min)) * 100)}%`;
-    case 'time':
-      return value >= 1000 ? `${Number((value / 1000).toFixed(1))} ms` : `${Math.round(value)} µs`;
+    case 'time': {
+      const microseconds = value * EXPOSURE_TIME_UNIT_MICROSECONDS;
+      return microseconds >= 1000 ? `${Number((microseconds / 1000).toFixed(1))} ms` : `${Math.round(microseconds)} µs`;
+    }
     case 'kelvin':
       return `${Math.round(value)} K`;
     case 'zoom':

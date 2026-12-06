@@ -9,17 +9,23 @@ const fake = vi.hoisted(() => ({
   texts: new Map<string, string>(),
   binary: new Map<string, Uint8Array<ArrayBuffer>>(),
   writes: [] as string[],
+  directoryReads: 0,
+  recordLists: 0,
+  writeHook: null as null | ((path: string) => Promise<void>),
   merged: [] as LocalLibraryRecord[],
   settings: new Map<string, string>(),
 }));
 
 vi.mock('./native', () => ({
   isNative: () => true,
-  NATIVE_LIBRARY_MANIFEST: 'ReelForge/Library/manifest.json',
+  NATIVE_LIBRARY_MANIFEST: 'ReelForge/Library/io.github.monicariverawork.reelforge/manifest.json',
+  NATIVE_LIBRARY_LEGACY_MANIFEST: 'ReelForge/Library/manifest.json',
   NATIVE_LIBRARY_LEGACY_FILE: 'ReelForge/Library/ReelForge-library.rfbackup',
-  NATIVE_LIBRARY_HEADS: 'ReelForge/Library/heads',
-  NATIVE_LIBRARY_CHUNKS: 'ReelForge/Library/chunks',
+  NATIVE_LIBRARY_HEADS: 'ReelForge/Library/io.github.monicariverawork.reelforge/heads',
+  NATIVE_LIBRARY_LEGACY_HEADS: 'ReelForge/Library/heads',
+  NATIVE_LIBRARY_CHUNKS: 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks',
   nativeDirectory: async (path: string) => {
+    fake.directoryReads++;
     const prefix = `${path}/`;
     return [...fake.texts.keys(), ...fake.binary.keys()]
       .filter((name) => name.startsWith(prefix) && !name.slice(prefix.length).includes('/'))
@@ -44,6 +50,9 @@ vi.mock('./native', () => ({
   },
   nativeReplaceText: async (path: string, text: string) => {
     fake.writes.push(path);
+    const hook = fake.writeHook;
+    fake.writeHook = null;
+    if (hook) await hook(path);
     fake.texts.set(path, text);
   },
   nativeMove: async (from: string, to: string) => {
@@ -61,7 +70,10 @@ vi.mock('./native', () => ({
 vi.mock('./db', () => ({
   currentLibraryActor: () => fake.actor,
   libraryRevision: () => fake.revision,
-  listLocalLibraryRecords: async () => fake.local,
+  listLocalLibraryRecords: async () => {
+    fake.recordLists++;
+    return fake.local;
+  },
   projectMediaIds: () => [],
   hasMedia: async () => true,
   mergeLocalLibraryRecord: async (record: LocalLibraryRecord) => {
@@ -83,9 +95,9 @@ vi.mock('./backupStore', () => ({
 
 vi.mock('./build', () => ({ BUILD_ID: 'test' }));
 
-import { createLibraryManifest, sha256Hex } from './librarySnapshot';
-import { syncNativeLibrary } from './libraryMirror';
-import { NATIVE_LIBRARY_MANIFEST } from './native';
+import { createLibraryManifest, LIBRARY_CHANGED_EVENT, sha256Hex } from './librarySnapshot';
+import { startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
+import { NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from './native';
 
 describe('the chunked native recovery mirror', () => {
   const values = new Map<string, string>();
@@ -101,6 +113,9 @@ describe('the chunked native recovery mirror', () => {
     fake.texts.clear();
     fake.binary.clear();
     fake.writes.length = 0;
+    fake.directoryReads = 0;
+    fake.recordLists = 0;
+    fake.writeHook = null;
     fake.merged.length = 0;
     fake.settings.clear();
     vi.stubGlobal('localStorage', storage);
@@ -132,7 +147,7 @@ describe('the chunked native recovery mirror', () => {
     ];
 
     await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
-    expect(fake.writes).toContain('ReelForge/Library/heads/stable-install.json');
+    expect(fake.writes).toContain('ReelForge/Library/io.github.monicariverawork.reelforge/heads/stable-install.json');
     expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST);
 
     fake.writes.length = 0;
@@ -173,6 +188,79 @@ describe('the chunked native recovery mirror', () => {
     await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true });
     expect(fake.merged).toMatchObject([{ kind: 'project', id: 'p1', deleted: true }]);
     expect(fake.local[0]).toMatchObject({ kind: 'project', id: 'p1', deleted: true });
+  });
+
+  it('replaces an existing snapshot after the last records are deleted', async () => {
+    const version = { clock: 10, actor: 'old' };
+    fake.local = [{ kind: 'project', id: 'p1', deleted: true, version: { clock: 20, actor: 'stable-install' } }];
+    const manifest = await createLibraryManifest(
+      [
+        {
+          kind: 'project',
+          id: 'p1',
+          deleted: false,
+          version,
+          value: {
+            id: 'p1',
+            name: 'Deleted',
+            createdAt: 1,
+            updatedAt: 1,
+            version: 1,
+            aspect: '9:16',
+            fps: 30,
+            background: { mode: 'blur', color: '#000000', blur: 0.6 },
+            main: [],
+            overlays: [],
+            texts: [],
+            audios: [],
+          },
+        },
+      ],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true, records: 1 });
+    const replacement = JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!);
+    expect(replacement.records).toEqual([fake.local[0]]);
+  });
+
+  it('does not use unchanged markers to skip an existing empty snapshot', async () => {
+    const manifest = await createLibraryManifest([], {}, { build: 'old', writer: 'old' });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    values.set('rf-library-imported-snapshot-v2', `${manifest.writer}:${manifest.recordsHash}`);
+    values.set('rf-library-mirror-revision-v2', fake.revision);
+
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 0 });
+    expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST);
+  });
+
+  it('migrates a snapshot from the previous package-shared Documents path', async () => {
+    const project: Project = {
+      id: 'owned-before-scoping',
+      name: 'Owned project',
+      createdAt: 1,
+      updatedAt: 2,
+      version: 1,
+      aspect: '9:16',
+      fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 },
+      main: [],
+      overlays: [],
+      texts: [],
+      audios: [],
+    };
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: project.id, deleted: false, version: { clock: 2000, actor: 'legacy' }, value: project }],
+      {},
+      { build: 'old', writer: 'legacy-install' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_LEGACY_MANIFEST, JSON.stringify(manifest));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true, records: 1 });
+    expect(fake.texts.has(NATIVE_LIBRARY_MANIFEST)).toBe(true);
+    expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toContain('owned-before-scoping');
   });
 
   it('merges all per-install heads by record version, not by file order', async () => {
@@ -333,5 +421,90 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.local).toHaveLength(1);
     expect(fake.local[0]).toMatchObject({ kind: 'project', id: 'legacy', deleted: false });
     expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toContain('"app":"reelforge-library"');
+  });
+
+  it('debounces durable changes and requeues a change that arrives during a mirror write', async () => {
+    vi.useFakeTimers();
+    class TestCustomEvent<T> extends Event {
+      detail: T;
+      constructor(type: string, init: CustomEventInit<T>) {
+        super(type);
+        this.detail = init.detail as T;
+      }
+    }
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    vi.stubGlobal('CustomEvent', TestCustomEvent);
+    fake.local = [
+      {
+        kind: 'project',
+        id: 'scheduled',
+        deleted: false,
+        version: { clock: 1, actor: fake.actor },
+        value: {
+          id: 'scheduled',
+          name: 'Scheduled',
+          createdAt: 1,
+          updatedAt: 1,
+          version: 1,
+          aspect: '9:16',
+          fps: 30,
+          background: { mode: 'blur', color: '#000000', blur: 0.6 },
+          main: [],
+          overlays: [],
+          texts: [],
+          audios: [],
+        },
+      },
+    ];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const writeStarted = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    fake.writeHook = async () => {
+      entered();
+      await gate;
+    };
+    let completed!: () => void;
+    const initialSyncCompleted = new Promise<void>((resolve) => {
+      completed = resolve;
+    });
+    target.addEventListener('reelforge:library-sync-progress', (event) => {
+      if ((event as CustomEvent<unknown>).detail === null) completed();
+    });
+    try {
+      startNativeLibraryMirror();
+      await vi.advanceTimersByTimeAsync(1199);
+      expect(fake.directoryReads).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await writeStarted;
+
+      fake.revision = '2';
+      target.dispatchEvent(new Event(LIBRARY_CHANGED_EVENT));
+      release();
+      await initialSyncCompleted;
+      for (let index = 0; index < 10; index++) await Promise.resolve();
+      expect(vi.getTimerCount()).toBe(1);
+      const beforeQueuedRun = fake.recordLists;
+      const queuedSyncCompleted = new Promise<void>((resolve) => {
+        const done = (event: Event) => {
+          if ((event as CustomEvent<unknown>).detail !== null) return;
+          target.removeEventListener('reelforge:library-sync-progress', done);
+          resolve();
+        };
+        target.addEventListener('reelforge:library-sync-progress', done);
+      });
+
+      await vi.advanceTimersByTimeAsync(1200);
+      await queuedSyncCompleted;
+      expect(fake.recordLists).toBeGreaterThan(beforeQueuedRun);
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
   });
 });

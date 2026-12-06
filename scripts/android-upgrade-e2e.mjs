@@ -11,6 +11,8 @@ const option = (name) => {
 const baseline = option('baseline');
 const candidate = option('candidate');
 const packageName = option('package') ?? 'io.github.monicariverawork.reelforge.experimental';
+if (!/^[A-Za-z0-9_.]+$/.test(packageName)) throw new Error(`The Android package name is invalid: ${packageName}`);
+const recoveryPath = `ReelForge/Library/${packageName}`;
 const expectedVersionCode = option('candidate-version-code');
 if (!baseline || !candidate) {
   console.error(
@@ -245,7 +247,7 @@ async function requireState(devtools, label) {
         let recovery = null;
         try {
           const result = await Capacitor.Plugins.Filesystem.readFile({
-            path: 'ReelForge/Library/manifest.json',
+            path: '${recoveryPath}/manifest.json',
             directory: 'DOCUMENTS',
             encoding: 'utf8'
           });
@@ -273,9 +275,14 @@ async function requireState(devtools, label) {
 }
 
 async function verifyRecoveryFiles() {
-  return retry('shared recovery snapshot', () => {
-    const manifest = adbQuiet('shell', 'test', '-f', '/sdcard/Documents/ReelForge/Library/manifest.json');
-    const chunks = adbQuiet('shell', 'sh', '-c', "find /sdcard/Documents/ReelForge/Library/chunks -type f -name '*.bin' 2>/dev/null | head -n 1");
+  return retry('package-owned recovery snapshot', () => {
+    const manifest = adbQuiet('shell', 'test', '-f', `/sdcard/Documents/${recoveryPath}/manifest.json`);
+    const chunks = adbQuiet(
+      'shell',
+      'sh',
+      '-c',
+      `find /sdcard/Documents/${recoveryPath}/chunks -type f -name '*.bin' 2>/dev/null | head -n 1`,
+    );
     return manifest.ok && chunks.ok && chunks.output ? true : false;
   }, 90_000);
 }
@@ -317,5 +324,5 @@ if (expectedVersionCode && installedVersionCode !== expectedVersionCode) {
   throw new Error(`The installed APK has version code ${installedVersionCode}, expected ${expectedVersionCode}.`);
 }
 console.log(
-  JSON.stringify({ package: packageName, installedVersion, installedVersionCode, retained, recovered, recoveryPath: 'Documents/ReelForge/Library' }),
+  JSON.stringify({ package: packageName, installedVersion, installedVersionCode, retained, recovered, recoveryPath }),
 );

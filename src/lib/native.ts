@@ -4,17 +4,29 @@
  */
 import { Capacitor, CapacitorHttp, registerPlugin, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import type { SocialNet } from './social';
+import {
+  NATIVE_LIBRARY_MANIFEST,
+  NATIVE_STORAGE_ROOT,
+} from './nativePaths';
 
-/** Shared Documents root used by every ReelForge export and recovery file. */
-export const NATIVE_STORAGE_ROOT = 'ReelForge';
-export const NATIVE_LIBRARY_DIRECTORY = `${NATIVE_STORAGE_ROOT}/Library`;
-export const NATIVE_LIBRARY_MANIFEST = `${NATIVE_LIBRARY_DIRECTORY}/manifest.json`;
-export const NATIVE_LIBRARY_LEGACY_FILE = `${NATIVE_LIBRARY_DIRECTORY}/ReelForge-library.rfbackup`;
-export const NATIVE_LIBRARY_CHUNKS = `${NATIVE_LIBRARY_DIRECTORY}/chunks`;
-export const NATIVE_LIBRARY_HEADS = `${NATIVE_LIBRARY_DIRECTORY}/heads`;
+export {
+  NATIVE_LIBRARY_CHUNKS,
+  NATIVE_LIBRARY_DIRECTORY,
+  NATIVE_LIBRARY_HEADS,
+  NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX,
+  NATIVE_LIBRARY_LEGACY_CHUNKS,
+  NATIVE_LIBRARY_LEGACY_DIRECTORY,
+  NATIVE_LIBRARY_LEGACY_FILE,
+  NATIVE_LIBRARY_LEGACY_HEADS,
+  NATIVE_LIBRARY_LEGACY_MANIFEST,
+  NATIVE_LIBRARY_MANIFEST,
+  NATIVE_STORAGE_ROOT,
+  nativeLibraryDirectoryForMode,
+} from './nativePaths';
 /** Backward-compatible name for callers that still refer to the automatic recovery pointer. */
 export const NATIVE_LIBRARY_FILE = NATIVE_LIBRARY_MANIFEST;
 export const NATIVE_MAX_RANGE_BYTES = 3 * 1024 * 1024;
+const NATIVE_REPLACEMENT_MAX_BYTES = 32 * 1024 * 1024;
 const NATIVE_INT32_MAX = 2_147_483_647;
 
 interface NativeLibraryPlugin {
@@ -193,12 +205,18 @@ async function writeNative(blob: Blob, path: string, directory: 'cache' | 'docum
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   };
   try {
-    for (let off = 0; off < Math.max(1, blob.size); off += WRITE_CHUNK) {
-      stopIfCancelled();
-      const data = toBase64(new Uint8Array(await blob.slice(off, off + WRITE_CHUNK).arrayBuffer()));
-      if (off === 0) await Filesystem.writeFile({ path, data, directory: dir, recursive: true });
-      else await Filesystem.appendFile({ path, data, directory: dir });
-      opts.onProgress?.(Math.min(blob.size, off + WRITE_CHUNK));
+    stopIfCancelled();
+    if (blob.size === 0) {
+      await Filesystem.writeFile({ path, data: '', directory: dir, recursive: true });
+      opts.onProgress?.(0);
+    } else {
+      for (let off = 0; off < blob.size; off += WRITE_CHUNK) {
+        stopIfCancelled();
+        const data = toBase64(new Uint8Array(await blob.slice(off, off + WRITE_CHUNK).arrayBuffer()));
+        if (off === 0) await Filesystem.writeFile({ path, data, directory: dir, recursive: true });
+        else await Filesystem.appendFile({ path, data, directory: dir });
+        opts.onProgress?.(Math.min(blob.size, off + WRITE_CHUNK));
+      }
     }
     stopIfCancelled();
   } catch (e) {
@@ -302,6 +320,16 @@ export async function nativeReadRange(path: string, offset: number, length: numb
 
 /** Reads a bounded text file as independent chunks, never materializing a larger recovery snapshot. */
 export async function nativeReadText(path: string, maxBytes: number): Promise<string | null> {
+  await recoverInterruptedTextReplacement(path, maxBytes);
+  return readNativeTextFile(path, maxBytes);
+}
+
+/** Writes one bounded blob to Documents, retaining the same chunked bridge behavior as normal saves. */
+export async function nativeWriteFile(blob: Blob, path: string, opts: WriteOptions = {}): Promise<string> {
+  return writeNative(blob, path, 'documents', opts);
+}
+
+async function readNativeTextFile(path: string, maxBytes: number): Promise<string | null> {
   const info = await nativeFileInfo(path);
   if (!info) return null;
   if (info.size > maxBytes) throw new Error(`The recovery file ${path} is too large.`);
@@ -314,18 +342,40 @@ export async function nativeReadText(path: string, maxBytes: number): Promise<st
   return parts.join('');
 }
 
-/** Writes one bounded blob to Documents, retaining the same chunked bridge behavior as normal saves. */
-export async function nativeWriteFile(blob: Blob, path: string, opts: WriteOptions = {}): Promise<string> {
-  return writeNative(blob, path, 'documents', opts);
+/**
+ * Repairs the gap between two renames after a process stop. A previous canonical file is known to
+ * have been complete, while an initial `.writing` file is promoted only when it is valid JSON.
+ */
+async function recoverInterruptedTextReplacement(path: string, maxBytes: number): Promise<void> {
+  if (await nativeFileInfo(path)) return;
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const directory = Directory.Documents;
+  const previous = `${path}.previous`;
+  if (await nativeFileInfo(previous)) {
+    await Filesystem.rename({ from: previous, to: path, directory });
+    return;
+  }
+  const writing = `${path}.writing`;
+  const info = await nativeFileInfo(writing);
+  if (!info || info.size === 0 || info.size > maxBytes) return;
+  const text = await readNativeTextFile(writing, maxBytes);
+  try {
+    if (!text) return;
+    JSON.parse(text);
+  } catch {
+    return;
+  }
+  await Filesystem.rename({ from: writing, to: path, directory });
 }
 
-/** Atomically publishes text while leaving a recoverable previous copy if the final rename fails. */
+/** Atomically publishes recovery JSON while leaving recoverable copies if the process stops. */
 export async function nativeReplaceText(path: string, text: string): Promise<void> {
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   const temp = `${path}.writing`;
   const previous = `${path}.previous`;
   const directory = Directory.Documents;
   const remove = (target: string) => Filesystem.deleteFile({ path: target, directory }).catch(() => undefined);
+  await recoverInterruptedTextReplacement(path, NATIVE_REPLACEMENT_MAX_BYTES);
   await remove(temp);
   let movedOld = false;
   try {

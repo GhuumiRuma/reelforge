@@ -61,12 +61,19 @@ plugin configuration. `android/app/src/main/.../MainActivity.java` is a thin
 The package IDs stay fixed at their original release identities so Android updates
 replace the matching install. Both build types start from one WebView and signing
 setup; their `.experimental` suffix keeps the two active IndexedDB data spaces
-independent. On Android, `Documents/ReelForge/Library` is a shared recovery
-directory. `manifest.json` is published atomically, `heads/*.json` is one
-versioned view per install, and `chunks/*.bin` holds content-addressed blobs of
-at most 3 MiB. Every head and chunk is integrity checked. IndexedDB stores a
-logical version per project/media/clip/folder plus deletion tombstones, so a
-stale Stable or Experimental install cannot resurrect older work. Capacitor's
+independent. On Android, `Documents/ReelForge/Library` remains only the common
+parent directory. Each build writes below its full
+Android package ID, so Stable and Experimental own separate recovery snapshots.
+That is required on Android 11+, where Capacitor `Directory.Documents` exposes
+only files owned by the calling package; older Android versions also benefit
+because concurrent packages cannot replace the same manifest or chunk.
+`manifest.json` is published atomically, `heads/*.json` is one versioned view
+per WebView actor, and `chunks/*.bin` holds content-addressed blobs of at most
+3 MiB. Every head and chunk is integrity checked. IndexedDB stores a logical
+version per project/media/clip/folder plus deletion tombstones, so an old head
+cannot resurrect deleted work. A normal same-package update keeps access to its
+snapshot; Stable/Experimental transfers require an explicit backup restore.
+Capacitor's
 native byte-range API migrates the earlier `ReelForge-library.rfbackup` without
 loading the whole backup into the WebView.
 

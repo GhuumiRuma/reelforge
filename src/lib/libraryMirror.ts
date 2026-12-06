@@ -36,6 +36,8 @@ import {
   NATIVE_LIBRARY_CHUNKS,
   NATIVE_LIBRARY_HEADS,
   NATIVE_LIBRARY_LEGACY_FILE,
+  NATIVE_LIBRARY_LEGACY_HEADS,
+  NATIVE_LIBRARY_LEGACY_MANIFEST,
   NATIVE_LIBRARY_MANIFEST,
   nativeDirectory,
   nativeFileInfo,
@@ -79,6 +81,8 @@ export interface LibrarySyncResult {
 let syncing: Promise<LibrarySyncResult> | null = null;
 let mirrorStarted = false;
 let mirrorTimer: ReturnType<typeof setTimeout> | undefined;
+let mirrorSyncing = false;
+let mirrorRequested = false;
 
 function stored(key: string): string | null {
   try {
@@ -127,13 +131,17 @@ function mergeSnapshotRecords(manifests: LibrarySnapshotManifest[]): { records: 
   return { records: sortedRecords([...records.values()]), settings, token: tokens.join('|') };
 }
 
-async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string } | null> {
-  const paths = [NATIVE_LIBRARY_MANIFEST];
-  const heads = (await nativeDirectory(NATIVE_LIBRARY_HEADS))
+async function readManifestGroup(
+  manifestPath: string,
+  headsPath: string,
+  options: LibrarySyncOptions,
+): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string } | null> {
+  const paths = [manifestPath];
+  const heads = (await nativeDirectory(headsPath))
     .filter((entry) => entry.type === 'file' && entry.name.endsWith('.json'))
-    .map((entry) => `${NATIVE_LIBRARY_HEADS}/${entry.name}`)
+    .map((entry) => `${headsPath}/${entry.name}`)
     .sort();
-  if (heads.length > MAX_HEADS) throw new Error('Too many recovery heads are present in Documents/ReelForge/Library.');
+  if (heads.length > MAX_HEADS) throw new Error('Too many recovery heads are present for this ReelForge installation.');
   paths.push(...heads);
 
   const manifests: LibrarySnapshotManifest[] = [];
@@ -152,6 +160,12 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ rec
     }
   }
   return manifests.length ? mergeSnapshotRecords(manifests) : null;
+}
+
+async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string } | null> {
+  const current = await readManifestGroup(NATIVE_LIBRARY_MANIFEST, NATIVE_LIBRARY_HEADS, options);
+  if (current) return current;
+  return readManifestGroup(NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_LEGACY_HEADS, options);
 }
 
 async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOptions): Promise<{ blob: Blob; cleanup(): Promise<void> }> {
@@ -520,10 +534,12 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const records = (await listLocalLibraryRecords()).sort((a, b) => recordKey(a).localeCompare(recordKey(b)));
   const token = recovery?.token ?? '';
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
-  if (stored(IMPORTED_SNAPSHOT_KEY) === token && stored(MIRRORED_REVISION_KEY) === (revision ?? 'untracked') && token !== '') {
+  const unchanged =
+    stored(IMPORTED_SNAPSHOT_KEY) === token && stored(MIRRORED_REVISION_KEY) === (revision ?? 'untracked') && token !== '';
+  if (records.length > 0 && unchanged) {
     return { restored, mirrored: false, records: records.length };
   }
-  if (records.length === 0 && token === '') return { restored, mirrored: false, records: 0 };
+  if (records.length === 0 && recovery === null) return { restored, mirrored: false, records: 0 };
 
   const published = await publishSnapshot(records, options);
   remember(MIRRORED_REVISION_KEY, revision ?? 'untracked');
@@ -546,19 +562,30 @@ export function syncNativeLibrary(options: LibrarySyncOptions = {}): Promise<Lib
 export function startNativeLibraryMirror(): void {
   if (mirrorStarted || typeof window === 'undefined' || !isNative()) return;
   mirrorStarted = true;
-  const queue = () => {
-    clearTimeout(mirrorTimer);
-    mirrorTimer = setTimeout(() => {
-      void syncNativeLibrary({
-        onProgress: (progress) => window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: progress })),
+  const run = () => {
+    mirrorTimer = undefined;
+    if (mirrorSyncing) return;
+    mirrorSyncing = true;
+    mirrorRequested = false;
+    void syncNativeLibrary({
+      onProgress: (progress) => window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: progress })),
+    })
+      .then(() => window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null })))
+      .catch((error) => {
+        console.error('Could not synchronize the ReelForge recovery library.', error);
+        window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null }));
+        window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_ERROR_EVENT, { detail: errorText(error) }));
       })
-        .then(() => window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null })))
-        .catch((error) => {
-          console.error('Could not synchronize the ReelForge recovery library.', error);
-          window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null }));
-          window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_ERROR_EVENT, { detail: errorText(error) }));
-        });
-    }, 1200);
+      .finally(() => {
+        mirrorSyncing = false;
+        if (mirrorRequested && !mirrorTimer) mirrorTimer = setTimeout(run, 1200);
+      });
+  };
+  const queue = () => {
+    mirrorRequested = true;
+    if (mirrorSyncing) return;
+    clearTimeout(mirrorTimer);
+    mirrorTimer = setTimeout(run, 1200);
   };
   window.addEventListener(LIBRARY_CHANGED_EVENT, queue);
   window.addEventListener('online', queue);

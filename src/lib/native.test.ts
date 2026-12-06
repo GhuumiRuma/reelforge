@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  NATIVE_LIBRARY_DIRECTORY,
   NATIVE_LIBRARY_FILE,
   NATIVE_MAX_RANGE_BYTES,
+  nativeLibraryDirectoryForMode,
   nativeFetch,
   nativeFileInfo,
   nativePut,
@@ -10,6 +12,7 @@ import {
   nativeReplaceText,
   nativeSavedFileExists,
   nativeShare,
+  nativeWriteFile,
 } from './native';
 
 const HOUR = 60 * 60 * 1000;
@@ -83,7 +86,7 @@ vi.mock('@capacitor/filesystem', () => ({
     rename: async ({ from, to }: { from: string; to: string }) => {
       fake.log.push(`rename ${from} ${to}`);
       if (!fake.saved.includes(from)) throw new Error('File does not exist');
-      fake.saved = fake.saved.filter((item) => item !== from);
+      fake.saved = fake.saved.filter((item) => item !== from && item !== to);
       fake.saved.push(to);
       fake.contents[to] = fake.contents[from] ?? '';
       delete fake.contents[from];
@@ -137,7 +140,7 @@ describe('checking for a file already saved on the phone', () => {
     fake.saved = [];
   });
 
-  describe('the shared Android recovery file', () => {
+  describe('the package-owned Android recovery file', () => {
     beforeEach(() => {
       fake.log.length = 0;
       fake.saved = [];
@@ -146,8 +149,12 @@ describe('checking for a file already saved on the phone', () => {
       fake.deleteFails = false;
     });
 
-    it('uses Documents/ReelForge/Library as the normalized future-aware location', async () => {
-      expect(NATIVE_LIBRARY_FILE).toBe('ReelForge/Library/manifest.json');
+    it('scopes recovery paths to the Android package that owns the build', async () => {
+      expect(NATIVE_LIBRARY_FILE).toBe('ReelForge/Library/io.github.monicariverawork.reelforge/manifest.json');
+      expect(NATIVE_LIBRARY_DIRECTORY).toBe('ReelForge/Library/io.github.monicariverawork.reelforge');
+      expect(nativeLibraryDirectoryForMode('experimental')).toBe(
+        'ReelForge/Library/io.github.monicariverawork.reelforge.experimental',
+      );
       fake.saved = [NATIVE_LIBRARY_FILE];
       fake.contents[NATIVE_LIBRARY_FILE] = btoa('x');
       await expect(nativeFileInfo(NATIVE_LIBRARY_FILE)).resolves.toEqual({ size: 1, mtime: 0 });
@@ -172,6 +179,48 @@ describe('checking for a file already saved on the phone', () => {
       expect(fake.log.at(-1)).toBe(`delete ${NATIVE_LIBRARY_FILE}.previous`);
       expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
       expect(atob(fake.contents[NATIVE_LIBRARY_FILE]!)).toBe('new');
+    });
+
+    it('writes an empty file once instead of appending an unbounded stream of empty chunks', async () => {
+      const blob = new Blob([]);
+      const slice = vi.spyOn(blob, 'slice');
+      await expect(nativeWriteFile(blob, 'ReelForge/Library/empty.bin')).resolves.toBe(
+        'file:///cache/ReelForge/Library/empty.bin',
+      );
+      expect(fake.log).toEqual(['write ReelForge/Library/empty.bin']);
+      expect(slice).not.toHaveBeenCalled();
+      expect(atob(fake.contents['ReelForge/Library/empty.bin']!)).toBe('');
+    });
+
+    it('recovers the previous complete file after an interrupted canonical rename', async () => {
+      fake.saved = [`${NATIVE_LIBRARY_FILE}.previous`, `${NATIVE_LIBRARY_FILE}.writing`];
+      fake.contents[`${NATIVE_LIBRARY_FILE}.previous`] = btoa('{"snapshot":"old"}');
+      fake.contents[`${NATIVE_LIBRARY_FILE}.writing`] = btoa('{"snapshot":"new"}');
+
+      await expect(nativeReadText(NATIVE_LIBRARY_FILE, 1024)).resolves.toBe('{"snapshot":"old"}');
+      expect(fake.log[0]).toBe(`rename ${NATIVE_LIBRARY_FILE}.previous ${NATIVE_LIBRARY_FILE}`);
+      expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
+    });
+
+    it('promotes a complete initial write when there is no previous canonical file', async () => {
+      fake.saved = [`${NATIVE_LIBRARY_FILE}.writing`];
+      fake.contents[`${NATIVE_LIBRARY_FILE}.writing`] = btoa('{"snapshot":"complete"}');
+
+      await expect(nativeReadText(NATIVE_LIBRARY_FILE, 1024)).resolves.toBe('{"snapshot":"complete"}');
+      expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
+      expect(fake.saved).not.toContain(`${NATIVE_LIBRARY_FILE}.writing`);
+    });
+
+    it('reconciles an interrupted replacement before deleting its fallback files', async () => {
+      fake.saved = [`${NATIVE_LIBRARY_FILE}.previous`, `${NATIVE_LIBRARY_FILE}.writing`];
+      fake.contents[`${NATIVE_LIBRARY_FILE}.previous`] = btoa('{"snapshot":"old"}');
+      fake.contents[`${NATIVE_LIBRARY_FILE}.writing`] = btoa('{"snapshot":"interrupted"}');
+
+      await nativeReplaceText(NATIVE_LIBRARY_FILE, '{"snapshot":"fresh"}');
+
+      expect(fake.log.indexOf(`rename ${NATIVE_LIBRARY_FILE}.previous ${NATIVE_LIBRARY_FILE}`)).toBe(0);
+      expect(fake.log.indexOf(`delete ${NATIVE_LIBRARY_FILE}.writing`)).toBeGreaterThan(0);
+      expect(atob(fake.contents[NATIVE_LIBRARY_FILE]!)).toBe('{"snapshot":"fresh"}');
     });
   });
 

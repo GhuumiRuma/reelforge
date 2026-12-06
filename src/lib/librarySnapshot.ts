@@ -1,10 +1,11 @@
 import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../types';
 import { isAsset, isClipMeta, isFolder, isProject, SETTING_KEYS } from './backup';
+import { NATIVE_LIBRARY_CHUNK_PREFIX, NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX } from './nativePaths';
 
 export const LIBRARY_SNAPSHOT_VERSION = 2;
 export const LIBRARY_MANIFEST_MAX_BYTES = 32 * 1024 * 1024;
 export const LIBRARY_CHUNK_BYTES = 3 * 1024 * 1024;
-export const LIBRARY_CHUNK_PREFIX = 'ReelForge/Library/chunks/';
+export const LIBRARY_CHUNK_PREFIX = NATIVE_LIBRARY_CHUNK_PREFIX;
 export const LIBRARY_CHANGED_EVENT = 'reelforge:library-changed';
 
 export type LibraryKind = 'project' | 'media' | 'clip' | 'folder';
@@ -104,8 +105,6 @@ function validBlob(value: unknown): value is LibraryBlobRef {
     if (
       !object(raw) ||
       typeof raw.path !== 'string' ||
-      !raw.path.startsWith(LIBRARY_CHUNK_PREFIX) ||
-      raw.path.length > LIBRARY_CHUNK_PREFIX.length + 68 ||
       !Number.isSafeInteger(raw.size) ||
       (raw.size as number) < 0 ||
       (raw.size as number) > LIBRARY_CHUNK_BYTES ||
@@ -114,7 +113,8 @@ function validBlob(value: unknown): value is LibraryBlobRef {
       return false;
     }
     const expected = `${LIBRARY_CHUNK_PREFIX}${raw.sha256}.bin`;
-    if (raw.path !== expected) return false;
+    const legacy = `${NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX}${raw.sha256}.bin`;
+    if (raw.path !== expected && raw.path !== legacy) return false;
     bytes += raw.size as number;
   }
   return bytes === value.size;
