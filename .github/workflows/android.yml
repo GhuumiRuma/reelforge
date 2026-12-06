@@ -99,12 +99,7 @@ jobs:
           emulator-boot-timeout: 600
           ram-size: 4096
           sdcard-path-or-size: 512M
-          script: |
-            npm run test:android-upgrade -- \
-              --baseline "$RUNNER_TEMP/ReelForge-legacy.apk" \
-              --candidate "$RUNNER_TEMP/ReelForge-candidate.apk" \
-              --package "$EXPECTED_PACKAGE" \
-              --candidate-version-code 100002
+          script: npm run test:android-upgrade -- --baseline "$RUNNER_TEMP/ReelForge-legacy.apk" --candidate "$RUNNER_TEMP/ReelForge-candidate.apk" --package "$EXPECTED_PACKAGE" --candidate-version-code 100002
 
   apk:
     runs-on: ubuntu-latest
