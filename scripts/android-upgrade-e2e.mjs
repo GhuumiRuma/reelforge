@@ -47,6 +47,7 @@ class DevTools {
   #opened;
   #id = 0;
   #pending = new Map();
+  #logs = [];
 
   static async connect() {
     const end = Date.now() + 60_000;
@@ -79,6 +80,10 @@ class DevTools {
     this.#opened = once(this.#socket, 'open');
     this.#socket.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data));
+      if (message.method === 'Runtime.consoleAPICalled') {
+        this.#logs.push(message.params.args.map((arg) => arg.value ?? arg.description ?? arg.type).join(' '));
+        return;
+      }
       const pending = this.#pending.get(message.id);
       if (!pending) return;
       this.#pending.delete(message.id);
@@ -112,6 +117,10 @@ class DevTools {
 
   close() {
     this.#socket.close();
+  }
+
+  logs() {
+    return this.#logs.slice(-40);
   }
 }
 
@@ -224,10 +233,43 @@ async function seedLegacyState(devtools) {
 }
 
 async function requireState(devtools, label) {
-  return retry(label, async () => {
-    const state = await readState(devtools);
-    return state.project === 'Android upgrade project' && state.media === 3 && state.mediaName === 'upgrade.png' ? state : false;
-  });
+  try {
+    return await retry(label, async () => {
+      const state = await readState(devtools);
+      return state.project === 'Android upgrade project' && state.media === 3 && state.mediaName === 'upgrade.png' ? state : false;
+    });
+  } catch (error) {
+    const deviceState = await readState(devtools).catch((readError) => ({ readError: String(readError) }));
+    const page = await devtools
+      .evaluate(`(async () => {
+        let recovery = null;
+        try {
+          const result = await Capacitor.Plugins.Filesystem.readFile({
+            path: 'ReelForge/Library/manifest.json',
+            directory: 'DOCUMENTS',
+            encoding: 'utf8'
+          });
+          recovery = { ok: true, size: result.data.length, preview: result.data.slice(0, 120) };
+        } catch (error) {
+          recovery = { ok: false, error: String(error?.message ?? error) };
+        }
+        return {
+          recovery,
+          text: document.body.innerText.slice(0, 1000),
+          databases: await indexedDB.databases(),
+          revision: localStorage.getItem('rf-library-mirror-revision-v2'),
+          imported: localStorage.getItem('rf-library-imported-snapshot-v2')
+        };
+      })()`)
+      .catch((pageError) => ({ pageError: String(pageError) }));
+    const logcat = adbQuiet('logcat', '-d', '-t', '3000');
+    const appLogs = logcat.output
+      .split(/\r?\n/)
+      .filter((line) => /reelforge|capacitor|chromium|filesystem/i.test(line))
+      .slice(-120);
+    console.error(JSON.stringify({ label, deviceState, page, console: devtools.logs(), logcat: appLogs }, null, 2));
+    throw error;
+  }
 }
 
 async function verifyRecoveryFiles() {
