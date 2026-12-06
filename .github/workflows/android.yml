@@ -22,6 +22,85 @@ env:
   EXPECTED_CERT_SHA256: 7671c92462d13c9c7725ddbef4d21e3cb7e50d519c0c645d49fccf4f036c65cc
 
 jobs:
+  upgrade-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The last released code with the original stable package identity. Both APKs below use one
+      # test certificate so this exercises Android's real install/update and WebView storage behavior.
+      LEGACY_ANDROID_COMMIT: b91cbc4827c4312674438d2bc19157e4de6a3867
+      EXPECTED_PACKAGE: io.github.monicariverawork.reelforge.experimental
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Prepare one test signing key
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/upgrade-e2e.jks"
+          password="reelforge-e2e-${GITHUB_RUN_ID}"
+          keytool -genkeypair -noprompt -keystore "$keystore" -storepass "$password" -keypass "$password" \
+            -alias reelforge -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ReelForge upgrade E2E"
+          {
+            echo "ANDROID_KEYSTORE_FILE=$keystore"
+            echo "ANDROID_KEYSTORE_PASSWORD=$password"
+            echo "ANDROID_KEY_ALIAS=reelforge"
+            echo "ANDROID_KEY_PASSWORD=$password"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the legacy Experimental APK
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/reelforge-legacy" "$LEGACY_ANDROID_COMMIT"
+          cd "$RUNNER_TEMP/reelforge-legacy"
+          npm ci --no-audit --no-fund
+          npm run build:android:experimental
+          VERSION_CODE=100001 VERSION_NAME=1.100001-e2e ./android/gradlew -p android assembleExperimental --no-daemon
+          cp android/app/build/outputs/apk/experimental/app-experimental.apk "$RUNNER_TEMP/ReelForge-legacy.apk"
+
+      - name: Build the candidate Experimental APK
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run build:android:experimental
+          VERSION_CODE=100002 VERSION_NAME=1.100002-e2e ./android/gradlew -p android assembleExperimental --no-daemon
+          cp android/app/build/outputs/apk/experimental/app-experimental.apk "$RUNNER_TEMP/ReelForge-candidate.apk"
+
+      - name: Check both APK upgrade identities
+        run: |
+          set -euo pipefail
+          aapt2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1)"
+          for apk in "$RUNNER_TEMP/ReelForge-legacy.apk" "$RUNNER_TEMP/ReelForge-candidate.apk"; do
+            package="$("$aapt2" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+            [ "$package" = "$EXPECTED_PACKAGE" ] || { echo "::error::$apk has package $package, expected $EXPECTED_PACKAGE."; exit 1; }
+          done
+
+      - name: Enable Android KVM
+        run: sudo chmod 666 /dev/kvm
+
+      - name: Run the real upgrade and recovery test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          emulator-boot-timeout: 600
+          ram-size: 4096
+          sdcard-path-or-size: 512M
+          script: npm run test:android-upgrade -- --baseline "$RUNNER_TEMP/ReelForge-legacy.apk" --candidate "$RUNNER_TEMP/ReelForge-candidate.apk" --package "$EXPECTED_PACKAGE" --candidate-version-code 100002
+
   apk:
     runs-on: ubuntu-latest
     steps:

@@ -50,11 +50,13 @@ import './styles.css';
 import { App } from './App';
 import { useApp } from './state/app';
 import { trackKeyboard } from './lib/device';
+import { startNativeLibraryMirror } from './lib/libraryMirror';
 import { isNativeApp } from './lib/util';
 import { initTheme } from './state/theme';
 
 initTheme();
 trackKeyboard();
+startNativeLibraryMirror();
 
 // The Android app updates by installing a new APK, so it doesn't use the offline service worker.
 const updateSW = isNativeApp()

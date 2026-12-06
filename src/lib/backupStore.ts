@@ -13,6 +13,7 @@ import {
   listClipIds,
   listFolders,
   listProjects,
+  markLibraryChanged,
   putClip,
   putFolder,
   putMedia,
@@ -45,14 +46,17 @@ export const appStore: BackupStore = {
     // rebuilt from its choices, never copied: index.html applies the CSS saved with a look as it is.
     if (key === THEME_KEY) {
       setThemePref(parsePref(value));
+      markLibraryChanged();
       return;
     }
     if (key === LOOK_KEY) {
       setLook(parseLook(value));
+      markLibraryChanged();
       return;
     }
     try {
       localStorage.setItem(key, value);
+      markLibraryChanged();
     } catch {
       // Blocked or full storage: the backup still restores everything else.
     }

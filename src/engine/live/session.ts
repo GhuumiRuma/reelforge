@@ -13,6 +13,8 @@ import { kindOf } from '../../lib/media';
 import { TEXT_PRESETS } from '../../lib/text';
 import { clamp, uid } from '../../lib/util';
 import type { TextItem } from '../../types';
+import { cameraConstraint, readCameraOptions } from './cameraOptions';
+import type { CameraOption, CameraOptionKey } from './cameraOptions';
 import { getEffect } from './effects';
 import { LiveError, unsupportedReason } from './errors';
 import type { LiveEnvironment } from './errors';
@@ -101,6 +103,7 @@ const errorName = (error: unknown) => (error as { name?: string } | null)?.name 
 const cameraConstraints = (extra: MediaTrackConstraints = {}): MediaTrackConstraints => ({
   width: { ideal: OUTPUT_W },
   height: { ideal: OUTPUT_H },
+  aspectRatio: { ideal: OUTPUT_W / OUTPUT_H },
   frameRate: { ideal: 30 },
   ...extra,
 });
@@ -219,6 +222,8 @@ export class LiveSession {
       release();
       throw new LiveError('no-camera', 'The camera sent no video.');
     }
+    await this.openWide(track);
+    if (this.disposed) return release();
     const el = this.attach(track);
     try {
       await el.play().catch(() => {
@@ -284,6 +289,11 @@ export class LiveSession {
       const stream = await this.openOther(cameraConstraints(pick));
       const track = stream.getVideoTracks()[0];
       if (!track) throw new LiveError('no-camera', 'The camera sent no video.');
+      await this.openWide(track);
+      if (this.disposed) {
+        track.stop();
+        return null;
+      }
       // Show the new camera in its own element and swap once it has a picture, so the recording never goes dark.
       const el = this.attach(track);
       try {
@@ -322,6 +332,25 @@ export class LiveSession {
     return caps?.torch === true;
   }
 
+  /** Device-supported focus, exposure, white-balance and lens controls for the Camera options tray. */
+  get cameraOptions(): CameraOption[] {
+    return readCameraOptions(this.videoTrack);
+  }
+
+  /** Applies a validated browser camera option, leaving the picture alone if the device rejects it. */
+  async setCameraOption(key: CameraOptionKey, value: number | string): Promise<boolean> {
+    const track = this.videoTrack;
+    const constraint = cameraConstraint(track, key, value);
+    if (!track || !constraint) return false;
+    try {
+      await track.applyConstraints({ advanced: [constraint] });
+      return true;
+    } catch {
+      this.cb.onNotice('That camera setting is not available right now.');
+      return false;
+    }
+  }
+
   /** Switches the camera's light. Resolves to whether it is on afterwards. */
   async setTorch(on: boolean): Promise<boolean> {
     if (!this.videoTrack || !this.canTorch) return false;
@@ -346,7 +375,17 @@ export class LiveSession {
   sampleColor(nx: number, ny: number): string | null {
     const video = this.video;
     if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
-    const { x, y } = frameToSource(nx * OUTPUT_W, ny * OUTPUT_H, OUTPUT_W, OUTPUT_H, video.videoWidth, video.videoHeight, this.state.mirror);
+    const { x, y } = frameToSource(
+      nx * OUTPUT_W,
+      ny * OUTPUT_H,
+      OUTPUT_W,
+      OUTPUT_H,
+      video.videoWidth,
+      video.videoHeight,
+      this.state.mirror,
+      this.state.camera.framing,
+      this.state.camera.zoom,
+    );
     const size = Math.max(1, Math.min(5, video.videoWidth, video.videoHeight));
     if (!this.probe) {
       const canvas = document.createElement('canvas');
@@ -547,6 +586,23 @@ export class LiveSession {
       this.videoTrack?.stop();
       return devices.getUserMedia({ video, audio: false });
     }
+  }
+
+  /** Phones sometimes reopen a front camera at a saved lens zoom; start each view at its widest supported setting. */
+  private async openWide(track: MediaStreamTrack): Promise<void> {
+    const zoom = this.cameraOptionsFor(track).find((option) => option.key === 'zoom');
+    if (!zoom || zoom.kind !== 'range' || Math.abs(zoom.value - zoom.min) < zoom.step / 2) return;
+    try {
+      const constraint: MediaTrackConstraintSet = {};
+      Object.assign(constraint, { zoom: zoom.min });
+      await track.applyConstraints({ advanced: [constraint] });
+    } catch {
+      this.cb.onNotice('The camera opened at its previous lens zoom. You can adjust it under Options.');
+    }
+  }
+
+  private cameraOptionsFor(track: MediaStreamTrack | null): CameraOption[] {
+    return readCameraOptions(track);
   }
 
   private attach(track: MediaStreamTrack): HTMLVideoElement {

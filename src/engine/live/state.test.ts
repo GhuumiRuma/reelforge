@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { hexToRgb } from '../../lib/util';
 import {
+  AUTO_GREEN_BACKDROP,
   DEFAULT_GREEN,
+  MAX_CAMERA_ZOOM,
   MAX_ITEMS,
   MAX_SCALE,
+  MIN_CAMERA_ZOOM,
   MIN_SCALE,
   type GreenState,
   type ItemPatch,
@@ -12,6 +15,7 @@ import {
   type StickerLive,
   type TextLive,
   applyGesture,
+  cameraPinchZoom,
   chromaReach,
   initialLiveState,
   keyTolerance,
@@ -31,7 +35,16 @@ const ids = (s: LiveState) => s.items.map((i) => i.id);
 
 describe('the starting state of the camera', () => {
   it('shows a mirrored picture unless told otherwise, with nothing switched on', () => {
-    expect(initialLiveState()).toEqual({ look: 'none', lookAmount: 1, green: DEFAULT_GREEN, backdrop: 'none', frame: 'none', mirror: true, items: [] });
+    expect(initialLiveState()).toEqual({
+      look: 'none',
+      lookAmount: 1,
+      green: DEFAULT_GREEN,
+      backdrop: 'none',
+      frame: 'none',
+      mirror: true,
+      camera: { zoom: MIN_CAMERA_ZOOM, framing: 'fit' },
+      items: [],
+    });
     expect(initialLiveState(false).mirror).toBe(false);
   });
 
@@ -114,6 +127,12 @@ describe('the green screen', () => {
     const tuned = liveReducer(initialLiveState(), { type: 'green', patch: { similarity: 0.33, smoothness: 0.12 } });
     expect(green({ color: '#00B140' }, tuned)).toMatchObject({ color: '#00b140', similarity: 0.33, smoothness: 0.12 });
   });
+
+  it('starts auto green screen on the replaceable green checker', () => {
+    const state = liveReducer(initialLiveState(), { type: 'green', patch: { mode: 'subject' } });
+    expect(state).toMatchObject({ green: { mode: 'subject' }, backdrop: AUTO_GREEN_BACKDROP });
+    expect(liveReducer(state, { type: 'green', patch: { mode: 'off' } }).backdrop).toBe('none');
+  });
 });
 
 describe('where the key starts', () => {
@@ -179,6 +198,23 @@ describe('choosing a backdrop', () => {
   it('turns on the cut-out, because a backdrop only shows where something is cut away', () => {
     expect(pick('aurora', 'off')).toMatchObject({ backdrop: 'aurora', green: { mode: 'subject' } });
     expect(pick('media', 'off').green.mode).toBe('subject');
+  });
+
+  describe('camera framing and zoom', () => {
+    it('clamps zoom changes and accepts only known framing modes', () => {
+      const state = liveReducer(initialLiveState(), { type: 'camera', patch: { zoom: 9, framing: 'fill' } });
+      expect(state.camera).toEqual({ zoom: MAX_CAMERA_ZOOM, framing: 'fill' });
+      expect(liveReducer(state, { type: 'camera', patch: { zoom: -2, framing: 'unexpected' as never } }).camera).toEqual({
+        zoom: MIN_CAMERA_ZOOM,
+        framing: 'fill',
+      });
+    });
+
+    it('turns an empty-picture pinch into bounded camera zoom', () => {
+      expect(cameraPinchZoom(1.5, 2)).toBe(3);
+      expect(cameraPinchZoom(3, 0.1)).toBe(MIN_CAMERA_ZOOM);
+      expect(cameraPinchZoom(3, 9)).toBe(MAX_CAMERA_ZOOM);
+    });
   });
 
   it('keeps the way of cutting out the person already chose', () => {

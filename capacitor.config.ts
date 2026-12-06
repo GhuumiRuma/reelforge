@@ -9,7 +9,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
  * native app assets, avoiding a second UI implementation.
  */
 const config: CapacitorConfig = {
-  appId: 'io.github.ghuumiruma.reelforge',
+  appId: 'io.github.monicariverawork.reelforge',
   appName: 'ReelForge',
   webDir: 'dist',
   backgroundColor: '#0b0b0f',

@@ -1,0 +1,149 @@
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { newProject } from './defaults';
+import type { ClipRecord } from './db';
+import type { LibraryVersion } from './librarySnapshot';
+
+let close: (() => void) | null = null;
+
+async function load() {
+  vi.resetModules();
+  const db = await import('./db');
+  const connection = await db.db();
+  close = () => connection.close();
+  return db;
+}
+
+beforeEach(async () => {
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase('reelforge');
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('IndexedDB was blocked'));
+  });
+});
+afterEach(() => {
+  close?.();
+  close = null;
+  vi.resetModules();
+});
+
+describe('native recovery record versions', () => {
+  it('upgrades the existing v2 library without replacing projects or media', async () => {
+    const legacy = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('reelforge', 2);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('projects', { keyPath: 'id' });
+        request.result.createObjectStore('media');
+        request.result.createObjectStore('thumbs', { keyPath: 'id' });
+        request.result.createObjectStore('peaks', { keyPath: 'id' });
+        request.result.createObjectStore('clips', { keyPath: 'meta.id' });
+        request.result.createObjectStore('folders', { keyPath: 'id' });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const project = newProject('Existing IndexedDB');
+    await new Promise<void>((resolve, reject) => {
+      const tx = legacy.transaction('projects', 'readwrite');
+      tx.objectStore('projects').put(project);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    legacy.close();
+
+    const store = await load();
+    expect(await store.getProject(project.id)).toEqual(project);
+    expect((await store.db()).version).toBe(3);
+    expect((await store.db()).objectStoreNames.contains('libraryChanges')).toBe(true);
+  });
+
+  it('keeps a deletion tombstone and rejects an older resurrection', async () => {
+    const store = await load();
+    const project = newProject('Deleted');
+    await store.saveProject(project);
+    await store.deleteProject(project.id);
+
+    const tombstone = (await store.listLocalLibraryRecords()).find((record) => record.kind === 'project' && record.id === project.id)!;
+    expect(tombstone.deleted).toBe(true);
+    const old: LibraryVersion = { clock: tombstone.version.clock - 1, actor: 'old-install' };
+    await expect(
+      store.mergeLocalLibraryRecord({ kind: 'project', id: project.id, version: old, deleted: false, value: project }),
+    ).resolves.toBe('kept');
+    expect(await store.getProject(project.id)).toBeUndefined();
+  });
+
+  it('restores a newer record atomically and replaces its tombstone', async () => {
+    const store = await load();
+    const project = newProject('Restored');
+    await store.saveProject(project);
+    await store.deleteProject(project.id);
+    const tombstone = (await store.listLocalLibraryRecords()).find((record) => record.kind === 'project')!;
+    const newer = { clock: tombstone.version.clock + 10, actor: tombstone.version.actor };
+
+    await expect(
+      store.mergeLocalLibraryRecord({ kind: 'project', id: project.id, version: newer, deleted: false, value: { ...project, name: 'Newer' } }),
+    ).resolves.toBe('added');
+    expect((await store.getProject(project.id))?.name).toBe('Newer');
+    expect((await store.listLocalLibraryRecords()).find((record) => record.id === project.id)?.deleted).toBe(false);
+  });
+
+  it('tombstones collected media so an old head cannot bring it back', async () => {
+    const store = await load();
+    await store.putMedia(
+      {
+        id: 'm1',
+        name: 'clip.mp4',
+        kind: 'video',
+        mime: 'video/mp4',
+        size: 4,
+        duration: 1,
+        width: 720,
+        height: 1280,
+        hasAudio: true,
+        canDecodeVideo: true,
+        canDecodeAudio: true,
+        createdAt: 1,
+      },
+      new Blob(['data']),
+    );
+    await store.gcMedia();
+    const media = (await store.listLocalLibraryRecords()).find((record) => record.kind === 'media')!;
+    expect(media.deleted).toBe(true);
+  });
+
+  it('versions clip metadata together with folder deletion', async () => {
+    const store = await load();
+    const folder = { id: 'folder', name: 'Cuts', createdAt: 1 };
+    const clip: ClipRecord = {
+      meta: {
+        id: 'clip',
+        name: 'Clip',
+        kind: 'video',
+        mime: 'video/mp4',
+        fileName: 'clip.mp4',
+        size: 4,
+        duration: 1,
+        width: 720,
+        height: 1280,
+        folderId: folder.id,
+        start: 0,
+        end: 1,
+        createdAt: 1,
+      },
+      blob: new Blob(['data']),
+      poster: null,
+    };
+    await store.putFolder(folder);
+    await store.putClip(clip);
+    await store.deleteFolder(folder.id);
+
+    const records = await store.listLocalLibraryRecords();
+    const folderRecord = records.find((record) => record.kind === 'folder')!;
+    const clipRecord = records.find((record) => record.kind === 'clip')!;
+    expect(folderRecord.deleted).toBe(true);
+    expect(clipRecord.deleted).toBe(false);
+    expect((await store.getClip('clip'))?.meta.folderId).toBeNull();
+    expect(clipRecord.version.clock).toBeGreaterThan(folderRecord.version.clock);
+  });
+});

@@ -66,6 +66,15 @@ export interface TextLive extends Placed {
 
 export type LiveItem = StickerLive | TextLive;
 
+export type CameraFraming = 'fit' | 'fill';
+
+export interface CameraState {
+  /** Digital zoom applied to the camera inside the fixed 9:16 canvas. */
+  zoom: number;
+  /** Fit keeps the whole lens picture visible; fill crops to the 9:16 frame. */
+  framing: CameraFraming;
+}
+
 export interface LiveState {
   look: string;
   /** how much of the look is applied, 0 to 1 */
@@ -75,6 +84,7 @@ export interface LiveState {
   backdrop: string;
   frame: string;
   mirror: boolean;
+  camera: CameraState;
   items: LiveItem[];
 }
 
@@ -82,9 +92,21 @@ export interface LiveState {
 export const MAX_ITEMS = 24;
 export const MIN_SCALE = 0.2;
 export const MAX_SCALE = 6;
+export const MIN_CAMERA_ZOOM = 1;
+export const MAX_CAMERA_ZOOM = 4;
+export const AUTO_GREEN_BACKDROP = 'green-checker';
 
 export function initialLiveState(mirror = true): LiveState {
-  return { look: 'none', lookAmount: 1, green: { ...DEFAULT_GREEN }, backdrop: 'none', frame: 'none', mirror, items: [] };
+  return {
+    look: 'none',
+    lookAmount: 1,
+    green: { ...DEFAULT_GREEN },
+    backdrop: 'none',
+    frame: 'none',
+    mirror,
+    camera: { zoom: MIN_CAMERA_ZOOM, framing: 'fit' },
+    items: [],
+  };
 }
 
 /** The same state with the look, the green screen and the backdrop off, so the camera's own picture shows. */
@@ -93,6 +115,7 @@ export function pictureOnly(state: LiveState): LiveState {
 }
 
 export type ItemPatch = Partial<Pick<Placed, 'x' | 'y' | 'scale' | 'rotation'>> & { text?: string; presetId?: string };
+export type CameraPatch = Partial<CameraState>;
 
 export type LiveAction =
   | { type: 'look'; id: string }
@@ -101,6 +124,7 @@ export type LiveAction =
   | { type: 'backdrop'; id: string }
   | { type: 'frame'; id: string }
   | { type: 'mirror'; on: boolean }
+  | { type: 'camera'; patch: CameraPatch }
   | { type: 'add'; item: LiveItem }
   | { type: 'update'; id: string; patch: ItemPatch }
   | { type: 'remove'; id: string }
@@ -142,8 +166,12 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
       return state.look === action.id ? state : { ...state, look: action.id };
     case 'lookAmount':
       return { ...state, lookAmount: clamp(action.value, 0, 1) };
-    case 'green':
-      return { ...state, green: mergeGreen(state.green, action.patch) };
+    case 'green': {
+      const green = mergeGreen(state.green, action.patch);
+      // Auto cutout starts with a visible transparency grid. A chosen photo/video/backdrop replaces it.
+      const backdrop = green.mode === 'subject' && state.backdrop === 'none' ? AUTO_GREEN_BACKDROP : state.backdrop === AUTO_GREEN_BACKDROP && green.mode !== 'subject' ? 'none' : state.backdrop;
+      return { ...state, green, backdrop };
+    }
     case 'backdrop': {
       // A backdrop only shows where something is cut out, so choosing one turns the cutout on.
       const needsCutout = action.id !== 'none' && state.green.mode === 'off';
@@ -157,6 +185,13 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
       return state.frame === action.id ? state : { ...state, frame: action.id };
     case 'mirror':
       return state.mirror === action.on ? state : { ...state, mirror: action.on };
+    case 'camera': {
+      const camera: CameraState = {
+        framing: action.patch.framing === 'fill' || action.patch.framing === 'fit' ? action.patch.framing : state.camera.framing,
+        zoom: finite(action.patch.zoom) ? clamp(action.patch.zoom, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM) : state.camera.zoom,
+      };
+      return camera.framing === state.camera.framing && camera.zoom === state.camera.zoom ? state : { ...state, camera };
+    }
     case 'add':
       if (state.items.length >= MAX_ITEMS || state.items.some((item) => item.id === action.item.id)) return state;
       // Through the same limits as an update, so no item can start outside them.
@@ -185,6 +220,11 @@ export function newSticker(effectId: string, count: number): StickerLive {
 
 export function newText(text: string, presetId: string, count: number): TextLive {
   return { kind: 'text', id: uid('lt_'), text, presetId, ...spawnPosition(count), scale: 1, rotation: 0 };
+}
+
+/** Applies a two-finger spread to the current camera zoom without allowing values outside what the renderer supports. */
+export function cameraPinchZoom(from: number, spread: number): number {
+  return clamp((finite(from) ? from : MIN_CAMERA_ZOOM) * (finite(spread) && spread > 0 ? spread : 1), MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
 }
 
 /** An angle in degrees brought into (-180, 180]. */

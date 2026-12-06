@@ -37,7 +37,7 @@ Camera
 ├─ .cam-opening | .cam-problem      (opening status, or a problem with its way out)
 ├─ .cam-ui
 │  ├─ header: TakeBar + close + Readout
-│  ├─ .cam-rail: RailButton (flip, speed, timer, flash, mirror)
+│  ├─ .cam-rail: RailButton (flip, camera options, speed, timer, flash, mirror)
 │  ├─ countdown
 │  └─ .cam-bottom: color-pick hint | Tray + tabs + controls (undo, RecordButton, Next)
 └─ .cam-busy                        (while the project is created)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TexRef } from '../gl';
 import { fxFromPreset } from '../../lib/filters';
 import { hexToRgb } from '../../lib/util';
-import { CLEAR, STICKER_SIZE, type LiveAssets, type LiveQuad, type LiveTex, buildLiveFrame, coverSize, frameToSource, hitTopmost, itemSize } from './scene';
+import { CLEAR, STICKER_SIZE, type LiveAssets, type LiveQuad, type LiveTex, buildLiveFrame, cameraSize, coverSize, frameToSource, hitTopmost, itemSize } from './scene';
 import { DEFAULT_GREEN, type LiveItem, type LiveState, initialLiveState } from './state';
 
 const W = 720;
@@ -52,6 +52,12 @@ describe('filling the frame with a picture', () => {
     expect(coverSize(100, 0, W, H)).toEqual([W, H]);
     expect(coverSize(-5, 100, W, H)).toEqual([W, H]);
   });
+
+  it('fits the whole camera picture at 1x and zooms from its center', () => {
+    expect(cameraSize(1920, 1080, W, H, 'fit', 1)).toEqual([720, 405]);
+    expect(cameraSize(1920, 1080, W, H, 'fit', 2)).toEqual([1440, 810]);
+    expect(cameraSize(1920, 1080, W, H, 'fill', 1)).toEqual([2275.5555555555557, H]);
+  });
 });
 
 describe('how big a sticker or text is in the frame', () => {
@@ -87,13 +93,21 @@ describe('building a frame from the camera state', () => {
     expect(quads).toEqual([]);
   });
 
-  it('puts the camera in the middle, covering the frame, flipped when mirrored', () => {
-    const mirrored = buildLiveFrame(stateOf({ mirror: true }), assets(), W, H).spec.pages[0]!.layers[0]!;
+  it('puts the whole camera in the middle with a blurred fill behind its open edges', () => {
+    const page = buildLiveFrame(stateOf({ mirror: true }), assets(), W, H).spec.pages[0]!;
+    const mirrored = page.layers[0]!;
     expect(mirrored).toMatchObject({ tex: camera.ref, cx: W / 2, cy: H / 2, rot: 0, uv: [1, 0, 0, 1], opacity: 1, chroma: null, cutout: null });
-    expect(mirrored.h).toBeCloseTo(H);
-    expect(mirrored.w).toBeCloseTo(2275.56, 1);
+    expect(mirrored.w).toBeCloseTo(W);
+    expect(mirrored.h).toBeCloseTo(405);
+    expect(page.background).toMatchObject({ blur: 0.7, layer: { tex: camera.ref, w: expect.any(Number), h: H } });
     const plain = buildLiveFrame(stateOf({ mirror: false }), assets(), W, H).spec.pages[0]!.layers[0]!;
     expect(plain.uv).toEqual([0, 0, 1, 1]);
+  });
+
+  it('can fill the frame when the creator deliberately chooses a close crop', () => {
+    const page = buildLiveFrame(stateOf({ camera: { framing: 'fill', zoom: 1 } }), assets(), W, H).spec.pages[0]!;
+    expect(page.background).toBeNull();
+    expect(page.layers[0]).toMatchObject({ w: 2275.5555555555557, h: H });
   });
 
   it('applies the look by the amount chosen', () => {
@@ -108,9 +122,9 @@ describe('building a frame from the camera state', () => {
   describe('with the green screen off', () => {
     it('ignores a backdrop and a matte, because nothing is cut out', () => {
       const { spec } = buildLiveFrame(stateOf({ backdrop: 'aurora' }), assets({ backdrop: { kind: 'color', color: '#ff0000' }, matte: texRef('matte') }), W, H);
-      expect(spec.pages[0]).toMatchObject({ background: null });
       expect(spec.pages[0]!.layers).toHaveLength(1);
       expect(spec.pages[0]!.layers[0]).toMatchObject({ chroma: null, cutout: null });
+      expect(spec.pages[0]!.background?.layer.color).toEqual([1, 1, 1]);
     });
   });
 
@@ -148,7 +162,18 @@ describe('building a frame from the camera state', () => {
       const { spec } = buildLiveFrame(stateOf({}, subject), assets({ matte, backdrop: { kind: 'color', color: '#112233' } }), W, H);
       const [behind, person] = spec.pages[0]!.layers;
       expect(behind).toMatchObject({ tex: null, color: hexToRgb('#112233') });
-      expect(person).toMatchObject({ cutout: { matte, feather: 0.2 }, chroma: null });
+      expect(person).toMatchObject({ cutout: { matte, feather: 0.2, edge: [0, 0.08] }, chroma: null });
+    });
+
+    it('leaves a full-frame lens sharp and only feathers the side a letterbox actually creates', () => {
+      const matte = texRef('matte');
+      const full = buildLiveFrame(
+        stateOf({ camera: { framing: 'fill', zoom: 1 } }, subject),
+        assets({ camera: tex('portrait', 720, 1280), matte, backdrop: { kind: 'color', color: '#112233' } }),
+        W,
+        H,
+      ).spec.pages[0]!.layers.at(-1)!;
+      expect(full.cutout?.edge).toEqual([0, 0]);
     });
 
     it('shows the plain picture until the first matte arrives', () => {

@@ -12,7 +12,7 @@ const KEY_COLORS = ['#00b140', '#00ff00', '#0047bb', '#0000ff'];
 const MODES: { value: GreenMode; label: string }[] = [
   { value: 'off', label: 'Off' },
   { value: 'color', label: 'Green screen' },
-  { value: 'subject', label: 'Auto cutout' },
+  { value: 'subject', label: 'Auto green screen' },
 ];
 
 const percent = (v: number) => `${Math.round(v * 100)}%`;
@@ -73,7 +73,7 @@ export function GreenTray({ green, backdrop, cutout, mediaName, onGreen, onBackd
           )}
         </div>
       )}
-      {green.mode === 'subject' && <p className="cam-hint">Auto cutout follows you a beat behind. A green wall gives cleaner edges.</p>}
+      {green.mode === 'subject' && <p className="cam-hint">Auto green screen follows you a beat behind. Choose a photo or video to replace the green checker.</p>}
 
       <Tiles label="Backdrop">
         <Tile label="Gallery" title="Add a photo or video from your device" onClick={onAddMedia}>

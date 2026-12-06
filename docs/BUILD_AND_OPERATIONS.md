@@ -58,8 +58,24 @@ plugin configuration. `android/app/src/main/.../MainActivity.java` is a thin
 - `experimental`: the same native shell with an
   `.experimental` application ID suffix, name override and version suffix.
 
-Both build types start from one WebView and signing setup, but different package
-IDs create independent installations and storage origins/data spaces.
+The package IDs stay fixed at their original release identities so Android updates
+replace the matching install. Both build types start from one WebView and signing
+setup; their `.experimental` suffix keeps the two active IndexedDB data spaces
+independent. On Android, `Documents/ReelForge/Library` remains only the common
+parent directory. Each build writes below its full
+Android package ID, so Stable and Experimental own separate recovery snapshots.
+That is required on Android 11+, where Capacitor `Directory.Documents` exposes
+only files owned by the calling package; older Android versions also benefit
+because concurrent packages cannot replace the same manifest or chunk.
+`manifest.json` is published atomically, `heads/*.json` is one versioned view
+per WebView actor, and `chunks/*.bin` holds content-addressed blobs of at most
+3 MiB. Every head and chunk is integrity checked. IndexedDB stores a logical
+version per project/media/clip/folder plus deletion tombstones, so an old head
+cannot resurrect deleted work. A normal same-package update keeps access to its
+snapshot; Stable/Experimental transfers require an explicit backup restore.
+Capacitor's
+native byte-range API migrates the earlier `ReelForge-library.rfbackup` without
+loading the whole backup into the WebView.
 
 Permissions are constrained to Internet, voice recording/audio configuration and
 legacy storage access only through Android 9. FileProvider grants temporary access
@@ -82,6 +98,14 @@ certificate. A fingerprint check reads the final package instead of trusting the
 input keystore. Forks can create a one-off key for testing, but that APK cannot
 update an installed ReelForge copy.
 
+Every Android workflow run also runs `upgrade-e2e` on a real emulator. It builds
+the current candidate and the legacy commit
+`b91cbc4827c4312674438d2bc19157e4de6a3867` with one temporary test key, installs
+the legacy Experimental APK, seeds IndexedDB with a project and source asset,
+installs the candidate with `adb install -r`, and verifies the retained records.
+It then clears only the WebView origin storage and verifies that the chunked
+recovery directory restores the same project and asset.
+
 When `android-latest` is replaced, the workflow carries its previous counted
 downloads into an invisible `rf-banked-downloads` release-note marker. That marker
 and the live asset count together preserve the cumulative statistic.
@@ -100,8 +124,9 @@ distribution:
 - its JSON metadata is written only after the APK upload.
 
 If signing or Azure settings are absent, the workflow deliberately reports a
-warning and skips the corresponding stage. The separate app package prevents
-experimental data and updates from replacing the stable application.
+warning and skips the corresponding stage. The original `.experimental` package
+prevents experimental APKs from replacing stable ReelForge while allowing each
+Experimental build to update the Experimental install already on the phone.
 
 ## GitHub Pages workflow
 

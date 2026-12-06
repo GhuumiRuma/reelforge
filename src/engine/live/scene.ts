@@ -9,6 +9,7 @@ import { fxFromPreset } from '../../lib/filters';
 import { hexToRgb } from '../../lib/util';
 import { hitTest } from '../scene';
 import type { LiveItem, LiveState } from './state';
+import type { CameraFraming } from './state';
 
 const DEG = Math.PI / 180;
 
@@ -52,6 +53,8 @@ export const CLEAR: [number, number, number] = [0.04, 0.04, 0.06];
 
 /** How blurred the room is behind a cut-out person, on the compositor's 0 to 1 scale. */
 const ROOM_BLUR = 0.7;
+/** Softens the physical lens boundary into the chosen cutout background when a camera feed is letterboxed. */
+const CAMERA_EDGE_FEATHER = 0.08;
 
 /** A sticker's longer side, as a fraction of the picture's shorter side, at scale 1. */
 export const STICKER_SIZE = 0.3;
@@ -61,6 +64,13 @@ export function coverSize(sw: number, sh: number, W: number, H: number): [number
   if (sw <= 0 || sh <= 0) return [W, H];
   const s = Math.max(W / sw, H / sh);
   return [sw * s, sh * s];
+}
+
+/** The camera's source size after fitting/filling the output and applying digital zoom. */
+export function cameraSize(sw: number, sh: number, W: number, H: number, framing: CameraFraming, zoom: number): [number, number] {
+  if (sw <= 0 || sh <= 0) return [W * zoom, H * zoom];
+  const base = framing === 'fit' ? Math.min(W / sw, H / sh) : Math.max(W / sw, H / sh);
+  return [sw * base * zoom, sh * base * zoom];
 }
 
 function layer(tex: TexRef | null, cx: number, cy: number, w: number, h: number, rot = 0): DrawLayer {
@@ -98,10 +108,16 @@ export function buildLiveFrame(state: LiveState, assets: LiveAssets, W: number, 
 
   if (assets.camera) {
     const cam = assets.camera;
-    const [cw, ch] = coverSize(cam.w, cam.h, W, H);
+    const [cw, ch] = cameraSize(cam.w, cam.h, W, H, state.camera.framing, state.camera.zoom);
     const fx = fxFromPreset(assets.look, state.lookAmount);
     const uv: DrawLayer['uv'] = state.mirror ? [1, 0, 0, 1] : [0, 0, 1, 1];
     const picture: DrawLayer = { ...layer(cam.ref, W / 2, H / 2, cw, ch), uv, fx };
+    const [fullW, fullH] = coverSize(cam.w, cam.h, W, H);
+    const blurredCamera = () => ({ ...layer(cam.ref, W / 2, H / 2, fullW * state.camera.zoom, fullH * state.camera.zoom), uv, fx });
+    const needsFillBehind = cw < W - 1e-6 || ch < H - 1e-6;
+    const cutoutEdge: [number, number] = [cw < W - 1e-6 ? CAMERA_EDGE_FEATHER : 0, ch < H - 1e-6 ? CAMERA_EDGE_FEATHER : 0];
+
+    if (!cutting && needsFillBehind) background = { blur: ROOM_BLUR, layer: blurredCamera() };
 
     if (cutting && assets.backdrop) {
       const behind = assets.backdrop;
@@ -111,14 +127,16 @@ export function buildLiveFrame(state: LiveState, assets: LiveAssets, W: number, 
         const [bw, bh] = coverSize(behind.tex.w, behind.tex.h, W, H);
         pageLayers.push(layer(behind.tex.ref, W / 2, H / 2, bw, bh));
       } else if (green.mode === 'subject') {
-        background = { blur: ROOM_BLUR, layer: { ...picture } };
+        background = { blur: ROOM_BLUR, layer: blurredCamera() };
       }
+    } else if (cutting && needsFillBehind && green.mode === 'subject') {
+      background = { blur: ROOM_BLUR, layer: blurredCamera() };
     }
 
     if (green.mode === 'color') {
       picture.chroma = { color: hexToRgb(green.color), similarity: green.similarity, smoothness: green.smoothness };
     } else if (green.mode === 'subject' && assets.matte) {
-      picture.cutout = { matte: assets.matte, feather: green.feather };
+      picture.cutout = { matte: assets.matte, feather: green.feather, edge: cutoutEdge };
     }
     pageLayers.push(picture);
   }
@@ -151,7 +169,7 @@ export function hitTopmost(quads: readonly LiveQuad[], px: number, py: number, p
 }
 
 /**
- * Maps a point on the picture to the matching pixel of the camera's own image, undoing the cover crop and the mirror.
+ * Maps a point on the picture to the matching pixel of the camera's own image, undoing framing, zoom and the mirror.
  * Used to pick the key color from where the person touched. `px` and `py` are in frame pixels.
  */
 export function frameToSource(
@@ -162,8 +180,10 @@ export function frameToSource(
   sw: number,
   sh: number,
   mirror: boolean,
+  framing: CameraFraming = 'fill',
+  zoom = 1,
 ): { x: number; y: number } {
-  const [dw, dh] = coverSize(sw, sh, W, H);
+  const [dw, dh] = cameraSize(sw, sh, W, H, framing, zoom);
   let u = (px - (W - dw) / 2) / dw;
   const v = (py - (H - dh) / 2) / dh;
   if (mirror) u = 1 - u;

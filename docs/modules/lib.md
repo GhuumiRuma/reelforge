@@ -223,7 +223,7 @@ these invariants.
 
 ## IndexedDB schema and retention
 
-The database is named `reelforge`, currently schema version 2.
+The database is named `reelforge`, currently schema version 3.
 
 | Store | Key | Value | Purpose |
 | --- | --- | --- | --- |
@@ -233,10 +233,12 @@ The database is named `reelforge`, currently schema version 2.
 | `peaks` | `id` key path | `PeakRecord` | Derived normalized waveform bytes |
 | `clips` | `meta.id` key path | `ClipRecord` | Saved library file, metadata and optional poster |
 | `folders` | `id` key path | `ClipFolder` | Clip-library organization |
+| `libraryChanges` | `key` (`kind` + NUL + ID) | `{ kind, id, version, deleted }` | Conflict versions and deletion tombstones for Android recovery |
 
 Version 1 created projects/media/derived stores. Version 2 added clips and
-folders without removing existing records. `listClips` uses a cursor and
-returns metadata/posters only, avoiding transfer of clip source blobs.
+folders without removing existing records. Version 3 adds `libraryChanges`.
+`listClips` uses a cursor and returns metadata/posters only, avoiding transfer
+of clip source blobs.
 
 Deleting a project runs `gcMedia`. It scans all remaining saved projects through
 `projectMediaIds`; media IDs that no project references (except explicit
@@ -247,6 +249,43 @@ sets affected clip `folderId` values to `null`, so clips remain in the library.
 Storage estimates and persistence permission are browser-owned and therefore
 best-effort. Unsupported APIs or denied requests resolve to zero/false without
 breaking the editor.
+
+## Android recovery mirror
+
+`libraryMirror.ts` is a merge-based recovery layer, not another editing
+database. On Android it writes below a package-owned directory whose final
+component is the Stable or Experimental Android package ID:
+
+- `Documents/ReelForge/Library/<package>/manifest.json`, an atomically replaced canonical
+  view;
+- `Documents/ReelForge/Library/<package>/heads/<actor-id>.json`, one independently
+  published view per Stable/Experimental install; and
+- `Documents/ReelForge/Library/<package>/chunks/<sha256>.bin`, content-addressed binary
+  slices of at most 3 MiB.
+
+The manifest carries an integrity hash over all records/settings and each chunk
+is checked again before IndexedDB use. Startup reconciles interrupted
+`.writing`/`.previous` replacements before a manifest is parsed or a later
+replacement deletes either fallback. Reads use Capacitor Filesystem's native
+`offset`/`length` range API, and restored blobs are assembled through OPFS when
+available so a complete multi-gigabyte library is not held in JavaScript at
+once. An interrupted chunk write leaves its unique `.writing` file unreferenced; a
+stopped manifest rename is recovered from `.previous` or a complete initial
+`.writing` file.
+
+Each project, folder, media record and clip has a logical `(clock, actor)`
+version. Deletions have tombstones, including media collected after project
+deletion. The mirror reads every actor head in its package directory and applies
+only versions newer than the local record. Stable and Experimental intentionally
+do not read each other's current package directory: Android 11+ scoped
+`Directory.Documents` does not guarantee that access. Transfer between those
+apps uses an explicit backup. The earlier package-shared manifest and single-file
+`ReelForge-library.rfbackup` is migrated through bounded byte ranges on first
+use. Normal v2 reads use Capacitor Filesystem; the tiny `ReelForgeLibrary`
+plugin supplies a 64-bit offset only when a legacy file is beyond the
+Filesystem API's 2 GiB `Int` limit. A process-wide, debounced listener in
+`main.tsx` refreshes the mirror after durable native library-change events, so
+changes made while Home remains mounted are included.
 
 ## Backup container and restore semantics
 

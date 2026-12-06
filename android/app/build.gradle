@@ -1,11 +1,11 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "io.github.ghuumiruma.reelforge"
+    namespace = "io.github.monicariverawork.reelforge"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "io.github.ghuumiruma.reelforge"
-        manifestPlaceholders = [appAuthRedirectScheme: "io.github.ghuumiruma.reelforge"]
+        applicationId "io.github.monicariverawork.reelforge"
+        manifestPlaceholders = [appAuthRedirectScheme: "io.github.monicariverawork.reelforge"]
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // CI passes the run number so each build installs over the previous one.
@@ -37,12 +37,12 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
         // ReelForge Experimental: the web app built with its Experimental features section (src/experimental), by
-        // .github/workflows/experimental.yml. Its own package id makes it a separate app with its own data, so it
-        // can never install over ReelForge, and src/experimental/res here gives it its own name.
+        // .github/workflows/experimental.yml. Its established .experimental package keeps updates in the same app,
+        // and src/experimental/res gives it its own name.
         experimental {
             initWith release
             applicationIdSuffix ".experimental"
-            manifestPlaceholders = [appAuthRedirectScheme: "io.github.ghuumiruma.reelforge.experimental"]
+            manifestPlaceholders = [appAuthRedirectScheme: "io.github.monicariverawork.reelforge.experimental"]
             versionNameSuffix "-experimental"
             // The Capacitor libraries only have debug and release.
             matchingFallbacks = ['release']

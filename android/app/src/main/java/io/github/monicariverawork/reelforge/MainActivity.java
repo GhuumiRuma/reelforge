@@ -1,4 +1,4 @@
-package io.github.ghuumiruma.reelforge;
+package io.github.monicariverawork.reelforge;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ReelForgeDownloadPlugin.class);
         registerPlugin(ReelForgeIdentityPlugin.class);
+        registerPlugin(ReelForgeLibraryPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

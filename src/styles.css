@@ -3901,6 +3901,34 @@ html[data-kb] .cam-bottom {
   gap: 6px;
 }
 
+.cam-option-section,
+.cam-device-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cam-device-options {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.cam-option-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 46%);
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cam-option-row .input {
+  width: 100%;
+  min-width: 0;
+}
+
 .cam-keyrow {
   display: flex;
   align-items: center;

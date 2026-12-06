@@ -2,8 +2,39 @@
  * Glue for the Android app (Capacitor). In a browser every function here falls back to the web
  * behavior, so the same build runs everywhere.
  */
-import { Capacitor, CapacitorHttp, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import type { SocialNet } from './social';
+import {
+  NATIVE_LIBRARY_MANIFEST,
+  NATIVE_STORAGE_ROOT,
+} from './nativePaths';
+
+export {
+  NATIVE_LIBRARY_CHUNKS,
+  NATIVE_LIBRARY_DIRECTORY,
+  NATIVE_LIBRARY_HEADS,
+  NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX,
+  NATIVE_LIBRARY_LEGACY_CHUNKS,
+  NATIVE_LIBRARY_LEGACY_DIRECTORY,
+  NATIVE_LIBRARY_LEGACY_FILE,
+  NATIVE_LIBRARY_LEGACY_HEADS,
+  NATIVE_LIBRARY_LEGACY_MANIFEST,
+  NATIVE_LIBRARY_MANIFEST,
+  NATIVE_STORAGE_ROOT,
+  nativeLibraryDirectoryForMode,
+} from './nativePaths';
+/** Backward-compatible name for callers that still refer to the automatic recovery pointer. */
+export const NATIVE_LIBRARY_FILE = NATIVE_LIBRARY_MANIFEST;
+export const NATIVE_MAX_RANGE_BYTES = 3 * 1024 * 1024;
+const NATIVE_REPLACEMENT_MAX_BYTES = 32 * 1024 * 1024;
+const NATIVE_INT32_MAX = 2_147_483_647;
+
+interface NativeLibraryPlugin {
+  indexFile(options: { path: string }): Promise<void>;
+  readRange(options: { path: string; offset: number; length: number }): Promise<{ data: string }>;
+}
+
+const libraryPlugin = registerPlugin<NativeLibraryPlugin>('ReelForgeLibrary');
 
 /** Reports whether Capacitor is running on a native platform rather than in the web build. */
 export const isNative = (): boolean => Capacitor.isNativePlatform();
@@ -175,12 +206,18 @@ async function writeNative(blob: Blob, path: string, directory: 'cache' | 'docum
     if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   };
   try {
-    for (let off = 0; off < Math.max(1, blob.size); off += WRITE_CHUNK) {
-      stopIfCancelled();
-      const data = toBase64(new Uint8Array(await blob.slice(off, off + WRITE_CHUNK).arrayBuffer()));
-      if (off === 0) await Filesystem.writeFile({ path, data, directory: dir, recursive: true });
-      else await Filesystem.appendFile({ path, data, directory: dir });
-      opts.onProgress?.(Math.min(blob.size, off + WRITE_CHUNK));
+    stopIfCancelled();
+    if (blob.size === 0) {
+      await Filesystem.writeFile({ path, data: '', directory: dir, recursive: true });
+      opts.onProgress?.(0);
+    } else {
+      for (let off = 0; off < blob.size; off += WRITE_CHUNK) {
+        stopIfCancelled();
+        const data = toBase64(new Uint8Array(await blob.slice(off, off + WRITE_CHUNK).arrayBuffer()));
+        if (off === 0) await Filesystem.writeFile({ path, data, directory: dir, recursive: true });
+        else await Filesystem.appendFile({ path, data, directory: dir });
+        opts.onProgress?.(Math.min(blob.size, off + WRITE_CHUNK));
+      }
     }
     stopIfCancelled();
   } catch (e) {
@@ -230,17 +267,178 @@ export async function nativeShare(file: File, title: string, opts?: WriteOptions
 
 /** Saves a file to Documents/ReelForge on the phone and returns where it went. */
 export async function nativeSave(blob: Blob, name: string, opts?: WriteOptions): Promise<string> {
-  await writeNative(blob, `ReelForge/${name}`, 'documents', opts);
-  return `Documents/ReelForge/${name}`;
+  await writeNative(blob, `${NATIVE_STORAGE_ROOT}/${name}`, 'documents', opts);
+  return `Documents/${NATIVE_STORAGE_ROOT}/${name}`;
 }
 
 /** Whether Documents/ReelForge/<name> is already there, so a save can pick another name instead of replacing it. */
 export async function nativeSavedFileExists(name: string): Promise<boolean> {
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   try {
-    await Filesystem.stat({ path: `ReelForge/${name}`, directory: Directory.Documents });
+    await Filesystem.stat({ path: `${NATIVE_STORAGE_ROOT}/${name}`, directory: Directory.Documents });
     return true;
   } catch {
     return false;
   }
+}
+
+export interface NativeFileInfo {
+  size: number;
+  mtime: number;
+}
+
+const missingFile = (error: unknown) => /does not exist|not found|no such file/i.test(String((error as Error)?.message ?? error));
+
+/** Reads one Documents file's identity, returning null only when the file is absent. */
+export async function nativeFileInfo(path: string): Promise<NativeFileInfo | null> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  try {
+    const info = await Filesystem.stat({ path, directory: Directory.Documents });
+    return { size: info.size ?? 0, mtime: info.mtime ?? 0 };
+  } catch (error) {
+    if (missingFile(error)) return null;
+    throw error;
+  }
+}
+
+/** Reads at most one bounded range from a public Documents file through the native file plugin. */
+export async function nativeReadRange(path: string, offset: number, length: number): Promise<Uint8Array<ArrayBuffer>> {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0 || length > NATIVE_MAX_RANGE_BYTES) {
+    throw new RangeError('The native file range is invalid.');
+  }
+  if (length === 0) return new Uint8Array();
+  if (!isNative()) throw new TypeError('Ranged Documents reads are only available in the Android app.');
+  // Capacitor Filesystem's offset is an Android Int. V2 snapshots read chunks from offset zero,
+  // but a legacy one-file backup can exceed 2 GiB, so only those long offsets need the native bridge.
+  if (offset > NATIVE_INT32_MAX) {
+    const result = await libraryPlugin.readRange({ path, offset, length });
+    return fromBase64(result.data);
+  }
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const result = await Filesystem.readFile({ path, directory: Directory.Documents, offset, length });
+  return result.data instanceof Blob ? new Uint8Array(await result.data.arrayBuffer()) : fromBase64(String(result.data));
+}
+
+/** Reads a bounded text file as independent chunks, never materializing a larger recovery snapshot. */
+export async function nativeReadText(path: string, maxBytes: number): Promise<string | null> {
+  await recoverInterruptedTextReplacement(path, maxBytes);
+  return readNativeTextFile(path, maxBytes);
+}
+
+/** Writes one bounded blob to Documents, retaining the same chunked bridge behavior as normal saves. */
+export async function nativeWriteFile(blob: Blob, path: string, opts: WriteOptions = {}): Promise<string> {
+  return writeNative(blob, path, 'documents', opts);
+}
+
+async function readNativeTextFile(path: string, maxBytes: number): Promise<string | null> {
+  const info = await nativeFileInfo(path);
+  if (!info) return null;
+  if (info.size > maxBytes) throw new Error(`The recovery file ${path} is too large.`);
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  for (let offset = 0; offset < info.size; offset += NATIVE_MAX_RANGE_BYTES) {
+    const length = Math.min(NATIVE_MAX_RANGE_BYTES, info.size - offset);
+    parts.push(decoder.decode(await nativeReadRange(path, offset, length), { stream: offset + length < info.size }));
+  }
+  return parts.join('');
+}
+
+async function indexNativeFile(path: string): Promise<void> {
+  // Capacitor scans writes, but not the final name after our atomic temp-file rename.
+  if (isNative()) await libraryPlugin.indexFile({ path });
+}
+
+/**
+ * Repairs the gap between two renames after a process stop. A previous canonical file is known to
+ * have been complete, while an initial `.writing` file is promoted only when it is valid JSON.
+ */
+async function recoverInterruptedTextReplacement(path: string, maxBytes: number): Promise<void> {
+  if (await nativeFileInfo(path)) return;
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const directory = Directory.Documents;
+  const previous = `${path}.previous`;
+  if (await nativeFileInfo(previous)) {
+    await Filesystem.rename({ from: previous, to: path, directory });
+    await indexNativeFile(path);
+    return;
+  }
+  const writing = `${path}.writing`;
+  const info = await nativeFileInfo(writing);
+  if (!info || info.size === 0 || info.size > maxBytes) return;
+  const text = await readNativeTextFile(writing, maxBytes);
+  try {
+    if (!text) return;
+    JSON.parse(text);
+  } catch {
+    return;
+  }
+  await Filesystem.rename({ from: writing, to: path, directory });
+  await indexNativeFile(path);
+}
+
+/** Atomically publishes recovery JSON while leaving recoverable copies if the process stops. */
+export async function nativeReplaceText(path: string, text: string): Promise<void> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const temp = `${path}.writing`;
+  const previous = `${path}.previous`;
+  const directory = Directory.Documents;
+  const remove = (target: string) => Filesystem.deleteFile({ path: target, directory }).catch(() => undefined);
+  await recoverInterruptedTextReplacement(path, NATIVE_REPLACEMENT_MAX_BYTES);
+  await remove(temp);
+  let movedOld = false;
+  try {
+    await writeNative(new Blob([text]), temp, 'documents');
+    await remove(previous);
+    try {
+      await Filesystem.rename({ from: path, to: previous, directory });
+      movedOld = true;
+    } catch (error) {
+      if (!missingFile(error)) throw error;
+    }
+    try {
+      await Filesystem.rename({ from: temp, to: path, directory });
+    } catch (error) {
+      if (movedOld) await Filesystem.rename({ from: previous, to: path, directory });
+      throw error;
+    }
+    await indexNativeFile(path);
+    if (movedOld) await remove(previous);
+  } catch (error) {
+    await remove(temp);
+    throw error;
+  }
+}
+
+export interface NativeFileEntry {
+  name: string;
+  type: 'file' | 'directory';
+  size?: number;
+  mtime: number;
+}
+
+/** Lists one Documents directory for cleanup and resumable recovery work. */
+export async function nativeDirectory(path: string): Promise<NativeFileEntry[]> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  try {
+    const { files } = await Filesystem.readdir({ path, directory: Directory.Documents });
+    return files.map((file) => ({ name: file.name, type: file.type, size: file.size, mtime: file.mtime }));
+  } catch (error) {
+    if (missingFile(error)) return [];
+    throw error;
+  }
+}
+
+/** Moves one Documents file, for example a completed content-hash chunk into its final path. */
+export async function nativeMove(from: string, to: string): Promise<void> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  await Filesystem.rename({ from, to, directory: Directory.Documents });
+  await indexNativeFile(to);
+}
+
+/** Removes a known Documents file; absence is a successful idempotent cleanup. */
+export async function nativeRemoveFile(path: string): Promise<void> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  await Filesystem.deleteFile({ path, directory: Directory.Documents }).catch((error) => {
+    if (!missingFile(error)) throw error;
+  });
 }

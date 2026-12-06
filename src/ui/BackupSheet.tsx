@@ -558,7 +558,8 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         </button>
         {native && (
           <p className="note">
-            Updating ReelForge? Install the new version right over this one and everything stays. Don’t uninstall first: that deletes what the app has stored.
+            Updating ReelForge? Install the new version right over this one and everything stays. The app also keeps a package-owned recovery copy below
+            Documents/ReelForge/Library. Don’t uninstall first, and use a saved or shared backup to transfer data between Stable and Experimental.
           </p>
         )}
       </>
