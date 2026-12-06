@@ -1,4 +1,4 @@
-package io.github.ghuumiruma.reelforge;
+package io.github.monicariverawork.reelforge;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;

@@ -5,9 +5,9 @@ import config from '../../capacitor.config';
 const root = new URL('../../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
 
-// Android installs a new APK over an old one only when the package id matches (and the signing key,
-// which CI checks). Changing this id turns every update into a second app with none of the user's data.
-const APP_ID = 'io.github.ghuumiruma.reelforge';
+// These are the original installed identities. Android updates only when the package and certificate match,
+// and a renamed package becomes a second app with a separate IndexedDB.
+const APP_ID = 'io.github.monicariverawork.reelforge';
 const JAVA_DIR = `android/app/src/main/java/${APP_ID.replace(/\./g, '/')}`;
 
 describe('Android update identity', () => {
@@ -37,13 +37,13 @@ describe('Android update identity', () => {
     const gradle = read('android/app/build.gradle');
     expect(gradle).toMatch(/versionCode\(\(System\.getenv\("VERSION_CODE"\)/);
     expect(read('.github/workflows/android.yml')).toContain('VERSION_CODE: ${{ github.run_number }}');
+    expect(read('.github/workflows/experimental.yml')).toContain('VERSION_CODE: ${{ github.run_number }}');
   });
 });
 
 describe('ReelForge Experimental', () => {
-  // It's signed with the same key, so with ReelForge's package id it would install over ReelForge as an update and
-  // open everyone's projects with experimental code. Its own id makes it a separate app with its own data.
-  it('is a separate app that can never install over ReelForge', () => {
+  // The suffix keeps Experimental separate from stable while retaining the original package established on phones.
+  it('keeps the established separate app identity', () => {
     expect(read('android/app/build.gradle')).toMatch(/experimental \{[^}]*applicationIdSuffix "\.experimental"/);
     const workflow = read('.github/workflows/experimental.yml');
     expect(workflow).toContain('./gradlew assembleExperimental');

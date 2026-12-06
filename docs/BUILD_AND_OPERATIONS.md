@@ -58,8 +58,12 @@ plugin configuration. `android/app/src/main/.../MainActivity.java` is a thin
 - `experimental`: the same native shell with an
   `.experimental` application ID suffix, name override and version suffix.
 
-Both build types start from one WebView and signing setup, but different package
-IDs create independent installations and storage origins/data spaces.
+The package IDs stay fixed at their original release identities so Android updates
+replace the matching install. Both build types start from one WebView and signing
+setup; their `.experimental` suffix keeps the two active IndexedDB data spaces
+independent. On Android, `Documents/ReelForge/Library/ReelForge-library.rfbackup`
+is a shared, atomic recovery snapshot. Home merges that file before refreshing it,
+so an install with missing local data can recover projects and source assets.
 
 Permissions are constrained to Internet, voice recording/audio configuration and
 legacy storage access only through Android 9. FileProvider grants temporary access
@@ -100,8 +104,9 @@ distribution:
 - its JSON metadata is written only after the APK upload.
 
 If signing or Azure settings are absent, the workflow deliberately reports a
-warning and skips the corresponding stage. The separate app package prevents
-experimental data and updates from replacing the stable application.
+warning and skips the corresponding stage. The original `.experimental` package
+prevents experimental APKs from replacing stable ReelForge while allowing each
+Experimental build to update the Experimental install already on the phone.
 
 ## GitHub Pages workflow
 

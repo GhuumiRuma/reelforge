@@ -435,6 +435,16 @@ const cinema: Painter = (ctx, w, h) => {
   ctx.fillRect(0, h * 0.81, w, h * 0.19);
 };
 
+const greenChecker: Painter = (ctx, w, h) => {
+  const side = Math.max(24, Math.round(w / 12));
+  for (let y = 0; y < h; y += side) {
+    for (let x = 0; x < w; x += side) {
+      ctx.fillStyle = (Math.floor(x / side) + Math.floor(y / side)) % 2 === 0 ? '#35c76f' : '#9be6b8';
+      ctx.fillRect(x, y, Math.min(side, w - x), Math.min(side, h - y));
+    }
+  }
+};
+
 // ---------------------------------------------------------------------------
 
 let installed = false;
@@ -450,6 +460,7 @@ export function installBuiltins() {
   }
 
   defs.push(
+    { kind: 'backdrop', id: 'green-checker', name: 'Green check', paint: greenChecker },
     { kind: 'backdrop', id: 'blur', name: 'Blur my room', blurred: true },
     { kind: 'backdrop', id: 'studio', name: 'Studio', paint: studio },
     { kind: 'backdrop', id: 'black', name: 'Black', color: '#000000' },

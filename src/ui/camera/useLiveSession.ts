@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { installBuiltins } from '../../engine/live/builtins';
+import type { CameraOption, CameraOptionKey } from '../../engine/live/cameraOptions';
 import { classifyLiveError } from '../../engine/live/errors';
 import type { LiveProblem } from '../../engine/live/errors';
 import type { LiveQuad } from '../../engine/live/scene';
@@ -21,6 +22,7 @@ interface WritableQuadStore extends QuadStore {
 
 const NO_QUADS: readonly LiveQuad[] = [];
 const NO_CUTOUT: CutoutStatus = { phase: 'off', progress: null };
+const NO_OPTIONS: readonly CameraOption[] = [];
 
 function createQuadStore(): WritableQuadStore {
   let quads = NO_QUADS;
@@ -49,12 +51,14 @@ export interface LiveCamera {
   canFlip: boolean;
   canTorch: boolean;
   torch: boolean;
+  cameraOptions: readonly CameraOption[];
   cutout: CutoutStatus;
   recording: RecordingInfo | null;
   quads: QuadStore;
   retry(): void;
   flip(): Promise<Facing | null>;
   toggleTorch(): Promise<void>;
+  setCameraOption(key: CameraOptionKey, value: number | string): Promise<boolean>;
 }
 
 /**
@@ -74,6 +78,7 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
   const [canFlip, setCanFlip] = useState(false);
   const [canTorch, setCanTorch] = useState(false);
   const [torch, setTorch] = useState(false);
+  const [cameraOptions, setCameraOptions] = useState<readonly CameraOption[]>(NO_OPTIONS);
   const [cutout, setCutout] = useState<CutoutStatus>(NO_CUTOUT);
   const [recording, setRecording] = useState<RecordingInfo | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -119,6 +124,7 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
         setCanFlip(live.canFlip);
         setCanTorch(live.canTorch);
         setTorch(false);
+        setCameraOptions(live.cameraOptions);
         if (!live.hasAudio) toast('No microphone was found, so takes will have no sound.');
         setReady(true);
       },
@@ -136,6 +142,7 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
       setReady(false);
       setRecording(null);
       setCutout(NO_CUTOUT);
+      setCameraOptions(NO_OPTIONS);
       quads.set(NO_QUADS);
     };
   }, [attempt, hostRef, quads]);
@@ -157,6 +164,7 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
       setFacing(next);
       setCanTorch(session.canTorch);
       setTorch(false);
+      setCameraOptions(session.cameraOptions);
     }
     return next;
   }, [session]);
@@ -166,5 +174,15 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
     setTorch(await session.setTorch(!torch));
   }, [session, torch]);
 
-  return { session, ready, problem, facing, canFlip, canTorch, torch, cutout, recording, quads, retry, flip, toggleTorch };
+  const setCameraOption = useCallback(
+    async (key: CameraOptionKey, value: number | string) => {
+      if (!session) return false;
+      const applied = await session.setCameraOption(key, value);
+      if (applied) setCameraOptions(session.cameraOptions);
+      return applied;
+    },
+    [session],
+  );
+
+  return { session, ready, problem, facing, canFlip, canTorch, torch, cameraOptions, cutout, recording, quads, retry, flip, toggleTorch, setCameraOption };
 }

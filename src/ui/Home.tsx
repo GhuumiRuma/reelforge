@@ -10,6 +10,7 @@ import type { Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
 import { deleteProject, listProjects, saveProject, storageInfo } from '../lib/db';
 import { canEncodeVideo, pickFiles } from '../lib/device';
+import { syncNativeLibrary } from '../lib/libraryMirror';
 import { projectDuration } from '../lib/layout';
 import { ensureThumbs, getThumbStrip, mediaEvents } from '../lib/media';
 import { openCamera, openCloud, openProject, openStudio } from '../lib/route';
@@ -77,7 +78,23 @@ export function Home() {
     void storageInfo().then((s) => setStorage(s.quota ? s : null));
   };
 
-  useEffect(refresh, []);
+  useEffect(() => {
+    let live = true;
+    refresh();
+    void syncNativeLibrary()
+      .then((result) => {
+        if (!live || result.restored === 0) return;
+        toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
+        refresh();
+      })
+      .catch((error) => {
+        console.error('Could not synchronize the shared ReelForge library', error);
+        if (live) toast('Could not open the shared library copy in Documents/ReelForge.', 'error');
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;

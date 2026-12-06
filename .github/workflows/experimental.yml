@@ -18,10 +18,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The same permanent key as ReelForge (see android.yml), so each build installs over the one before it.
+  # The same permanent key and established package as earlier builds, so each build installs over the one before it.
   EXPECTED_CERT_SHA256: 7671c92462d13c9c7725ddbef4d21e3cb7e50d519c0c645d49fccf4f036c65cc
-  # Its own package id, so it can never install over ReelForge (the experimental build type in build.gradle).
-  EXPECTED_PACKAGE: io.github.ghuumiruma.reelforge.experimental
+  # The original Experimental package id. Keep it stable so Android treats each build as an in-place update.
+  EXPECTED_PACKAGE: io.github.monicariverawork.reelforge.experimental
   CONTAINER: reelforge-experimental
 
 jobs:

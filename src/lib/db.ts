@@ -9,6 +9,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../types';
 import { allItems } from './layout';
+import { isNativeApp } from './util';
 
 /** Cached timeline thumbnail strip, keyed by the source media ID. */
 export interface ThumbRecord {
@@ -46,6 +47,27 @@ export interface ClipRecord {
 
 /** Shared lazy-open promise, preventing concurrent callers from opening duplicate connections. */
 let dbp: Promise<IDBPDatabase<RFSchema>> | null = null;
+const LIBRARY_REVISION_KEY = 'rf-library-revision';
+
+/** Marks durable library changes so the native recovery mirror can avoid rewriting unchanged media. */
+export function markLibraryChanged(): void {
+  if (!isNativeApp()) return;
+  try {
+    const current = Number.parseInt(localStorage.getItem(LIBRARY_REVISION_KEY) ?? '0', 10);
+    localStorage.setItem(LIBRARY_REVISION_KEY, String(Number.isFinite(current) ? current + 1 : 1));
+  } catch {
+    // Browser storage is optional; startup still refreshes the native mirror when it cannot compare revisions.
+  }
+}
+
+/** Current in-app library revision, or null when local comparison storage is unavailable. */
+export function libraryRevision(): string | null {
+  try {
+    return localStorage.getItem(LIBRARY_REVISION_KEY);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Opens the local `reelforge` database once and applies in-order schema upgrades.
@@ -86,6 +108,7 @@ export async function getProject(id: string): Promise<Project | undefined> {
 /** Inserts or replaces a complete project document using its `id` key path. */
 export async function saveProject(p: Project): Promise<void> {
   await (await db()).put('projects', p);
+  markLibraryChanged();
 }
 
 /**
@@ -94,12 +117,14 @@ export async function saveProject(p: Project): Promise<void> {
  */
 export async function deleteProject(id: string): Promise<void> {
   await (await db()).delete('projects', id);
+  markLibraryChanged();
   await gcMedia();
 }
 
 /** Stores source bytes with a metadata snapshot under `asset.id`. */
 export async function putMedia(asset: MediaAsset, blob: Blob): Promise<void> {
   await (await db()).put('media', { asset, blob }, asset.id);
+  markLibraryChanged();
 }
 
 /** Reads source metadata and its blob, or `undefined` if the ID is no longer stored. */
@@ -165,6 +190,7 @@ export async function getClip(id: string): Promise<ClipRecord | undefined> {
 /** Inserts or replaces a complete clip record, keyed by `meta.id`. */
 export async function putClip(rec: ClipRecord): Promise<void> {
   await (await db()).put('clips', rec);
+  markLibraryChanged();
 }
 
 /**
@@ -177,11 +203,13 @@ export async function updateClipMeta(id: string, patch: Partial<ClipMeta>): Prom
   const rec = await tx.store.get(id);
   if (rec) await tx.store.put({ ...rec, meta: { ...rec.meta, ...patch, id } });
   await tx.done;
+  if (rec) markLibraryChanged();
 }
 
 /** Deletes a saved clip record without affecting source media used by projects. */
 export async function deleteClip(id: string): Promise<void> {
   await (await db()).delete('clips', id);
+  markLibraryChanged();
 }
 
 /** Lists all folders in locale-aware ascending name order. */
@@ -193,6 +221,7 @@ export async function listFolders(): Promise<ClipFolder[]> {
 /** Inserts or replaces a clip folder, keyed by its ID. */
 export async function putFolder(f: ClipFolder): Promise<void> {
   await (await db()).put('folders', f);
+  markLibraryChanged();
 }
 
 /** Deletes a folder; its clips stay in the library, unfiled. */
@@ -206,6 +235,7 @@ export async function deleteFolder(id: string): Promise<void> {
     cur = await cur.continue();
   }
   await tx.done;
+  markLibraryChanged();
 }
 
 /**

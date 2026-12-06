@@ -29,8 +29,8 @@ function ExperimentalSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="Experimental features" onClose={onClose} tall closeIcon="x">
       <p className="note">
-        This is ReelForge Experimental, where new features are tried before everyone gets them. It keeps its own projects
-        and clips, apart from ReelForge. To bring your work over, make a backup in ReelForge and restore it here.
+        This is ReelForge Experimental, where new features are tried before everyone gets them. It keeps its own active
+        project store and can recover the normalized library copy in Documents/ReelForge/Library.
       </p>
       {FEATURES.length > 0 ? (
         <ul className="exp-features">

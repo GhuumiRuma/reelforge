@@ -4,7 +4,7 @@ import type { PointerEvent, WheelEvent } from 'react';
 import { hitTopmost } from '../../engine/live/scene';
 import type { LiveQuad } from '../../engine/live/scene';
 import { OUTPUT_H, OUTPUT_W } from '../../engine/live/session';
-import { applyGesture, pinchDelta } from '../../engine/live/state';
+import { applyGesture, cameraPinchZoom, pinchDelta } from '../../engine/live/state';
 import type { Gesture, ItemPatch, LiveItem, Point } from '../../engine/live/state';
 import { clamp } from '../../lib/util';
 import type { QuadStore } from './useLiveSession';
@@ -26,6 +26,8 @@ interface Touch {
   pose: Pose | null;
   a: { id: number; from: Point };
   b: { id: number; from: Point } | null;
+  /** camera zoom when a second finger began on empty picture */
+  zoom: number;
   moved: boolean;
   startedAt: number;
 }
@@ -36,6 +38,8 @@ export interface StageProps {
   selectedId: string | null;
   /** the next tap chooses a color from the picture */
   picking: boolean;
+  /** the current camera framing zoom */
+  zoom: number;
   onSelect: (id: string | null) => void;
   onRaise: (id: string) => void;
   onUpdate: (id: string, patch: ItemPatch) => void;
@@ -45,13 +49,15 @@ export interface StageProps {
   onTapEmpty: () => void;
   /** where a color was chosen, as a fraction across and down the picture */
   onPick: (nx: number, ny: number) => void;
+  /** a pinch on empty picture changes the camera rather than a placed item */
+  onCameraZoom: (zoom: number) => void;
 }
 
 /**
  * The touch layer over the picture. A finger drags the sticker or text under it, two fingers resize and turn it, and a
  * tap on empty space puts the selection away. It only reports what changed; the camera state is the screen's.
  */
-export function Stage({ quads, items, selectedId, picking, onSelect, onRaise, onUpdate, onRemove, onEdit, onTapEmpty, onPick }: StageProps) {
+export function Stage({ quads, items, selectedId, picking, zoom, onSelect, onRaise, onUpdate, onRemove, onEdit, onTapEmpty, onPick, onCameraZoom }: StageProps) {
   const surface = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, Point>());
   const touch = useRef<Touch | null>(null);
@@ -86,15 +92,23 @@ export function Stage({ quads, items, selectedId, picking, onSelect, onRaise, on
           onRaise(target);
         }
       }
-      touch.current = { target, pose: poseOf(target), a: { id: e.pointerId, from: point }, b: null, moved: false, startedAt: performance.now() };
+      touch.current = { target, pose: poseOf(target), a: { id: e.pointerId, from: point }, b: null, zoom, moved: false, startedAt: performance.now() };
       return;
     }
     if (now.b || picking) return;
-    // A second finger pinches the item under the first one, or the selected item when the first touched nothing.
-    const target = now.target ?? selectedId;
+    // A pinch on an item resizes it; on empty picture it operates the camera.
+    const target = now.target;
     const first = pointers.current.get(now.a.id);
-    if (!target || !first) return;
-    touch.current = { ...now, target, pose: poseOf(target), a: { id: now.a.id, from: first }, b: { id: e.pointerId, from: point }, moved: true };
+    if (!first) return;
+    touch.current = {
+      ...now,
+      target,
+      pose: poseOf(target),
+      a: { id: now.a.id, from: first },
+      b: { id: e.pointerId, from: point },
+      zoom,
+      moved: true,
+    };
   };
 
   const move = (e: PointerEvent<HTMLDivElement>) => {
@@ -105,7 +119,14 @@ export function Stage({ quads, items, selectedId, picking, onSelect, onRaise, on
     const a = pointers.current.get(now.a.id);
     if (!a) return;
     if (!now.target || !now.pose) {
-      if (Math.hypot(a.x - now.a.from.x, a.y - now.a.from.y) > TAP_SLOP) now.moved = true;
+      const b = now.b ? pointers.current.get(now.b.id) : undefined;
+      if (now.b && b) {
+        const delta = pinchDelta(now.a.from, now.b.from, a, b);
+        onCameraZoom(cameraPinchZoom(now.zoom, delta.scale));
+        now.moved = true;
+      } else if (Math.hypot(a.x - now.a.from.x, a.y - now.a.from.y) > TAP_SLOP) {
+        now.moved = true;
+      }
       return;
     }
     const b = now.b ? pointers.current.get(now.b.id) : undefined;
@@ -139,8 +160,12 @@ export function Stage({ quads, items, selectedId, picking, onSelect, onRaise, on
 
   // A mouse has no pinch, so its wheel resizes the selection and, with shift, turns it.
   const wheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (picking) return;
     const item = picking ? undefined : items.find((it) => it.id === selectedId);
-    if (!item) return;
+    if (!item) {
+      onCameraZoom(cameraPinchZoom(zoom, Math.exp(-(e.deltaY || e.deltaX) * 0.002)));
+      return;
+    }
     const amount = e.deltaY || e.deltaX;
     onUpdate(item.id, e.shiftKey ? { rotation: item.rotation + amount * 0.1 } : { scale: item.scale * Math.exp(-amount * 0.002) });
   };

@@ -3,7 +3,12 @@
  * behavior, so the same build runs everywhere.
  */
 import { Capacitor, CapacitorHttp, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import type { BackupSink } from './backup';
 import type { SocialNet } from './social';
+
+/** Shared Documents root used by every ReelForge export and recovery file. */
+export const NATIVE_STORAGE_ROOT = 'ReelForge';
+export const NATIVE_LIBRARY_FILE = `${NATIVE_STORAGE_ROOT}/Library/ReelForge-library.rfbackup`;
 
 /** Reports whether Capacitor is running on a native platform rather than in the web build. */
 export const isNative = (): boolean => Capacitor.isNativePlatform();
@@ -230,17 +235,112 @@ export async function nativeShare(file: File, title: string, opts?: WriteOptions
 
 /** Saves a file to Documents/ReelForge on the phone and returns where it went. */
 export async function nativeSave(blob: Blob, name: string, opts?: WriteOptions): Promise<string> {
-  await writeNative(blob, `ReelForge/${name}`, 'documents', opts);
-  return `Documents/ReelForge/${name}`;
+  await writeNative(blob, `${NATIVE_STORAGE_ROOT}/${name}`, 'documents', opts);
+  return `Documents/${NATIVE_STORAGE_ROOT}/${name}`;
 }
 
 /** Whether Documents/ReelForge/<name> is already there, so a save can pick another name instead of replacing it. */
 export async function nativeSavedFileExists(name: string): Promise<boolean> {
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   try {
-    await Filesystem.stat({ path: `ReelForge/${name}`, directory: Directory.Documents });
+    await Filesystem.stat({ path: `${NATIVE_STORAGE_ROOT}/${name}`, directory: Directory.Documents });
     return true;
   } catch {
     return false;
+  }
+}
+
+export interface NativeFileInfo {
+  size: number;
+  mtime: number;
+}
+
+const missingFile = (error: unknown) => /does not exist|not found|no such file/i.test(String((error as Error)?.message ?? error));
+
+/** Reads one Documents file's identity, returning null only when the file is absent. */
+export async function nativeFileInfo(path: string): Promise<NativeFileInfo | null> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  try {
+    const info = await Filesystem.stat({ path, directory: Directory.Documents });
+    return { size: info.size ?? 0, mtime: info.mtime ?? 0 };
+  } catch (error) {
+    if (missingFile(error)) return null;
+    throw error;
+  }
+}
+
+/** Reads a Documents recovery file through Capacitor as an owned Blob. */
+export async function nativeReadFile(path: string): Promise<Blob | null> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  try {
+    const result = await Filesystem.readFile({ path, directory: Directory.Documents });
+    return result.data instanceof Blob ? result.data : new Blob([fromBase64(String(result.data))]);
+  } catch (error) {
+    if (missingFile(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Replaces one Documents file atomically from a streaming producer. The completed temporary file wins only
+ * after every part is written, and the previous file remains recoverable if replacement fails.
+ */
+export async function nativeReplaceFile<T>(path: string, produce: (sink: BackupSink) => Promise<T>): Promise<T> {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const temp = `${path}.writing`;
+  const previous = `${path}.previous`;
+  let wrotePrevious = false;
+  const directory = Directory.Documents;
+  const remove = (target: string) => Filesystem.deleteFile({ path: target, directory }).catch(() => undefined);
+
+  await remove(temp);
+  try {
+    let first = true;
+    const sink: BackupSink = {
+      async write(part, onBytes) {
+        let off = 0;
+        const total = part instanceof Blob ? part.size : part.byteLength;
+        while (off < Math.max(1, total)) {
+          const written = off;
+          const end = Math.min(total, off + WRITE_CHUNK);
+          const bytes =
+            part instanceof Blob
+              ? new Uint8Array(await part.slice(off, end).arrayBuffer())
+              : part.subarray(off, end);
+          const data = toBase64(bytes);
+          if (first) {
+            first = false;
+            await Filesystem.writeFile({ path: temp, data, directory, recursive: true });
+          } else {
+            await Filesystem.appendFile({ path: temp, data, directory });
+          }
+          off = end;
+          onBytes?.(end - written);
+        }
+        if (total === 0 && first) {
+          first = false;
+          await Filesystem.writeFile({ path: temp, data: '', directory, recursive: true });
+        }
+      },
+    };
+    const result = await produce(sink);
+    await remove(previous);
+    try {
+      await Filesystem.rename({ from: path, to: previous, directory });
+      wrotePrevious = true;
+    } catch (error) {
+      if (!missingFile(error)) throw error;
+    }
+    try {
+      await Filesystem.rename({ from: temp, to: path, directory });
+    } catch (error) {
+      if (wrotePrevious) await Filesystem.rename({ from: previous, to: path, directory });
+      throw error;
+    }
+    if (wrotePrevious) await remove(previous);
+    return result;
+  } catch (error) {
+    await remove(temp);
+    throw error;
   }
 }

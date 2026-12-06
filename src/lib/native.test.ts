@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { nativeFetch, nativePut, nativeSavedFileExists, nativeShare } from './native';
+import { NATIVE_LIBRARY_FILE, nativeFetch, nativeFileInfo, nativePut, nativeReadFile, nativeReplaceFile, nativeSavedFileExists, nativeShare } from './native';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => ({
   log: [] as string[],
   files: [] as { name: string; type: 'file' | 'directory'; mtime: number }[],
   saved: [] as string[],
+  contents: {} as Record<string, string>,
   listFails: false,
   deleteFails: false,
   requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string }[],
@@ -36,12 +37,26 @@ vi.mock('@capacitor/filesystem', () => ({
     deleteFile: async ({ path }: { path: string }) => {
       fake.log.push(`delete ${path}`);
       if (fake.deleteFails) throw new Error('Could not delete');
+      fake.saved = fake.saved.filter((item) => item !== path);
     },
-    writeFile: async ({ path }: { path: string }) => void fake.log.push(`write ${path}`),
+    writeFile: async ({ path }: { path: string }) => {
+      fake.log.push(`write ${path}`);
+      fake.saved.push(path);
+    },
     appendFile: async () => undefined,
     stat: async ({ path }: { path: string }) => {
       if (!fake.saved.includes(path)) throw new Error('File does not exist');
       return { type: 'file', size: 1, mtime: 0, uri: `file:///documents/${path}` };
+    },
+    readFile: async ({ path }: { path: string }) => {
+      if (!fake.saved.includes(path)) throw new Error('File does not exist');
+      return { data: fake.contents[path] ?? '' };
+    },
+    rename: async ({ from, to }: { from: string; to: string }) => {
+      fake.log.push(`rename ${from} ${to}`);
+      if (!fake.saved.includes(from)) throw new Error('File does not exist');
+      fake.saved = fake.saved.filter((item) => item !== from);
+      fake.saved.push(to);
     },
     getUri: async ({ path }: { path: string }) => ({ uri: `file:///cache/${path}` }),
   },
@@ -90,6 +105,40 @@ describe('sharing a file from the Android app', () => {
 describe('checking for a file already saved on the phone', () => {
   beforeEach(() => {
     fake.saved = [];
+  });
+
+  describe('the shared Android recovery file', () => {
+    beforeEach(() => {
+      fake.log.length = 0;
+      fake.saved = [];
+      fake.contents = {};
+      fake.deleteFails = false;
+    });
+
+    it('uses Documents/ReelForge/Library as the normalized future-aware location', async () => {
+      expect(NATIVE_LIBRARY_FILE).toBe('ReelForge/Library/ReelForge-library.rfbackup');
+      fake.saved = [NATIVE_LIBRARY_FILE];
+      await expect(nativeFileInfo(NATIVE_LIBRARY_FILE)).resolves.toEqual({ size: 1, mtime: 0 });
+    });
+
+    it('reads a complete recovery file as owned bytes', async () => {
+      fake.saved = [NATIVE_LIBRARY_FILE];
+      fake.contents[NATIVE_LIBRARY_FILE] = btoa('library');
+      await expect((await nativeReadFile(NATIVE_LIBRARY_FILE))?.text()).resolves.toBe('library');
+    });
+
+    it('keeps the old recovery copy until a streamed replacement is complete', async () => {
+      fake.saved = [NATIVE_LIBRARY_FILE];
+      const result = await nativeReplaceFile(NATIVE_LIBRARY_FILE, async (sink) => {
+        await sink.write(new Blob(['backup']));
+        return 4;
+      });
+      expect(result).toBe(4);
+      expect(fake.log).toContain(`rename ${NATIVE_LIBRARY_FILE} ${NATIVE_LIBRARY_FILE}.previous`);
+      expect(fake.log).toContain(`rename ${NATIVE_LIBRARY_FILE}.writing ${NATIVE_LIBRARY_FILE}`);
+      expect(fake.log.at(-1)).toBe(`delete ${NATIVE_LIBRARY_FILE}.previous`);
+      expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
+    });
   });
 
   it('finds files under Documents/ReelForge and reports the rest as absent', async () => {

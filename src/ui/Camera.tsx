@@ -1,4 +1,4 @@
-import { Check, Flashlight, FlashlightOff, FlipHorizontal2, Frame, Gauge, Layers, Sticker, SwitchCamera, Timer, Type, Undo2, VideoOff, WandSparkles, X } from 'lucide-react';
+import { Check, Flashlight, FlashlightOff, FlipHorizontal2, Frame, Gauge, Layers, SlidersHorizontal, Sticker, SwitchCamera, Timer, Type, Undo2, VideoOff, WandSparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TakeResult } from '../engine/live/session';
@@ -17,6 +17,7 @@ import { RailButton, Readout, RecordButton, TabButton, TakeBar, TRAY_ID } from '
 import type { RecordState } from './camera/Controls';
 import { FramesTray, LooksTray, StickersTray } from './camera/EffectTrays';
 import { GreenTray } from './camera/GreenTray';
+import { OptionsTray } from './camera/OptionsTray';
 import { Stage } from './camera/Stage';
 import { EMPTY_DRAFT, TextTray } from './camera/TextTray';
 import type { TextDraft } from './camera/TextTray';
@@ -25,7 +26,7 @@ import { useLiveSession } from './camera/useLiveSession';
 import { Progress, loadPrefs, savePrefs } from './common';
 import { confirmDialog } from './dialog';
 
-type TrayId = 'looks' | 'green' | 'stickers' | 'text' | 'frames' | 'timer' | 'speed';
+type TrayId = 'looks' | 'green' | 'stickers' | 'text' | 'frames' | 'timer' | 'speed' | 'options';
 
 const TABS: { id: TrayId; label: string; icon: ReactNode }[] = [
   { id: 'looks', label: 'Looks', icon: <WandSparkles size={22} aria-hidden /> },
@@ -372,6 +373,16 @@ export function Camera() {
     case 'speed':
       tray = <SpeedTray speed={speed} onSpeed={setSpeed} />;
       break;
+    case 'options':
+      tray = (
+        <OptionsTray
+          camera={state.camera}
+          options={camera.cameraOptions}
+          onCamera={(patch) => dispatch({ type: 'camera', patch })}
+          onOption={(key, value) => void camera.setCameraOption(key, value)}
+        />
+      );
+      break;
   }
 
   return (
@@ -384,6 +395,7 @@ export function Camera() {
             items={state.items}
             selectedId={selectedId}
             picking={picking}
+            zoom={state.camera.zoom}
             onSelect={setSelectedId}
             onRaise={(id) => dispatch({ type: 'raise', id })}
             onUpdate={(id, patch) => dispatch({ type: 'update', id, patch })}
@@ -391,6 +403,7 @@ export function Camera() {
             onEdit={editItem}
             onTapEmpty={() => setTab(null)}
             onPick={picked}
+            onCameraZoom={(zoom) => dispatch({ type: 'camera', patch: { zoom } })}
           />
         )}
       </div>
@@ -439,6 +452,12 @@ export function Camera() {
         {!problem && !bigTray && !picking && (
           <div className="cam-rail">
             {camera.canFlip && <RailButton icon={<SwitchCamera size={22} />} label="Flip" name="Switch camera" onClick={() => void flip()} />}
+            <RailButton
+              icon={<SlidersHorizontal size={22} />}
+              label="Options"
+              name="Camera options"
+              onClick={() => openTab('options')}
+            />
             <RailButton
               icon={<Gauge size={22} />}
               label={speed === 1 ? 'Speed' : formatSpeed(speed)}
