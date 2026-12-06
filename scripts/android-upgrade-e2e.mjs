@@ -300,8 +300,9 @@ await verifyRecoveryFiles();
 
 const origin = 'https://localhost';
 await devtools.send('Storage.clearDataForOrigin', { origin, storageTypes: 'indexeddb,local_storage' });
-await devtools.send('Page.reload', { ignoreCache: true });
 devtools.close();
+await sleep(500);
+adb('shell', 'am', 'force-stop', packageName);
 await sleep(2500);
 
 devtools = await start();
