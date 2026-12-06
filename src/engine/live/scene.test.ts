@@ -162,7 +162,18 @@ describe('building a frame from the camera state', () => {
       const { spec } = buildLiveFrame(stateOf({}, subject), assets({ matte, backdrop: { kind: 'color', color: '#112233' } }), W, H);
       const [behind, person] = spec.pages[0]!.layers;
       expect(behind).toMatchObject({ tex: null, color: hexToRgb('#112233') });
-      expect(person).toMatchObject({ cutout: { matte, feather: 0.2 }, chroma: null });
+      expect(person).toMatchObject({ cutout: { matte, feather: 0.2, edge: [0, 0.08] }, chroma: null });
+    });
+
+    it('leaves a full-frame lens sharp and only feathers the side a letterbox actually creates', () => {
+      const matte = texRef('matte');
+      const full = buildLiveFrame(
+        stateOf({ camera: { framing: 'fill', zoom: 1 } }, subject),
+        assets({ camera: tex('portrait', 720, 1280), matte, backdrop: { kind: 'color', color: '#112233' } }),
+        W,
+        H,
+      ).spec.pages[0]!.layers.at(-1)!;
+      expect(full.cutout?.edge).toEqual([0, 0]);
     });
 
     it('shows the plain picture until the first matte arrives', () => {

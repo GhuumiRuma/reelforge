@@ -53,6 +53,8 @@ export const CLEAR: [number, number, number] = [0.04, 0.04, 0.06];
 
 /** How blurred the room is behind a cut-out person, on the compositor's 0 to 1 scale. */
 const ROOM_BLUR = 0.7;
+/** Softens the physical lens boundary into the chosen cutout background when a camera feed is letterboxed. */
+const CAMERA_EDGE_FEATHER = 0.08;
 
 /** A sticker's longer side, as a fraction of the picture's shorter side, at scale 1. */
 export const STICKER_SIZE = 0.3;
@@ -113,6 +115,7 @@ export function buildLiveFrame(state: LiveState, assets: LiveAssets, W: number, 
     const [fullW, fullH] = coverSize(cam.w, cam.h, W, H);
     const blurredCamera = () => ({ ...layer(cam.ref, W / 2, H / 2, fullW * state.camera.zoom, fullH * state.camera.zoom), uv, fx });
     const needsFillBehind = cw < W - 1e-6 || ch < H - 1e-6;
+    const cutoutEdge: [number, number] = [cw < W - 1e-6 ? CAMERA_EDGE_FEATHER : 0, ch < H - 1e-6 ? CAMERA_EDGE_FEATHER : 0];
 
     if (!cutting && needsFillBehind) background = { blur: ROOM_BLUR, layer: blurredCamera() };
 
@@ -133,7 +136,7 @@ export function buildLiveFrame(state: LiveState, assets: LiveAssets, W: number, 
     if (green.mode === 'color') {
       picture.chroma = { color: hexToRgb(green.color), similarity: green.similarity, smoothness: green.smoothness };
     } else if (green.mode === 'subject' && assets.matte) {
-      picture.cutout = { matte: assets.matte, feather: green.feather };
+      picture.cutout = { matte: assets.matte, feather: green.feather, edge: cutoutEdge };
     }
     pageLayers.push(picture);
   }

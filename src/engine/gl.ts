@@ -32,7 +32,7 @@ export interface DrawLayer {
   fx: FxParams | null;
   mask: { shape: MaskShape; radius: number; feather: number } | null;
   chroma: { color: [number, number, number]; similarity: number; smoothness: number } | null;
-  cutout: { matte: TexRef | null; feather: number } | null;
+  cutout: { matte: TexRef | null; feather: number; edge?: [number, number] } | null;
 }
 
 /** A main-track page rendered independently before an optional transition between two items. */
@@ -118,6 +118,7 @@ uniform vec2 u_keyParams;
 uniform sampler2D u_matte;
 uniform int u_hasMatte;
 uniform float u_matteFeather;
+uniform vec2 u_matteEdge;
 uniform int u_mask;
 uniform vec2 u_maskParams;
 uniform int u_aa;
@@ -164,6 +165,9 @@ void main() {
     float edge = max(u_matteFeather, 0.001);
     a *= smoothstep(max(0.0, 0.5 - edge), min(1.0, 0.5 + edge), matte);
   }
+  vec2 fromEdge = min(v_uv, 1.0 - v_uv);
+  if (u_matteEdge.x > 0.0) a *= smoothstep(0.0, u_matteEdge.x, fromEdge.x);
+  if (u_matteEdge.y > 0.0) a *= smoothstep(0.0, u_matteEdge.y, fromEdge.y);
 
   if (u_fx == 1) {
     rgb *= exp2(u_fx0.w * 1.5);
@@ -688,6 +692,7 @@ export class Compositor {
     gl.uniform1i(P.u('u_matte'), 1);
     gl.uniform1i(P.u('u_hasMatte'), matte ? 1 : 0);
     gl.uniform1f(P.u('u_matteFeather'), L.cutout?.feather ?? 0.12);
+    gl.uniform2f(P.u('u_matteEdge'), L.cutout?.edge?.[0] ?? 0, L.cutout?.edge?.[1] ?? 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, baseTex);
     const m = L.mask;
