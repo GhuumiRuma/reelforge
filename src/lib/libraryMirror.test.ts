@@ -1,44 +1,93 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Project } from '../types';
+import type { LocalLibraryRecord } from './librarySnapshot';
 
 const fake = vi.hoisted(() => ({
-  info: null as { size: number; mtime: number } | null,
   revision: '0',
-  projects: [{ id: 'p', updatedAt: 1 }],
-  read: vi.fn(),
-  replace: vi.fn(),
-  open: vi.fn(),
-  restore: vi.fn(),
-  write: vi.fn(),
+  actor: 'stable-install',
+  local: [] as LocalLibraryRecord[],
+  texts: new Map<string, string>(),
+  binary: new Map<string, Uint8Array<ArrayBuffer>>(),
+  writes: [] as string[],
+  merged: [] as LocalLibraryRecord[],
+  settings: new Map<string, string>(),
 }));
 
 vi.mock('./native', () => ({
   isNative: () => true,
-  NATIVE_LIBRARY_FILE: 'ReelForge/Library/ReelForge-library.rfbackup',
-  nativeFileInfo: async () => fake.info,
-  nativeReadFile: fake.read,
-  nativeReplaceFile: fake.replace,
-}));
-
-vi.mock('./db', () => ({ libraryRevision: () => fake.revision }));
-
-vi.mock('./backupStore', () => ({
-  appStore: {
-    listProjects: async () => fake.projects,
-    clipIds: async () => [],
+  NATIVE_LIBRARY_MANIFEST: 'ReelForge/Library/manifest.json',
+  NATIVE_LIBRARY_LEGACY_FILE: 'ReelForge/Library/ReelForge-library.rfbackup',
+  NATIVE_LIBRARY_HEADS: 'ReelForge/Library/heads',
+  NATIVE_LIBRARY_CHUNKS: 'ReelForge/Library/chunks',
+  nativeDirectory: async (path: string) => {
+    const prefix = `${path}/`;
+    return [...fake.texts.keys(), ...fake.binary.keys()]
+      .filter((name) => name.startsWith(prefix) && !name.slice(prefix.length).includes('/'))
+      .map((name) => ({ name: name.slice(prefix.length), type: 'file' as const, size: (fake.texts.get(name) ?? fake.binary.get(name))?.length ?? 0, mtime: 0 }));
+  },
+  nativeFileInfo: async (path: string) => {
+    const text = fake.texts.get(path);
+    const binary = fake.binary.get(path);
+    if (text === undefined && binary === undefined) return null;
+    return { size: text === undefined ? binary!.byteLength : new TextEncoder().encode(text).byteLength, mtime: 0 };
+  },
+  nativeReadText: async (path: string) => fake.texts.get(path) ?? null,
+  nativeReadRange: async (path: string, offset: number, length: number) => {
+    const bytes = fake.binary.get(path);
+    if (!bytes) throw new Error(`Missing ${path}`);
+    return bytes.slice(offset, offset + length);
+  },
+  nativeWriteFile: async (blob: Blob, path: string) => {
+    fake.writes.push(path);
+    fake.binary.set(path, new Uint8Array(await blob.arrayBuffer()));
+    return `file://${path}`;
+  },
+  nativeReplaceText: async (path: string, text: string) => {
+    fake.writes.push(path);
+    fake.texts.set(path, text);
+  },
+  nativeMove: async (from: string, to: string) => {
+    const bytes = fake.binary.get(from);
+    if (!bytes) throw new Error(`Missing ${from}`);
+    fake.binary.delete(from);
+    fake.binary.set(to, bytes);
+  },
+  nativeRemoveFile: async (path: string) => {
+    fake.texts.delete(path);
+    fake.binary.delete(path);
   },
 }));
 
-vi.mock('./backup', () => ({
-  openBackup: fake.open,
-  restoreBackup: fake.restore,
-  writeBackup: fake.write,
+vi.mock('./db', () => ({
+  currentLibraryActor: () => fake.actor,
+  libraryRevision: () => fake.revision,
+  listLocalLibraryRecords: async () => fake.local,
+  projectMediaIds: () => [],
+  hasMedia: async () => true,
+  mergeLocalLibraryRecord: async (record: LocalLibraryRecord) => {
+    fake.merged.push(record);
+    const at = fake.local.findIndex((item) => item.kind === record.kind && item.id === record.id);
+    const result = at < 0 ? 'added' : 'updated';
+    if (at < 0) fake.local.push(record);
+    else fake.local[at] = record;
+    return record.deleted ? 'deleted' : result;
+  },
+}));
+
+vi.mock('./backupStore', () => ({
+  appStore: {
+    getSetting: async (key: string) => fake.settings.get(key) ?? null,
+    setSetting: async (key: string, value: string) => void fake.settings.set(key, value),
+  },
 }));
 
 vi.mock('./build', () => ({ BUILD_ID: 'test' }));
 
+import { createLibraryManifest, sha256Hex } from './librarySnapshot';
 import { syncNativeLibrary } from './libraryMirror';
+import { NATIVE_LIBRARY_MANIFEST } from './native';
 
-describe('the normalized native library', () => {
+describe('the chunked native recovery mirror', () => {
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
@@ -46,49 +95,243 @@ describe('the normalized native library', () => {
   };
 
   beforeEach(() => {
-    fake.info = null;
-    fake.revision = '0';
-    fake.projects = [{ id: 'p', updatedAt: 1 }];
     values.clear();
-    fake.read.mockReset();
-    fake.replace.mockReset();
-    fake.open.mockReset();
-    fake.restore.mockReset();
-    fake.write.mockReset();
-    fake.replace.mockImplementation(async (_path: string, produce: (sink: { write(): Promise<void> }) => Promise<unknown>) => {
-      const result = await produce({ write: async () => undefined });
-      fake.info = { size: 12, mtime: 1 };
-      return result;
-    });
-    fake.write.mockResolvedValue({ projects: 1 });
+    fake.revision = '1';
+    fake.local = [];
+    fake.texts.clear();
+    fake.binary.clear();
+    fake.writes.length = 0;
+    fake.merged.length = 0;
+    fake.settings.clear();
     vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('navigator', { storage: {} });
   });
 
-  it('writes existing projects and assets to the shared library once', async () => {
-    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true });
-    expect(fake.replace).toHaveBeenCalledOnce();
-    expect(fake.write).toHaveBeenCalledOnce();
+  it('publishes a per-install head and an atomic canonical manifest once', async () => {
+    fake.local = [
+      {
+        kind: 'project',
+        id: 'p1',
+        deleted: false,
+        version: { clock: 10, actor: fake.actor },
+        value: {
+          id: 'p1',
+          name: 'First',
+          createdAt: 1,
+          updatedAt: 1,
+          version: 1,
+          aspect: '9:16',
+          fps: 30,
+          background: { mode: 'blur', color: '#000000', blur: 0.6 },
+          main: [],
+          overlays: [],
+          texts: [],
+          audios: [],
+        },
+      },
+    ];
 
-    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: false });
-    expect(fake.replace).toHaveBeenCalledOnce();
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
+    expect(fake.writes).toContain('ReelForge/Library/heads/stable-install.json');
+    expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST);
+
+    fake.writes.length = 0;
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: false, records: 1 });
+    expect(fake.writes).toEqual([]);
   });
 
-  it('merges a snapshot from another or older install before refreshing it', async () => {
-    fake.info = { size: 12, mtime: 9 };
-    fake.read.mockResolvedValue(new Blob(['backup']));
-    fake.open.mockResolvedValue({ index: {}, source: new Blob() });
-    fake.restore.mockResolvedValue({
-      projects: { added: 2, updated: 1, kept: 0 },
-      media: { added: 3, kept: 0 },
-      clips: { added: 1, kept: 0 },
-      folders: 1,
-      settings: 0,
-      incomplete: 0,
-      dropped: 0,
-    });
+  it('merges a newer tombstone without resurrecting an older local project', async () => {
+    fake.local = [
+      {
+        kind: 'project',
+        id: 'p1',
+        deleted: false,
+        version: { clock: 10, actor: 'a' },
+        value: {
+          id: 'p1',
+          name: 'Old',
+          createdAt: 1,
+          updatedAt: 1,
+          version: 1,
+          aspect: '9:16',
+          fps: 30,
+          background: { mode: 'blur', color: '#000000', blur: 0.6 },
+          main: [],
+          overlays: [],
+          texts: [],
+          audios: [],
+        },
+      },
+    ];
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: 'p1', deleted: true, version: { clock: 20, actor: 'b' } }],
+      {},
+      { build: 'other', writer: 'other-install' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
 
-    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 8, mirrored: true });
-    expect(fake.read).toHaveBeenCalledOnce();
-    expect(fake.restore).toHaveBeenCalledOnce();
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true });
+    expect(fake.merged).toMatchObject([{ kind: 'project', id: 'p1', deleted: true }]);
+    expect(fake.local[0]).toMatchObject({ kind: 'project', id: 'p1', deleted: true });
+  });
+
+  it('merges all per-install heads by record version, not by file order', async () => {
+    const base: Project = {
+      id: 'p1',
+      name: 'Old',
+      createdAt: 1,
+      updatedAt: 1,
+      version: 1,
+      aspect: '9:16',
+      fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 },
+      main: [],
+      overlays: [],
+      texts: [],
+      audios: [],
+    };
+    const oldHead = await createLibraryManifest(
+      [{ kind: 'project', id: base.id, deleted: false, version: { clock: 10, actor: 'a' }, value: base }],
+      {},
+      { build: 'stable', writer: 'a' },
+    );
+    const newHead = await createLibraryManifest(
+      [{ kind: 'project', id: base.id, deleted: false, version: { clock: 20, actor: 'b' }, value: { ...base, name: 'New', updatedAt: 20 } }],
+      {},
+      { build: 'experimental', writer: 'b' },
+    );
+    fake.texts.set('ReelForge/Library/heads/a.json', JSON.stringify(oldHead));
+    fake.texts.set('ReelForge/Library/heads/b.json', JSON.stringify(newHead));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    expect(fake.merged).toHaveLength(1);
+    expect(fake.merged[0]).toMatchObject({ kind: 'project', id: 'p1', version: { clock: 20 }, deleted: false, value: { name: 'New' } });
+  });
+
+  it('streams and verifies a media record before adding it to IndexedDB', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const digest = await sha256Hex(bytes);
+    const path = `ReelForge/Library/chunks/${digest}.bin`;
+    fake.binary.set(path, bytes);
+    const manifest = await createLibraryManifest(
+      [
+        {
+          kind: 'media',
+          id: 'm1',
+          deleted: false,
+          version: { clock: 20, actor: 'b' },
+          value: {
+            id: 'm1',
+            name: 'clip.mp4',
+            kind: 'video',
+            mime: 'video/mp4',
+            size: 4,
+            duration: 1,
+            width: 720,
+            height: 1280,
+            hasAudio: true,
+            canDecodeVideo: true,
+            canDecodeAudio: true,
+            createdAt: 1,
+          },
+          file: { size: 4, type: 'video/mp4', chunks: [{ path, size: 4, sha256: digest }] },
+        },
+      ],
+      {},
+      { build: 'other', writer: 'other-install' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    expect(fake.merged[0]).toMatchObject({ kind: 'media', id: 'm1', deleted: false });
+    const restored = fake.merged[0]!;
+    if (restored.deleted || restored.kind !== 'media') throw new Error('Expected media');
+    expect(new Uint8Array(await restored.blob.arrayBuffer())).toEqual(bytes);
+  });
+
+  it('rejects a corrupt chunk before it can reach IndexedDB', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const digest = await sha256Hex(bytes);
+    const path = `ReelForge/Library/chunks/${digest}.bin`;
+    fake.binary.set(path, new Uint8Array([9, 9, 9, 9]));
+    const manifest = await createLibraryManifest(
+      [
+        {
+          kind: 'media',
+          id: 'm1',
+          deleted: false,
+          version: { clock: 20, actor: 'b' },
+          value: {
+            id: 'm1',
+            name: 'clip.mp4',
+            kind: 'video',
+            mime: 'video/mp4',
+            size: 4,
+            duration: 1,
+            width: 720,
+            height: 1280,
+            hasAudio: true,
+            canDecodeVideo: true,
+            canDecodeAudio: true,
+            createdAt: 1,
+          },
+          file: { size: 4, type: 'video/mp4', chunks: [{ path, size: 4, sha256: digest }] },
+        },
+      ],
+      {},
+      { build: 'other', writer: 'other-install' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+
+    await expect(syncNativeLibrary()).rejects.toThrow('integrity check');
+    expect(fake.merged).toEqual([]);
+  });
+
+  it('migrates the earlier monolithic recovery file through bounded ranges', async () => {
+    const project = {
+      id: 'legacy',
+      name: 'Legacy project',
+      createdAt: 1,
+      updatedAt: 2,
+      version: 1,
+      aspect: '9:16',
+      fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 },
+      main: [],
+      overlays: [],
+      texts: [],
+      audios: [],
+    };
+    const index = new TextEncoder().encode(
+      JSON.stringify({
+        app: 'reelforge',
+        format: 1,
+        createdAt: 3,
+        build: 'legacy',
+        files: false,
+        settings: {},
+        folders: [],
+        projects: [project],
+        media: [],
+        clips: [],
+      }),
+    );
+    const magic = new TextEncoder().encode('RFBACKUP');
+    const format = new Uint8Array(4);
+    new DataView(format.buffer).setUint32(0, 1, true);
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, index.byteLength, true);
+    const joined = new Uint8Array(magic.length + format.length + index.length + length.length + magic.length);
+    joined.set(magic, 0);
+    joined.set(format, magic.length);
+    joined.set(index, magic.length + format.length);
+    joined.set(length, magic.length + format.length + index.length);
+    joined.set(magic, magic.length + format.length + index.length + length.length);
+    fake.binary.set('ReelForge/Library/ReelForge-library.rfbackup', joined);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true, records: 1 });
+    expect(fake.local).toHaveLength(1);
+    expect(fake.local[0]).toMatchObject({ kind: 'project', id: 'legacy', deleted: false });
+    expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toContain('"app":"reelforge-library"');
   });
 });

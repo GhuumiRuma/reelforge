@@ -10,7 +10,8 @@ import type { Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
 import { deleteProject, listProjects, saveProject, storageInfo } from '../lib/db';
 import { canEncodeVideo, pickFiles } from '../lib/device';
-import { syncNativeLibrary } from '../lib/libraryMirror';
+import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../lib/libraryMirror';
+import type { LibrarySyncProgress } from '../lib/libraryMirror';
 import { projectDuration } from '../lib/layout';
 import { ensureThumbs, getThumbStrip, mediaEvents } from '../lib/media';
 import { openCamera, openCloud, openProject, openStudio } from '../lib/route';
@@ -53,6 +54,7 @@ export function Home() {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [backupOpen, setBackupOpen] = useState(false);
   const [remind, setRemind] = useState(false);
+  const [recovery, setRecovery] = useState<LibrarySyncProgress | null>(null);
   // Bumped by a restore so the clip library, which loads when it appears, reads what was added.
   const [restores, setRestores] = useState(0);
 
@@ -79,9 +81,24 @@ export function Home() {
   };
 
   useEffect(() => {
+    const error = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      toast(detail ? `Recovery sync failed: ${detail}` : 'Could not sync the recovery library.', 'error');
+    };
+    window.addEventListener(LIBRARY_SYNC_ERROR_EVENT, error);
+    return () => window.removeEventListener(LIBRARY_SYNC_ERROR_EVENT, error);
+  }, []);
+
+  useEffect(() => {
+    const progress = (event: Event) => setRecovery((event as CustomEvent<LibrarySyncProgress | null>).detail);
+    window.addEventListener(LIBRARY_SYNC_PROGRESS_EVENT, progress);
+    return () => window.removeEventListener(LIBRARY_SYNC_PROGRESS_EVENT, progress);
+  }, []);
+
+  useEffect(() => {
     let live = true;
     refresh();
-    void syncNativeLibrary()
+    void syncNativeLibrary({ onProgress: (progress) => live && setRecovery(progress) })
       .then((result) => {
         if (!live || result.restored === 0) return;
         toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
@@ -90,7 +107,8 @@ export function Home() {
       .catch((error) => {
         console.error('Could not synchronize the shared ReelForge library', error);
         if (live) toast('Could not open the shared library copy in Documents/ReelForge.', 'error');
-      });
+      })
+      .finally(() => live && setRecovery(null));
     return () => {
       live = false;
     };
@@ -142,6 +160,15 @@ export function Home() {
 
       <UpdateNotice />
       <BackgroundDownloadNotice />
+      {recovery && (
+        <div className="notice" role="status">
+          <RefreshCw size={20} aria-hidden />
+          <div className="body">
+            <b>{recovery.label}</b>
+            <Progress value={recovery.progress} label={recovery.label} />
+          </div>
+        </div>
+      )}
       {remind && (
         <BackupReminder
           onOpen={() => {

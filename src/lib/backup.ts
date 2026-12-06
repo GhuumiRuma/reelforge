@@ -357,12 +357,12 @@ const isId = (v: unknown): v is string => isStr(v) && v.length > 0 && v.length <
 const optStr = (v: unknown) => v === undefined || isStr(v);
 
 /** Validates the fields needed to restore a folder without trusting arbitrary index objects. */
-function isFolder(v: unknown): v is ClipFolder {
+export function isFolder(v: unknown): v is ClipFolder {
   return isObj(v) && isId(v.id) && isStr(v.name) && isNum(v.createdAt);
 }
 
 /** Validates every required media-metadata field before it can enter IndexedDB. */
-function isAsset(v: unknown): v is MediaAsset {
+export function isAsset(v: unknown): v is MediaAsset {
   return (
     isObj(v) &&
     isId(v.id) &&
@@ -381,7 +381,7 @@ function isAsset(v: unknown): v is MediaAsset {
 }
 
 /** Validates clip metadata, including optional legacy/source fields and bounded background settings. */
-function isClipMeta(v: unknown): v is ClipMeta {
+export function isClipMeta(v: unknown): v is ClipMeta {
   return (
     isObj(v) &&
     isId(v.id) &&
@@ -421,7 +421,7 @@ function isItem(v: unknown): boolean {
  * Validates the project fields needed to store, list, and render restored documents.
  * Deep visual/style fields are restored as data; only schema-critical keys and tracks are checked.
  */
-function isProject(v: unknown): v is Project {
+export function isProject(v: unknown): v is Project {
   if (!isObj(v) || !isId(v.id) || !isStr(v.name) || !isNum(v.createdAt) || !isNum(v.updatedAt) || !isNum(v.fps)) return false;
   if (v.version !== 1 || !ASPECTS.some((a) => a.id === v.aspect) || !isObj(v.background)) return false;
   return (['main', 'overlays', 'texts', 'audios'] as const).every((k) => {

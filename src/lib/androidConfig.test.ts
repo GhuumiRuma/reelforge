@@ -70,5 +70,6 @@ describe('Android data origin', () => {
     expect(manifest).toContain('android:name=".BackgroundDownloadReceiver"');
     expect(manifest).toContain('android:name="android.permission.POST_NOTIFICATIONS"');
     expect(activity).toContain('registerPlugin(ReelForgeDownloadPlugin.class)');
+    expect(activity).toContain('registerPlugin(ReelForgeLibraryPlugin.class)');
   });
 });
