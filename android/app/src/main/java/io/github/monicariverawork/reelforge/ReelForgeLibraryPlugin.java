@@ -1,5 +1,6 @@
 package io.github.monicariverawork.reelforge;
 
+import android.media.MediaScannerConnection;
 import android.os.Environment;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
@@ -19,6 +20,29 @@ import java.io.RandomAccessFile;
 @CapacitorPlugin(name = "ReelForgeLibrary")
 public final class ReelForgeLibraryPlugin extends Plugin {
     private static final int MAX_RANGE_BYTES = 3 * 1024 * 1024;
+
+    /** Registers a newly renamed public Documents file before a later process tries to read it. */
+    @PluginMethod
+    public void indexFile(PluginCall call) {
+        String path = call.getString("path");
+        execute(() -> {
+            try {
+                File file = safeFile(path);
+                if (!file.isFile()) throw new FileNotFoundException("Recovery file does not exist.");
+                MediaScannerConnection.scanFile(
+                    getContext(),
+                    new String[] { file.getPath() },
+                    null,
+                    (scannedPath, uri) -> {
+                        if (uri == null) call.reject("Could not index the recovery file.");
+                        else call.resolve();
+                    }
+                );
+            } catch (Exception error) {
+                call.reject(readable(error), error);
+            }
+        });
+    }
 
     @PluginMethod
     public void readRange(PluginCall call) {

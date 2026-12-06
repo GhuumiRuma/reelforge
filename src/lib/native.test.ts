@@ -9,6 +9,7 @@ import {
   nativePut,
   nativeReadRange,
   nativeReadText,
+  nativeMove,
   nativeReplaceText,
   nativeSavedFileExists,
   nativeShare,
@@ -25,6 +26,7 @@ const fake = vi.hoisted(() => ({
   saved: [] as string[],
   contents: {} as Record<string, string>,
   longRanges: [] as { path: string; offset: number; length: number }[],
+  indexedPaths: [] as string[],
   listFails: false,
   deleteFails: false,
   requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string }[],
@@ -35,6 +37,9 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@capacitor/core')>()),
   Capacitor: { isNativePlatform: () => true },
   registerPlugin: () => ({
+    indexFile: async ({ path }: { path: string }) => {
+      fake.indexedPaths.push(path);
+    },
     readRange: async (options: { path: string; offset: number; length: number }) => {
       fake.longRanges.push(options);
       return { data: btoa('wide') };
@@ -146,6 +151,7 @@ describe('checking for a file already saved on the phone', () => {
       fake.saved = [];
       fake.contents = {};
       fake.longRanges.length = 0;
+      fake.indexedPaths.length = 0;
       fake.deleteFails = false;
     });
 
@@ -178,7 +184,19 @@ describe('checking for a file already saved on the phone', () => {
       expect(fake.log).toContain(`rename ${NATIVE_LIBRARY_FILE}.writing ${NATIVE_LIBRARY_FILE}`);
       expect(fake.log.at(-1)).toBe(`delete ${NATIVE_LIBRARY_FILE}.previous`);
       expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
+      expect(fake.indexedPaths).toEqual([NATIVE_LIBRARY_FILE]);
       expect(atob(fake.contents[NATIVE_LIBRARY_FILE]!)).toBe('new');
+    });
+
+    it('indexes renamed binary chunks at their final public path', async () => {
+      const from = `${NATIVE_LIBRARY_DIRECTORY}/chunks/.pending`;
+      const to = `${NATIVE_LIBRARY_DIRECTORY}/chunks/complete.bin`;
+      fake.saved = [from];
+
+      await nativeMove(from, to);
+
+      expect(fake.saved).toEqual([to]);
+      expect(fake.indexedPaths).toEqual([to]);
     });
 
     it('writes an empty file once instead of appending an unbounded stream of empty chunks', async () => {

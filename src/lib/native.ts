@@ -30,6 +30,7 @@ const NATIVE_REPLACEMENT_MAX_BYTES = 32 * 1024 * 1024;
 const NATIVE_INT32_MAX = 2_147_483_647;
 
 interface NativeLibraryPlugin {
+  indexFile(options: { path: string }): Promise<void>;
   readRange(options: { path: string; offset: number; length: number }): Promise<{ data: string }>;
 }
 
@@ -342,6 +343,11 @@ async function readNativeTextFile(path: string, maxBytes: number): Promise<strin
   return parts.join('');
 }
 
+async function indexNativeFile(path: string): Promise<void> {
+  // Capacitor scans writes, but not the final name after our atomic temp-file rename.
+  if (isNative()) await libraryPlugin.indexFile({ path });
+}
+
 /**
  * Repairs the gap between two renames after a process stop. A previous canonical file is known to
  * have been complete, while an initial `.writing` file is promoted only when it is valid JSON.
@@ -353,6 +359,7 @@ async function recoverInterruptedTextReplacement(path: string, maxBytes: number)
   const previous = `${path}.previous`;
   if (await nativeFileInfo(previous)) {
     await Filesystem.rename({ from: previous, to: path, directory });
+    await indexNativeFile(path);
     return;
   }
   const writing = `${path}.writing`;
@@ -366,6 +373,7 @@ async function recoverInterruptedTextReplacement(path: string, maxBytes: number)
     return;
   }
   await Filesystem.rename({ from: writing, to: path, directory });
+  await indexNativeFile(path);
 }
 
 /** Atomically publishes recovery JSON while leaving recoverable copies if the process stops. */
@@ -393,6 +401,7 @@ export async function nativeReplaceText(path: string, text: string): Promise<voi
       if (movedOld) await Filesystem.rename({ from: previous, to: path, directory });
       throw error;
     }
+    await indexNativeFile(path);
     if (movedOld) await remove(previous);
   } catch (error) {
     await remove(temp);
@@ -423,6 +432,7 @@ export async function nativeDirectory(path: string): Promise<NativeFileEntry[]> 
 export async function nativeMove(from: string, to: string): Promise<void> {
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   await Filesystem.rename({ from, to, directory: Directory.Documents });
+  await indexNativeFile(to);
 }
 
 /** Removes a known Documents file; absence is a successful idempotent cleanup. */
