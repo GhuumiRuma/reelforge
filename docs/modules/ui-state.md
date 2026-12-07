@@ -262,8 +262,10 @@ tall sheets as modal, and turns busy close attempts into explanatory toasts.
 
 - **BackupSheet** is a discriminated state machine for estimate, save, check,
   preview, restore, share, saved, restored, and error. One AbortController at a
-  time owns wake locking and prevents a new job during cleanup. Partial restores
-  are retained and Home is refreshed from `finally`.
+  time owns a `holdWakeLock` (taken again after a trip to another app) and
+  prevents a new job during cleanup. A backup upload shows "Reconnecting" while
+  a dropped block waits to be retried. Partial restores are retained and Home is
+  refreshed from `finally`.
 - **CaptionsSheet** derives source eligibility from audible video/voice/music,
   generates locally with progress/cancel, and atomically adds or replaces
   caption text. Existing placement/style survives regeneration.
@@ -347,7 +349,9 @@ report what happened and render what they are given.
 to the container.
 
 - The connection comes from `readCloudConnection` and is read again when
-  `StorageAccountSheet` closes. If the account or container changed, the folder,
+  `StorageAccountSheet` closes. On mount, with no connection yet, it also awaits
+  `restoreCloudConnection`, because a cold start can open the explorer before
+  Android has handed back a kept sign-in. If the account or container changed, the folder,
   scope, selection and search reset. Listing is attempted only when
   `canListCloudFiles` allows it; otherwise a no-List state explains how to make a
   SAS with Read and List.
@@ -391,9 +395,21 @@ because its serialized form can be read and applied by the pre-paint HTML path.
 `SettingsButton` opens `SettingsSheet` in a body portal and routes its Azure
 storage account, Appearance and Back up and restore rows into their sheets.
 `StorageAccountSheet` offers Microsoft sign-in on Android and a container SAS
-alternative. Microsoft setup details may be remembered, but refresh tokens stay
-in native memory and access tokens are memory-only; SAS storage is session/device opt-in. The sheet verifies access
-and uploads selected files sequentially. Its optional `onBrowse` adds a "Browse
+alternative. The Microsoft form asks for the container URL and application
+(client) ID; the directory (tenant) ID sits under a disclosure and may stay empty
+because `connectMicrosoftStorage` discovers it. Remembered details turn the form
+into a one-tap reconnect card with "Use different details". On the full form,
+"Stay signed in" both remembers the details and asks Android to keep the sign-in
+encrypted. From the reconnect card the details stay remembered and the toggle only
+decides whether to keep the sign-in. It starts on only when the remembered details
+say the person chose it (`staySignedIn`): details saved by an earlier version,
+whose toggle promised no tokens on disk, start it off. Access tokens stay
+memory-only. SAS storage is session/device opt-in. The sheet verifies
+access, asks `restoreCloudConnection` on mount for a kept sign-in, and uploads
+selected files sequentially under `holdWakeLock`. While a dropped block waits to
+be retried, its busy text says "Reconnecting". A file that still fails keeps it
+and the files after it as `pending`, so one button sends only those; a
+`signed-out` failure returns to the sign-in form with the files still pending. Its optional `onBrowse` adds a "Browse
 files" button, which `SettingsButton` wires to close the sheet, await
 `afterClosing()` and call `openCloud`; the SAS hint asks for List as well as Read,
 Create and Write so the explorer can list the container. `BackupSheet` uses

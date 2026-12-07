@@ -45,6 +45,7 @@ import {
   canListCloudFiles,
   listAzureBlobs,
   readCloudConnection,
+  restoreCloudConnection,
   signedBlobUrl,
   type AzureBlobConnection,
   type CloudEntry,
@@ -144,6 +145,10 @@ export function CloudExplorer() {
 
   useEffect(() => {
     mounted.current = true;
+    // On a cold start the explorer can open before Android has handed back a kept sign-in.
+    void restoreCloudConnection().then((restored) => {
+      if (restored && mounted.current) setConn(restored);
+    });
     return () => {
       mounted.current = false;
       transferAbort.current?.abort();

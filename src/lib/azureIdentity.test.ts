@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { microsoftStorageHeaders, signInMicrosoft, signOutMicrosoft } from './azureIdentity';
+import { keepMicrosoftSignIn, microsoftStorageHeaders, restoreMicrosoftSession, signInMicrosoft, signOutMicrosoft } from './azureIdentity';
 
 const bridge = vi.hoisted(() => ({
   platform: vi.fn(() => 'android'),
   signIn: vi.fn<() => Promise<void>>(async () => {}),
   signOut: vi.fn(async () => {}),
   getAccessToken: vi.fn(async () => ({ accessToken: 'test-token' })),
+  keep: vi.fn(async (): Promise<{ kept?: boolean }> => ({ kept: true })),
+  restore: vi.fn(async (): Promise<Record<string, unknown>> => ({})),
 }));
 vi.mock('@capacitor/core', () => ({
   Capacitor: { getPlatform: bridge.platform },
@@ -13,16 +15,32 @@ vi.mock('@capacitor/core', () => ({
 }));
 
 const settings = { tenantId: 'tenant', clientId: 'client', containerUrl: 'https://example.com/container' };
+const extra = { ...settings, sas: 'sv=secret', accessToken: 'stale' };
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
 describe('Android Microsoft identity bridge', () => {
-  it('passes only public-client identity settings to native sign-in', async () => {
-    await signInMicrosoft(settings);
-    expect(bridge.signIn).toHaveBeenCalledWith({ tenantId: 'tenant', clientId: 'client' });
+  it('passes only public-client identity settings and the container to native sign-in', async () => {
+    await signInMicrosoft(extra);
+    expect(bridge.signIn).toHaveBeenCalledWith(settings);
     expect(await microsoftStorageHeaders()).toEqual({ Authorization: 'Bearer test-token' });
+  });
+
+  it('reports whether Android kept the sign-in', async () => {
+    expect(await keepMicrosoftSignIn()).toBe(true);
+    bridge.keep.mockRejectedValueOnce(new Error('Keystore unavailable'));
+    expect(await keepMicrosoftSignIn()).toBe(false);
+  });
+
+  it('restores only a complete sign-in', async () => {
+    bridge.restore.mockResolvedValueOnce({ ...settings, kept: true });
+    expect(await restoreMicrosoftSession()).toEqual({ ...settings, kept: true });
+    bridge.restore.mockResolvedValueOnce({ tenantId: 'tenant' });
+    expect(await restoreMicrosoftSession()).toBeNull();
+    bridge.restore.mockRejectedValueOnce(new Error('unreadable'));
+    expect(await restoreMicrosoftSession()).toBeNull();
   });
 
   it('cancels the native pending flow and clears its session', async () => {

@@ -18,8 +18,11 @@ exists. A creator can optionally connect one Azure Blob container from
 Settings; direct uploads use Android Microsoft delegated sign-in or a limited
 container SAS only after an explicit button press, and the same connection lists
 and downloads files only while the creator is using the file explorer. Microsoft
-authorization and refresh use native AppAuth with browser-based PKCE, with tokens
-in memory only.
+authorization and refresh use native AppAuth with browser-based PKCE. Tokens stay
+in native memory unless the creator chooses to stay signed in; then the sign-in is
+also kept on the device, encrypted with an Android Keystore key. Uploads go in
+3 MiB blocks, and a block that fails on the way is sent again once the app is back
+on screen and online.
 
 The main architectural boundary is between:
 
@@ -357,7 +360,9 @@ Fallible boundaries are:
 - native permissions and filesystem/share operations;
 - quota exhaustion in IndexedDB or backup creation;
 - remote site/container changes, including a SAS without List permission and files
-  that have left the container.
+  that have left the container;
+- Azure refusals, which carry a reason (`x-ms-error-code` or the XML `<Code>`) that
+  becomes a specific fix, and dropped connections during uploads, which are retried.
 
 These boundaries should report errors at their orchestration point, preserve the
 last valid project, and clean up temporary workers, blobs, URLs or native caches. A
