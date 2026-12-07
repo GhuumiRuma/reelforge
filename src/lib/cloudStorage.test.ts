@@ -372,6 +372,17 @@ describe('Azure requests', () => {
     await expect(testCloudConnection(parseAzureContainerUrl(SAS))).resolves.toBeUndefined();
   });
 
+  it('stays cancelled when the check is aborted while its 404 body is read', async () => {
+    const controller = new AbortController();
+    const response = new Response('<Error><Code>BlobNotFound</Code></Error>', { status: 404 });
+    vi.spyOn(response, 'text').mockImplementation(async () => {
+      controller.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => response));
+    await expect(testCloudConnection(parseAzureContainerUrl(SAS), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   it.each([
     ['body', () => new Response('<?xml version="1.0" encoding="utf-8"?><Error><Code>ContainerNotFound</Code></Error>', { status: 404 })],
     ['header', () => new Response(null, { status: 404, headers: { 'x-ms-error-code': 'ContainerNotFound' } })],

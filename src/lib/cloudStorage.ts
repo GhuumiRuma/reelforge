@@ -492,9 +492,12 @@ export async function testCloudConnection(connection: AzureBlobConnection, signa
   });
   if (response.ok) {
     await response.body?.cancel().catch(() => {});
+    stopIfCancelled(signal);
     return;
   }
   const code = await azureErrorCode(response);
+  // A cancelled body read leaves no code, which must not pass as an authorized 404.
+  stopIfCancelled(signal);
   // Any other 404 means Azure authorized the read and simply has no such blob.
   if (response.status === 404 && code !== 'ContainerNotFound') return;
   throw explainAzureCode(code, connection) ?? responseError(response.status, connection);
