@@ -4,6 +4,8 @@ import { holdWakeLock } from '../lib/device';
 import {
   CloudStorageError,
   connectMicrosoftStorage,
+  readCloudConnection,
+  restoreCloudConnection,
   saveCloudConnection,
   uploadAzureBlob,
   type AzureBlobConnection,
@@ -40,8 +42,8 @@ vi.mock('react', async (importOriginal) => ({
 vi.mock('../lib/azureIdentity', () => ({ supportsMicrosoftStorage: () => harness.microsoft }));
 vi.mock('../lib/cloudStorage', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/cloudStorage')>(),
-  readCloudConnection: () => harness.connection,
-  restoreCloudConnection: async () => null,
+  readCloudConnection: vi.fn(() => harness.connection),
+  restoreCloudConnection: vi.fn(async () => null),
   readMicrosoftStorageSettings: () => harness.settings,
   testCloudConnection: vi.fn(async () => {}),
   saveCloudConnection: vi.fn((connection, remembered) => ({ ...connection, remembered })),
@@ -126,6 +128,8 @@ beforeEach(() => {
   harness.connection = null;
   harness.files = [];
   vi.clearAllMocks();
+  vi.mocked(readCloudConnection).mockImplementation(() => harness.connection);
+  vi.mocked(restoreCloudConnection).mockResolvedValue(null);
 });
 
 describe('storage credential persistence consent', () => {
@@ -167,6 +171,22 @@ describe('storage credential persistence consent', () => {
 });
 
 describe('Microsoft sign-in', () => {
+  it('synchronizes a startup restoration that finishes during render', async () => {
+    const restored: AzureBlobConnection = {
+      provider: 'azure-blob', auth: 'microsoft', containerUrl: DETAILS.containerUrl, account: 'account',
+      container: 'backups', connectedAt: 0, tenantId: DETAILS.tenantId, clientId: DETAILS.clientId, remembered: true,
+    };
+    vi.mocked(readCloudConnection)
+      .mockReturnValueOnce(null)
+      .mockReturnValue(restored);
+    vi.mocked(restoreCloudConnection).mockResolvedValue(restored);
+
+    render();
+
+    await vi.waitFor(() => expect(harness.state[0]).toBe(restored));
+    expect(restoreCloudConnection).toHaveBeenCalledOnce();
+  });
+
   it('signs in again with one tap using the remembered details', async () => {
     const sheet = render();
     expect(sheet.has('input')).toBe(false);

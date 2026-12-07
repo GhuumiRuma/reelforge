@@ -77,11 +77,9 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
   useEffect(() => {
     mounted.current = true;
     // A sign-in Android kept from an earlier run may still be coming back.
-    if (!readCloudConnection()) {
-      void restoreCloudConnection().then((restored) => {
-        if (restored && mounted.current && !controller.current) setConnection(restored);
-      });
-    }
+    void restoreCloudConnection().then((restored) => {
+      if (restored && mounted.current && !controller.current) setConnection(restored);
+    });
     return () => {
       mounted.current = false;
       controller.current?.abort();

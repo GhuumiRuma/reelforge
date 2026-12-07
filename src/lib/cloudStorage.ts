@@ -272,6 +272,7 @@ export async function connectMicrosoftStorage(
       throw new CloudStorageError('The browser blocked saving connection details. Allow site storage and try again.', { cause: error });
     }
     connection.remembered = options.staySignedIn && await keepMicrosoftSignIn();
+    stopIfCancelled(signal);
     microsoftConnection = connection;
     return connection;
   } catch (error) {
@@ -343,6 +344,7 @@ export function saveCloudConnection(connection: AzureSasConnection, remember: bo
     sessionStorage.removeItem(CLOUD_STORAGE_KEY);
     const payload = JSON.stringify({ version: 1, connection: parsed } satisfies StoredConnection);
     (remember ? localStorage : sessionStorage).setItem(CLOUD_STORAGE_KEY, payload);
+    microsoftConnection = null;
   } catch (e) {
     throw new CloudStorageError('The browser blocked storage, so the connection could not be saved.', { cause: e });
   }

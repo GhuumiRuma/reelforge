@@ -335,15 +335,21 @@ public final class ReelForgeIdentityPlugin extends Plugin {
     @PluginMethod
     public void signOut(PluginCall call) {
         onMainThread(() -> {
-            endSession();
-            call.resolve();
+            endSession(
+                () -> call.resolve(),
+                () -> call.reject("Could not remove the Microsoft sign-in saved on this device. Try disconnecting again.", "DELETE_FAILED")
+            );
         });
     }
 
     /** Ends the sign-in everywhere: in memory and on the phone. */
     private void endSession() {
+        endSession(null, null);
+    }
+
+    private void endSession(Runnable deleted, Runnable failed) {
         invalidateSession();
-        forgetKept();
+        forgetKept(deleted, failed);
     }
 
     /** Clears the in-memory session only; a kept sign-in stays for the next run. */
@@ -394,9 +400,37 @@ public final class ReelForgeIdentityPlugin extends Plugin {
     }
 
     private void forgetKept() {
+        forgetKept(null, null);
+    }
+
+    private void forgetKept(Runnable deleted, Runnable failed) {
         kept = false;
+        onDisk(() -> {
+            boolean removed = deleteKept();
+            onMainThread(() -> {
+                Runnable completion = removed ? deleted : failed;
+                if (completion != null) completion.run();
+            });
+        }, () -> onMainThread(() -> {
+            if (failed != null) failed.run();
+        }));
+    }
+
+    /** Deletes and verifies the on-disk sign-in. Runs on the disk thread. */
+    private boolean deleteKept() {
         AtomicFile file = keptFile;
-        if (file != null) onDisk(file::delete, null);
+        if (file == null) return false;
+        try {
+            file.delete();
+            try {
+                file.readFully();
+                return false;
+            } catch (FileNotFoundException missing) {
+                return true;
+            }
+        } catch (IOException | RuntimeException error) {
+            return false;
+        }
     }
 
     private static SecretKey keystoreKey(boolean create) throws GeneralSecurityException, IOException {

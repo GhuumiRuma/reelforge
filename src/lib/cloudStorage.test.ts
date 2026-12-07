@@ -178,6 +178,22 @@ describe('Microsoft storage connections', () => {
     expect(readCloudConnection()).toBeNull();
   });
 
+  it('clears a kept sign-in if cancelled while Android saves it', async () => {
+    const controller = new AbortController();
+    let finishKeeping!: (kept: boolean) => void;
+    vi.mocked(keepMicrosoftSignIn).mockReturnValueOnce(new Promise((resolve) => { finishKeeping = resolve; }));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+
+    const connecting = connectMicrosoftStorage(MICROSOFT, STAY_SIGNED_IN, controller.signal);
+    await vi.waitFor(() => expect(keepMicrosoftSignIn).toHaveBeenCalledOnce());
+    controller.abort();
+    finishKeeping(true);
+
+    await expect(connecting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signOutMicrosoft).toHaveBeenCalled();
+    expect(readCloudConnection()).toBeNull();
+  });
+
   it('finds the directory (tenant) from Azure\u2019s sign-in challenge when it is left empty', async () => {
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Headers(init?.headers).has('authorization')
       ? new Response(null, { status: 200 })
@@ -304,6 +320,18 @@ describe('Azure container connections', () => {
 
     await disconnectCloudStorage();
     expect(readCloudConnection()).toBeNull();
+  });
+
+  it('uses a saved SAS instead of a Microsoft connection restored first', async () => {
+    vi.mocked(supportsMicrosoftStorage).mockReturnValueOnce(true);
+    vi.mocked(restoreMicrosoftSession).mockResolvedValueOnce({ ...MICROSOFT, kept: true });
+    const restored = await restoreCloudConnection();
+    expect(restored?.auth).toBe('microsoft');
+
+    const saved = saveCloudConnection(parseAzureContainerUrl(SAS), false);
+
+    expect(readCloudConnection()).toEqual(saved);
+    expect(readCloudConnection()?.auth).not.toBe('microsoft');
   });
 
   it('discards an expired remembered connection', () => {

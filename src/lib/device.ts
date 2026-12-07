@@ -126,7 +126,13 @@ export function holdWakeLock(): () => void {
   if (typeof document === 'undefined') return () => {};
   let held = true;
   let lock: Promise<{ release(): Promise<void> } | null> | null = null;
+  const releaseLock = () => {
+    const pending = lock;
+    lock = null;
+    void pending?.then((current) => current?.release()).catch(() => undefined);
+  };
   const take = () => {
+    releaseLock();
     if (held && document.visibilityState !== 'hidden') lock = acquireWakeLock();
   };
   document.addEventListener('visibilitychange', take);
@@ -135,6 +141,6 @@ export function holdWakeLock(): () => void {
     if (!held) return;
     held = false;
     document.removeEventListener('visibilitychange', take);
-    void lock?.then((current) => current?.release()).catch(() => undefined);
+    releaseLock();
   };
 }
