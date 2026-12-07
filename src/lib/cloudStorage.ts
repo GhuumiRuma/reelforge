@@ -1,8 +1,11 @@
 import { isNativeApp } from './util';
 import {
+  keepMicrosoftSignIn,
   microsoftStorageHeaders,
+  restoreMicrosoftSession,
   signInMicrosoft,
   signOutMicrosoft,
+  supportsMicrosoftStorage,
   type MicrosoftStorageSettings,
 } from './azureIdentity';
 
@@ -16,6 +19,10 @@ const AZURE_BLOB_SUFFIXES = [
 ];
 const BLOCK_BYTES = 3 * 1024 * 1024;
 const MAX_BLOCKS = 50_000;
+const API_VERSION = '2023-11-03';
+/** Pauses before each new try of a request that failed on the way; a phone needs a few seconds to get its connection back. */
+const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface AzureSasConnection {
   provider: 'azure-blob';
@@ -32,11 +39,15 @@ export interface AzureMicrosoftConnection extends Omit<AzureSasConnection, 'auth
   auth: 'microsoft';
   tenantId: string;
   clientId: string;
-  remembered: false;
+  /** whether Android keeps this sign-in, encrypted, after ReelForge closes */
+  remembered: boolean;
 }
 
 export type AzureBlobConnection = AzureSasConnection | AzureMicrosoftConnection;
 let microsoftConnection: AzureMicrosoftConnection | null = null;
+/** Bumped by every connect and disconnect, so a slower restore can't bring back a session that was replaced. */
+let epoch = 0;
+let restoring: Promise<AzureBlobConnection | null> | null = null;
 const MICROSOFT_SETTINGS_KEY = 'rf-microsoft-storage-settings';
 
 interface StoredConnection {
@@ -56,14 +67,23 @@ export interface CloudUpload {
   size: number;
 }
 
+export interface UploadRetry {
+  /** 1 for the first retry of a request */
+  attempt: number;
+  attempts: number;
+  error: CloudStorageError;
+}
+
 interface UploadOptions {
   folder?: string;
   signal?: AbortSignal;
   onProgress?: (progress: UploadProgress) => void;
+  /** Called before a request that failed on the way is sent again. */
+  onRetry?: (retry: UploadRetry) => void;
 }
 
 /** What went wrong, for screens that explain a specific fix instead of showing the raw message. */
-export type CloudErrorCode = 'no-list-permission' | 'denied' | 'cors' | 'not-found' | 'unavailable';
+export type CloudErrorCode = 'no-list-permission' | 'denied' | 'cors' | 'not-found' | 'unavailable' | 'network' | 'signed-out';
 
 export class CloudStorageError extends Error {
   readonly code?: CloudErrorCode;
@@ -141,42 +161,100 @@ export function parseAzureContainerUrl(raw: string, now = Date.now()): AzureSasC
   };
 }
 
-export function parseMicrosoftStorage(settings: MicrosoftStorageSettings): AzureMicrosoftConnection {
+/** Checks Microsoft sign-in details. An empty directory (tenant) ID means "find it from the storage account". */
+function checkMicrosoftSettings(settings: MicrosoftStorageSettings): MicrosoftStorageSettings & { account: string; container: string } {
   const { url, account, container } = containerEndpoint(settings.containerUrl);
   if (url.search) throw new CloudStorageError('For Microsoft sign-in, use the container URL without a SAS or query string.');
   if (!url.hostname.endsWith('.blob.core.windows.net')) {
     throw new CloudStorageError('Microsoft sign-in currently supports Azure public-cloud storage only.');
   }
-  const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const tenantId = settings.tenantId.trim();
   const clientId = settings.clientId.trim();
-  if (!guid.test(tenantId) || !guid.test(clientId)) {
-    throw new CloudStorageError('Enter the directory (tenant) ID and application (client) ID from Azure.');
+  if (!GUID.test(clientId)) throw new CloudStorageError('Enter the Application (client) ID from your Azure app registration.');
+  if (tenantId && !GUID.test(tenantId)) {
+    throw new CloudStorageError('The Directory (tenant) ID looks like 00000000-0000-0000-0000-000000000000. Leave it empty and ReelForge finds it.');
   }
+  return { tenantId, clientId, containerUrl: url.toString(), account, container };
+}
+
+export function parseMicrosoftStorage(settings: MicrosoftStorageSettings): AzureMicrosoftConnection {
+  const { tenantId, clientId, containerUrl, account, container } = checkMicrosoftSettings(settings);
+  if (!tenantId) throw new CloudStorageError('Enter the Directory (tenant) ID, or leave it empty so ReelForge finds it when you connect.');
   return {
-    provider: 'azure-blob', auth: 'microsoft', containerUrl: url.toString(),
+    provider: 'azure-blob', auth: 'microsoft', containerUrl,
     account, container, tenantId, clientId, connectedAt: Date.now(), remembered: false,
   };
 }
 
-/** Remembers only connection details, never Microsoft access or refresh tokens. */
-export function readMicrosoftStorageSettings(): MicrosoftStorageSettings | null {
+/** Microsoft details saved for a one-tap sign-in, with whether the person chose to stay signed in. */
+export interface RememberedMicrosoftSettings extends MicrosoftStorageSettings {
+  /** False for details saved before ReelForge could keep a sign-in: that choice promised no tokens on disk. */
+  staySignedIn: boolean;
+}
+
+/** Remembers only connection details. Microsoft tokens stay in Android, which encrypts any it keeps. */
+export function readMicrosoftStorageSettings(): RememberedMicrosoftSettings | null {
   if (typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(MICROSOFT_SETTINGS_KEY);
     if (!raw) return null;
-    const value = JSON.parse(raw) as MicrosoftStorageSettings;
-    const parsed = parseMicrosoftStorage(value);
-    return { tenantId: parsed.tenantId, clientId: parsed.clientId, containerUrl: parsed.containerUrl };
+    const stored = JSON.parse(raw) as Partial<RememberedMicrosoftSettings>;
+    const { tenantId, clientId, containerUrl } = checkMicrosoftSettings(stored as MicrosoftStorageSettings);
+    return { tenantId, clientId, containerUrl, staySignedIn: stored.staySignedIn === true };
   } catch {
     return null;
   }
 }
 
+/** "account/container" for a container URL, or null when it isn't one. */
+export function containerLabel(containerUrl: string): string | null {
+  try {
+    const { account, container } = containerEndpoint(containerUrl);
+    return `${account}/${container}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Finds the Microsoft Entra directory (tenant) that signs people in to a storage account. Asked without
+ * credentials, Azure answers 401 and names the directory in its WWW-Authenticate challenge.
+ */
+export async function discoverStorageTenant(containerUrl: string, signal?: AbortSignal): Promise<string | null> {
+  const { url, account, container } = containerEndpoint(containerUrl);
+  url.search = '';
+  url.searchParams.set('restype', 'container');
+  const response = await request(url, { method: 'GET', headers: { 'x-ms-version': API_VERSION }, signal });
+  const challenge = response.headers.get('www-authenticate') ?? '';
+  const tenant = /authorization_uri="?https:\/\/[^/\s"]+\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//i.exec(challenge)?.[1];
+  if (tenant) return tenant;
+  // A firewall, a disabled account or a missing container refuses before asking anyone to sign in.
+  if (!response.ok && response.status !== 401) {
+    const probe: ConnectionKind = { auth: 'microsoft', account, container };
+    throw explainAzureCode(await azureErrorCode(response), probe) ?? responseError(response.status, probe);
+  }
+  return null;
+}
+
+export interface MicrosoftConnectOptions {
+  /** Saves the details, never a credential, so signing in again is one tap. */
+  rememberDetails: boolean;
+  /** Asks Android to keep the sign-in, encrypted, so ReelForge reconnects by itself after it closes. */
+  staySignedIn: boolean;
+}
+
+/** Signs in, checks the container and only then exposes the connection. */
 export async function connectMicrosoftStorage(
-  settings: MicrosoftStorageSettings, remember: boolean, signal?: AbortSignal,
+  settings: MicrosoftStorageSettings, options: MicrosoftConnectOptions, signal?: AbortSignal,
 ): Promise<AzureMicrosoftConnection> {
-  const connection = parseMicrosoftStorage(settings);
+  const checked = checkMicrosoftSettings(settings);
+  const tenantId = checked.tenantId || await discoverStorageTenant(checked.containerUrl, signal);
+  stopIfCancelled(signal);
+  if (!tenantId) {
+    throw new CloudStorageError('ReelForge couldn\u2019t find which Microsoft directory signs in to this storage account. Check the container URL, or enter the Directory (tenant) ID under Advanced.');
+  }
+  const connection = parseMicrosoftStorage({ ...checked, tenantId });
+  epoch++;
   await signInMicrosoft(connection, signal);
   try {
     stopIfCancelled(signal);
@@ -184,19 +262,52 @@ export async function connectMicrosoftStorage(
     stopIfCancelled(signal);
     clearSavedConnection();
     try {
-      if (remember) localStorage.setItem(MICROSOFT_SETTINGS_KEY, JSON.stringify({
-        tenantId: connection.tenantId, clientId: connection.clientId, containerUrl: connection.containerUrl,
-      }));
+      // An empty tenant is saved as typed, so a later container in another directory is looked up again.
+      if (options.rememberDetails) localStorage.setItem(MICROSOFT_SETTINGS_KEY, JSON.stringify({
+        tenantId: checked.tenantId, clientId: connection.clientId, containerUrl: connection.containerUrl,
+        staySignedIn: options.staySignedIn,
+      } satisfies RememberedMicrosoftSettings));
       else localStorage.removeItem(MICROSOFT_SETTINGS_KEY);
     } catch (error) {
       throw new CloudStorageError('The browser blocked saving connection details. Allow site storage and try again.', { cause: error });
     }
+    connection.remembered = options.staySignedIn && await keepMicrosoftSignIn();
     microsoftConnection = connection;
     return connection;
   } catch (error) {
     await signOutMicrosoft();
     throw error;
   }
+}
+
+/**
+ * Brings back the sign-in Android still holds: one kept from an earlier run, or this run's after the page
+ * reloaded. Screens read the connection synchronously, so the app asks at startup and the storage sheet
+ * asks again in case it opened first.
+ */
+export function restoreCloudConnection(): Promise<AzureBlobConnection | null> {
+  const current = readCloudConnection();
+  if (current || !supportsMicrosoftStorage()) return Promise.resolve(current);
+  if (restoring) return restoring;
+  const started = epoch;
+  restoring = (async () => {
+    try {
+      const session = await restoreMicrosoftSession();
+      if (session && started === epoch && !microsoftConnection) {
+        try {
+          microsoftConnection = { ...parseMicrosoftStorage(session), remembered: session.kept };
+        } catch {
+          await signOutMicrosoft().catch(() => undefined);
+        }
+      }
+    } catch {
+      // Android couldn't read a kept sign-in; the person signs in again.
+    } finally {
+      restoring = null;
+    }
+    return readCloudConnection();
+  })();
+  return restoring;
 }
 
 /** Reads a remembered or session connection, discarding invalid and expired credentials. */
@@ -225,6 +336,7 @@ export function readCloudConnection(now = Date.now()): AzureBlobConnection | nul
 
 /** Persists a verified connection for this browser session or, by explicit choice, this device. */
 export function saveCloudConnection(connection: AzureSasConnection, remember: boolean): AzureSasConnection {
+  epoch++;
   const parsed = { ...parseAzureContainerUrl(connection.containerUrl), connectedAt: connection.connectedAt, remembered: remember };
   try {
     localStorage.removeItem(CLOUD_STORAGE_KEY);
@@ -254,21 +366,83 @@ function clearSavedConnection(): void {
 }
 
 export async function disconnectCloudStorage(): Promise<void> {
+  epoch++;
   await signOutMicrosoft();
   microsoftConnection = null;
   clearSavedConnection();
 }
 
-function responseError(status: number, connection: AzureBlobConnection): CloudStorageError {
+/** What error messages need to know about a connection. */
+type ConnectionKind = Pick<AzureBlobConnection, 'auth' | 'account' | 'container'>;
+
+function responseError(status: number, connection: ConnectionKind): CloudStorageError {
   if (status === 401 || status === 403) {
     if (connection.auth === 'microsoft') {
-      return new CloudStorageError('Azure denied storage access. Confirm your signed-in user or group has Storage Blob Data Contributor on this container, then disconnect and sign in again. Access assigned only to the app service principal is not enough.');
+      return new CloudStorageError('Azure denied storage access. Confirm your signed-in user or group has Storage Blob Data Contributor on this container, then disconnect and sign in again. Access assigned only to the app service principal is not enough.', { code: 'denied' });
     }
-    return new CloudStorageError('Azure rejected the SAS. Check its expiry and grant Read, Create and Write permissions.');
+    return new CloudStorageError('Azure rejected the SAS. Check its expiry and grant Read, Create and Write permissions.', { code: 'denied' });
   }
-  if (status === 404) return new CloudStorageError('Azure could not find this container. Generate a SAS URL for an existing container.');
-  if (status >= 500) return new CloudStorageError('Azure Storage is temporarily unavailable. Try the upload again.');
+  if (status === 404) {
+    return new CloudStorageError(
+      connection.auth === 'microsoft'
+        ? 'Azure could not find this container. Check the container URL.'
+        : 'Azure could not find this container. Generate a SAS URL for an existing container.',
+      { code: 'not-found' },
+    );
+  }
+  if (status === 408 || status === 429 || status >= 500) {
+    return new CloudStorageError('Azure Storage is busy or temporarily unavailable. Try the upload again.', { code: 'unavailable' });
+  }
   return new CloudStorageError(`Azure Storage returned HTTP ${status}. Check the container permissions and CORS settings.`);
+}
+
+/** Azure names a failure in a header and, for anything but HEAD, in the XML body; a browser may see only the body. */
+async function azureErrorCode(response: Response): Promise<string> {
+  const header = response.headers.get('x-ms-error-code');
+  if (header) return header.trim();
+  try {
+    return /<Code>\s*([^<\s]+)\s*<\/Code>/.exec(await response.text())?.[1] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** The specific fix for the refusals Azure explains, or null to fall back on what the status says. */
+function explainAzureCode(reason: string, connection: ConnectionKind): CloudStorageError | null {
+  const sas = connection.auth !== 'microsoft';
+  switch (reason) {
+    case 'KeyBasedAuthenticationNotPermitted':
+      return new CloudStorageError('This storage account has Shared Key access turned off, so it refuses SAS URLs signed with an account key. Use Microsoft sign-in, or generate a user delegation SAS (Signing method: User delegation key).', { code: 'denied' });
+    case 'AuthorizationFailure':
+      return new CloudStorageError('Azure refused requests from this network. Check Networking on the storage account: its firewall must allow the network you are on.', { code: 'denied' });
+    case 'AuthorizationSourceIPMismatch':
+      return new CloudStorageError('This SAS only works from certain IP addresses, and this network isn\u2019t one of them. Generate one without an IP restriction.', { code: 'denied' });
+    case 'AccountIsDisabled':
+      return new CloudStorageError('This storage account is disabled in Azure.', { code: 'denied' });
+    case 'ContainerNotFound':
+      return new CloudStorageError(`${connection.account} has no container named \u201c${connection.container}\u201d. Check the URL, or create the container in Azure first.`, { code: 'not-found' });
+    case 'AuthenticationFailed':
+      return sas
+        ? new CloudStorageError('Azure couldn\u2019t verify this SAS. It may have expired, or part of the URL was lost when it was copied. Generate a new one and paste the whole URL.', { code: 'denied' })
+        : null;
+    case 'AuthorizationPermissionMismatch':
+      return sas
+        ? new CloudStorageError('This SAS doesn\u2019t allow that. Generate the container SAS with Read, Create and Write, plus List to browse files.', { code: 'denied' })
+        : null;
+    case 'InvalidAuthenticationInfo':
+      return sas
+        ? null
+        : new CloudStorageError('Azure didn\u2019t accept this Microsoft sign-in for the storage account. Disconnect, leave the Directory (tenant) ID empty so ReelForge finds it, and sign in again.', { code: 'denied' });
+    default:
+      return null;
+  }
+}
+
+/** Turns a refused request into the most specific explanation Azure's answer allows. */
+async function azureFailure(response: Response, connection: AzureBlobConnection, action: 'connect' | 'upload' | 'list' | 'download'): Promise<CloudStorageError> {
+  const explained = explainAzureCode(await azureErrorCode(response), connection);
+  if (explained) return explained;
+  return action === 'list' || action === 'download' ? transferError(response.status, connection, action) : responseError(response.status, connection);
 }
 
 async function request(url: URL, init: RequestInit = {}): Promise<Response> {
@@ -281,13 +455,21 @@ async function request(url: URL, init: RequestInit = {}): Promise<Response> {
     return await fetch(url, init);
   } catch (e) {
     if ((e as { name?: string } | null)?.name === 'AbortError') throw e;
-    if (!isNativeApp() && e instanceof TypeError) {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!isNativeApp() && e instanceof TypeError && !offline) {
       throw new CloudStorageError(
         `The browser blocked the Azure request. Add ${window.location.origin} to this container's CORS origins with GET, HEAD, PUT and OPTIONS allowed, and allow all headers.`,
         { cause: e, code: 'cors' },
       );
     }
-    throw new CloudStorageError('Could not reach Azure Blob Storage. Check the connection and try again.', { cause: e });
+    // Android names the Java exception; a host it can't look up is usually a mistyped account name.
+    if ((e as { code?: unknown } | null)?.code === 'UnknownHostException') {
+      throw new CloudStorageError(
+        `ReelForge couldn\u2019t find ${url.hostname}. Check the storage account name in the URL, and that this phone is online.`,
+        { cause: e, code: 'network' },
+      );
+    }
+    throw new CloudStorageError('Could not reach Azure Blob Storage. Check the connection and try again.', { cause: e, code: 'network' });
   }
 }
 
@@ -300,16 +482,31 @@ function containerPropertiesUrl(connection: AzureBlobConnection): URL {
 /** Verifies that Azure accepts the current credentials and the container is reachable. */
 export async function testCloudConnection(connection: AzureBlobConnection, signal?: AbortSignal): Promise<void> {
   const headers = await authorizationHeaders(connection);
+  // GET, not HEAD: Android's HTTP stack turns a refused HEAD into a bare exception, losing the status and Azure's reason.
   const response = await request(containerPropertiesUrl(connection), {
-    method: 'HEAD',
-    headers: { ...headers, 'x-ms-version': '2023-11-03' },
+    method: 'GET',
+    headers: { ...headers, 'x-ms-version': API_VERSION },
     signal,
   });
-  if (!response.ok) throw responseError(response.status, connection);
+  if (!response.ok) throw await azureFailure(response, connection, 'connect');
 }
 
 async function authorizationHeaders(connection: AzureBlobConnection): Promise<Record<string, string>> {
-  return connection.auth === 'microsoft' ? microsoftStorageHeaders() : {};
+  if (connection.auth !== 'microsoft') return {};
+  try {
+    return await microsoftStorageHeaders();
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'NETWORK') {
+      throw new CloudStorageError('Couldn\u2019t reach Microsoft to renew your sign-in. Check the connection and try again.', { cause: error, code: 'network' });
+    }
+    if (code === 'SIGNED_OUT') {
+      // The sign-in ended (expired, revoked or disconnected), so screens offer to sign in again.
+      if (microsoftConnection === connection) microsoftConnection = null;
+      throw new CloudStorageError('Your Microsoft sign-in has ended. Sign in again in Settings \u203a Storage account.', { cause: error, code: 'signed-out' });
+    }
+    throw error;
+  }
 }
 
 function cleanFileName(name: string): string {
@@ -337,11 +534,13 @@ function blockId(index: number): string {
   return btoa(String(index).padStart(8, '0'));
 }
 
+const DROPPED = 'The connection to Azure dropped and didn\u2019t come back. Check the connection and try again.';
+
 async function putBlock(connection: AzureBlobConnection, url: URL, chunk: Blob, signal?: AbortSignal): Promise<void> {
   stopIfCancelled(signal);
   const headers = {
     ...await authorizationHeaders(connection),
-    'Content-Type': chunk.type || 'application/octet-stream', 'x-ms-version': '2023-11-03',
+    'Content-Type': chunk.type || 'application/octet-stream', 'x-ms-version': API_VERSION,
   };
   let response: Response;
   try {
@@ -353,16 +552,85 @@ async function putBlock(connection: AzureBlobConnection, url: URL, chunk: Blob, 
     }
   } catch (e) {
     if ((e as { name?: string } | null)?.name === 'AbortError' || e instanceof CloudStorageError) throw e;
-    throw new CloudStorageError('Could not send this file to Azure Blob Storage. Check the connection and try again.', { cause: e });
+    // Reading the picked file failed (it was moved, or access to it ended); sending it again can't help.
+    if (e instanceof DOMException) throw new CloudStorageError('ReelForge could not read this file any more. Choose it again and retry.', { cause: e });
+    throw new CloudStorageError(DROPPED, { cause: e, code: 'network' });
   }
   stopIfCancelled(signal);
-  if (!response.ok) throw responseError(response.status, connection);
+  if (!response.ok) throw await azureFailure(response, connection, 'upload');
+}
+
+const isTransient = (error: unknown) =>
+  error instanceof CloudStorageError && (error.code === 'network' || error.code === 'unavailable');
+
+/** Resolves after `ms`, or rejects with an AbortError as soon as the signal fires. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Cancelled', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/**
+ * Resolves once ReelForge is on screen and online. Android suspends an app whose screen is off, and a
+ * request sent while it is away or offline would only fail again, so a retry waits for both.
+ */
+function whenReachable(signal?: AbortSignal): Promise<void> {
+  if (typeof document === 'undefined' || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return Promise.resolve();
+  }
+  const away = () => document.visibilityState === 'hidden' || (typeof navigator !== 'undefined' && navigator.onLine === false);
+  if (!away()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (away()) return;
+      cleanup();
+      resolve();
+    };
+    const stop = () => {
+      cleanup();
+      reject(new DOMException('Cancelled', 'AbortError'));
+    };
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('online', check);
+      signal?.removeEventListener('abort', stop);
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/** Runs one request, sending it again after a dropped connection or a busy server. Each block and the commit can be repeated safely. */
+async function withRetries(work: () => Promise<void>, options: UploadOptions): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isTransient(error) || attempt > RETRY_DELAYS_MS.length) throw error;
+      options.onRetry?.({ attempt, attempts: RETRY_DELAYS_MS.length, error: error as CloudStorageError });
+      await pause(RETRY_DELAYS_MS[attempt - 1], options.signal);
+      await whenReachable(options.signal);
+    }
+  }
 }
 
 /**
  * Uploads one file as an Azure Block Blob. Three-MiB blocks keep Android bridge
  * payloads bounded and expose useful progress; cancellation leaves only
- * uncommitted blocks, so no partial visible file is published.
+ * uncommitted blocks, so no partial visible file is published. A block that fails on
+ * the way is sent again, after the app is back on screen and online, so a dropped
+ * connection or a phone that slept for a moment doesn't lose the upload.
  */
 export async function uploadAzureBlob(
   connection: AzureBlobConnection,
@@ -376,6 +644,19 @@ export async function uploadAzureBlob(
   const target = blobUrl(connection, name);
   const ids: string[] = [];
   let uploaded = 0;
+  let sent = 0;
+  const send = (work: () => Promise<void>) => withRetries(async () => {
+    try {
+      await work();
+      sent++;
+    } catch (error) {
+      // A browser reports a dropped connection like a CORS refusal, but CORS can't refuse once a request got through.
+      if (sent > 0 && error instanceof CloudStorageError && error.code === 'cors') {
+        throw new CloudStorageError(DROPPED, { cause: error, code: 'network' });
+      }
+      throw error;
+    }
+  }, options);
 
   for (let index = 0; index < blocks; index++) {
     stopIfCancelled(options.signal);
@@ -385,7 +666,7 @@ export async function uploadAzureBlob(
     const blockUrl = new URL(target);
     blockUrl.searchParams.set('comp', 'block');
     blockUrl.searchParams.set('blockid', id);
-    await putBlock(connection, blockUrl, chunk, options.signal);
+    await send(() => putBlock(connection, blockUrl, chunk, options.signal));
     uploaded += chunk.size;
     options.onProgress?.({ uploaded, total: blob.size, block: index + 1, blocks });
   }
@@ -394,25 +675,26 @@ export async function uploadAzureBlob(
   const body = `<?xml version="1.0" encoding="utf-8"?><BlockList>${ids.map((id) => `<Latest>${id}</Latest>`).join('')}</BlockList>`;
   const commitUrl = new URL(target);
   commitUrl.searchParams.set('comp', 'blocklist');
-  const response = await request(commitUrl, {
-    method: 'PUT',
-    headers: {
-      ...await authorizationHeaders(connection),
-      'Content-Type': 'application/xml',
-      'x-ms-blob-content-type': blob.type || 'application/octet-stream',
-      'x-ms-version': '2023-11-03',
-    },
-    body,
-    signal: options.signal,
+  await send(async () => {
+    const response = await request(commitUrl, {
+      method: 'PUT',
+      headers: {
+        ...await authorizationHeaders(connection),
+        'Content-Type': 'application/xml',
+        'x-ms-blob-content-type': blob.type || 'application/octet-stream',
+        'x-ms-version': API_VERSION,
+      },
+      body,
+      signal: options.signal,
+    });
+    if (!response.ok) throw await azureFailure(response, connection, 'upload');
   });
-  if (!response.ok) throw responseError(response.status, connection);
   return { blobName: name, size: blob.size };
 }
 
 // ---------------------------------------------------------------------------
 // Browsing and downloading
 
-const API_VERSION = '2023-11-03';
 const LIST_PAGE = 200;
 const DOWNLOAD_CHUNK = 4 * 1024 * 1024;
 /** Streamed bytes are folded into a Blob this often, so a big file isn't held in the JavaScript heap. */
@@ -600,14 +882,14 @@ export async function listAzureBlobs(connection: AzureBlobConnection, options: L
   url.searchParams.set('maxresults', String(options.pageSize ?? LIST_PAGE));
 
   const response = await request(url, { headers: await requestHeaders(connection), signal: options.signal });
-  if (!response.ok) throw transferError(response.status, connection, 'list');
+  if (!response.ok) throw await azureFailure(response, connection, 'list');
   return { prefix, ...parseBlobList(await response.text(), prefix) };
 }
 
 /** Browsers stream the response into a Blob; each finished stretch is folded in so memory stays flat. */
 async function streamBlob(connection: AzureBlobConnection, url: URL, options: DownloadOptions): Promise<Blob> {
   const response = await request(url, { headers: await requestHeaders(connection), signal: options.signal });
-  if (!response.ok) throw transferError(response.status, connection, 'download');
+  if (!response.ok) throw await azureFailure(response, connection, 'download');
   const type = response.headers.get('content-type') || options.contentType || 'application/octet-stream';
   const total = Number(response.headers.get('content-length')) || options.size || 0;
   if (!response.body) {
@@ -660,7 +942,7 @@ async function fetchRanges(connection: AzureBlobConnection, url: URL, options: D
     });
     // A range starting at or past the end of the file: an empty file, or we already have all of it.
     if (response.status === 416) break;
-    if (!response.ok) throw transferError(response.status, connection, 'download');
+    if (!response.ok) throw await azureFailure(response, connection, 'download');
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (response.status === 200) {
       saved = new Blob([bytes], { type });

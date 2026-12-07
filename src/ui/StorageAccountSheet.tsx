@@ -1,20 +1,23 @@
-import { Check, CloudUpload as CloudUploadIcon, FileUp, FolderOpen, Link, ShieldCheck, Unplug } from 'lucide-react';
+import { Check, CloudUpload as CloudUploadIcon, FileUp, FolderOpen, Link, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   CloudStorageError,
   connectMicrosoftStorage,
+  containerLabel,
   disconnectCloudStorage,
   parseAzureContainerUrl,
   readCloudConnection,
   readMicrosoftStorageSettings,
+  restoreCloudConnection,
   saveCloudConnection,
   testCloudConnection,
   uploadAzureBlob,
   type AzureBlobConnection,
   type CloudUpload,
+  type RememberedMicrosoftSettings,
 } from '../lib/cloudStorage';
 import { supportsMicrosoftStorage } from '../lib/azureIdentity';
-import { pickFiles } from '../lib/device';
+import { holdWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import { formatBytes } from '../lib/util';
 import { toast } from '../state/store';
@@ -37,32 +40,55 @@ interface UploadState {
 const errorText = (error: unknown): string =>
   error instanceof CloudStorageError ? error.message : error instanceof Error ? error.message : 'Could not finish the connection. Try again.';
 
+const isAbort = (error: unknown) => (error as { name?: string } | null)?.name === 'AbortError';
+
 const expires = (time: number) =>
   new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const appOrigin = typeof window === 'undefined' ? 'the ReelForge origin' : window.location.origin;
 
+const RECONNECTING = 'Connection dropped. Reconnecting\u2026';
+const EMPTY_SETTINGS = { tenantId: '', clientId: '', containerUrl: '' };
+
+/** The details a sign-in needs, without what is only remembered about them. */
+const detailsOf = (saved: RememberedMicrosoftSettings | null) =>
+  saved ? { tenantId: saved.tenantId, clientId: saved.clientId, containerUrl: saved.containerUrl } : EMPTY_SETTINGS;
+
 /** Connects an Azure Blob container, opens its file explorer, and exposes explicit, cancellable file uploads. */
 export function StorageAccountSheet({ onClose, onBrowse }: Props) {
   const [connection, setConnection] = useState<AzureBlobConnection | null>(() => readCloudConnection());
   const [method, setMethod] = useState<'microsoft' | 'sas'>(() => supportsMicrosoftStorage() ? 'microsoft' : 'sas');
-  const [settings, setSettings] = useState(() => readMicrosoftStorageSettings() ?? { tenantId: '', clientId: '', containerUrl: '' });
+  // Microsoft details from the last time they were remembered, offered as a one-tap sign-in.
+  const [saved, setSaved] = useState(() => readMicrosoftStorageSettings());
+  const [settings, setSettings] = useState(() => detailsOf(saved));
+  const [editing, setEditing] = useState(false);
   const [sasUrl, setSasUrl] = useState('');
-  const [remember, setRemember] = useState(() => supportsMicrosoftStorage() && readMicrosoftStorageSettings() !== null);
+  // Starts on only if the person chose to stay signed in before; older remembered details promised no tokens on disk.
+  const [remember, setRemember] = useState(() => supportsMicrosoftStorage() && saved?.staySignedIn === true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [upload, setUpload] = useState<UploadState | null>(null);
   const [uploaded, setUploaded] = useState<CloudUpload[]>([]);
+  // Files a failed upload didn't get to, so they can be sent without repeating the ones that finished.
+  const [pending, setPending] = useState<File[] | null>(null);
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
+    // A sign-in Android kept from an earlier run may still be coming back.
+    if (!readCloudConnection()) {
+      void restoreCloudConnection().then((restored) => {
+        if (restored && mounted.current && !controller.current) setConnection(restored);
+      });
+    }
     return () => {
       mounted.current = false;
       controller.current?.abort();
     };
   }, []);
+
+  const quick = method === 'microsoft' && saved !== null && !editing;
 
   /** Verifies storage access before exposing a connected session. */
   const connect = async (event: React.FormEvent) => {
@@ -73,23 +99,30 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
     controller.current = abort;
     setBusy('Connecting to Azure…');
     try {
-      let saved: AzureBlobConnection;
+      let next: AzureBlobConnection;
       if (method === 'microsoft') {
         setBusy('Opening Microsoft sign-in…');
-        saved = await connectMicrosoftStorage(settings, remember, abort.signal);
+        // From the one-tap card the details stay remembered; the toggle only decides whether to stay signed in.
+        next = await connectMicrosoftStorage(settings, { rememberDetails: quick || remember, staySignedIn: remember }, abort.signal);
       } else {
         const parsed = parseAzureContainerUrl(sasUrl);
         await testCloudConnection(parsed, abort.signal);
-        saved = saveCloudConnection(parsed, remember);
+        next = saveCloudConnection(parsed, remember);
       }
       if (mounted.current) {
-        setConnection(saved);
+        setConnection(next);
         setSasUrl('');
+        setEditing(false);
+        setSaved(readMicrosoftStorageSettings());
       }
-      toast('Storage account connected', 'success');
+      if (next.auth === 'microsoft' && remember && !next.remembered) {
+        toast('Connected. Android couldn\u2019t keep the sign-in, so you\u2019ll sign in again next time.');
+      } else {
+        toast('Storage account connected', 'success');
+      }
       haptic('light');
     } catch (caught) {
-      if ((caught as { name?: string } | null)?.name !== 'AbortError' && mounted.current) setError(errorText(caught));
+      if (!isAbort(caught) && mounted.current) setError(errorText(caught));
     } finally {
       controller.current = null;
       if (mounted.current) setBusy(null);
@@ -101,46 +134,63 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
     if (!connection || controller.current) return;
     void pickFiles('*/*').then((files) => {
       if (!files.length || !mounted.current) return;
-      void sendFiles(files);
+      void sendFiles(files, []);
     });
   };
 
-  const sendFiles = async (files: File[]) => {
+  /**
+   * Sends files one after another with the screen kept on. A dropped connection is retried inside
+   * `uploadAzureBlob`; if a file still fails, it and the files after it stay ready to try again.
+   */
+  const sendFiles = async (files: File[], carried: CloudUpload[]) => {
     if (!connection || controller.current) return;
     const abort = new AbortController();
     controller.current = abort;
+    const release = holdWakeLock();
     setError(null);
-    setUploaded([]);
+    setPending(null);
+    setUploaded(carried);
     const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
     let completedBytes = 0;
     const completed: CloudUpload[] = [];
+    let index = 0;
     try {
-      for (let index = 0; index < files.length; index++) {
+      for (; index < files.length; index++) {
         const file = files[index];
+        const sending = `Uploading ${file.name}…`;
         setUpload({ index: index + 1, count: files.length, name: file.name, uploaded: completedBytes, total: totalBytes });
-        setBusy(`Uploading ${file.name}…`);
+        setBusy(sending);
         const result = await uploadAzureBlob(connection, file, file.name, {
           signal: abort.signal,
           onProgress: ({ uploaded: fileBytes }) => {
             if (!mounted.current) return;
+            setBusy(sending);
             setUpload({ index: index + 1, count: files.length, name: file.name, uploaded: completedBytes + fileBytes, total: totalBytes });
+          },
+          onRetry: () => {
+            if (mounted.current) setBusy(RECONNECTING);
           },
         });
         completed.push(result);
         completedBytes += file.size;
       }
-      if (mounted.current) setUploaded(completed);
+      if (mounted.current) setUploaded([...carried, ...completed]);
       toast(`${files.length === 1 ? 'File' : `${files.length} files`} uploaded to Azure`, 'success');
       haptic('medium');
     } catch (caught) {
       if (mounted.current) {
-        setUploaded(completed);
-        if ((caught as { name?: string } | null)?.name !== 'AbortError') setError(errorText(caught));
-        else if (completed.length > 0) {
+        setUploaded([...carried, ...completed]);
+        if (!isAbort(caught)) {
+          setError(errorText(caught));
+          setPending(files.slice(index));
+          // The sign-in ended: show the sign-in, and the files wait for it to come back.
+          if ((caught as { code?: unknown } | null)?.code === 'signed-out') setConnection(readCloudConnection());
+        } else if (completed.length > 0) {
           toast(`${completed.length} ${completed.length === 1 ? 'file was' : 'files were'} uploaded before the stop`);
         }
       }
     } finally {
+      release();
       controller.current = null;
       if (mounted.current) {
         setBusy(null);
@@ -158,15 +208,26 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
     try {
       setBusy('Disconnecting…');
       await disconnectCloudStorage();
+      const details = readMicrosoftStorageSettings();
       setConnection(null);
       setUploaded([]);
+      setPending(null);
       setError(null);
+      setSaved(details);
+      if (details) setSettings(detailsOf(details));
+      setEditing(false);
+      setRemember(method === 'microsoft' && supportsMicrosoftStorage() && details?.staySignedIn === true);
       toast('Storage connection removed from this device');
     } catch (caught) {
       setError(errorText(caught));
     } finally {
       if (mounted.current) setBusy(null);
     }
+  };
+
+  const edit = (patch: Partial<typeof settings>) => {
+    setSettings({ ...settings, ...patch });
+    setError(null);
   };
 
   return (
@@ -205,29 +266,45 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
             </label>
           )}
 
-          {method === 'microsoft' ? (
+          {method === 'microsoft' ? (quick ? (
+            <div className="storage-reconnect">
+              <b>{containerLabel(settings.containerUrl) ?? settings.containerUrl}</b>
+              <small>Signs in with the details you used last time.</small>
+              <button className="text-btn accent" type="button" disabled={!!busy} onClick={() => {
+                setEditing(true);
+                setError(null);
+              }}>
+                Use different details
+              </button>
+            </div>
+          ) : (
             <>
               <label className="field">
                 <span className="field-label">Container URL</span>
                 <input className="input" type="url" required autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   placeholder="https://account.blob.core.windows.net/container"
                   disabled={!!busy} value={settings.containerUrl}
-                  onChange={(event) => { setSettings({ ...settings, containerUrl: event.target.value }); setError(null); }} />
-              </label>
-              <label className="field">
-                <span className="field-label">Directory (tenant) ID</span>
-                <input className="input" required autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                  disabled={!!busy} value={settings.tenantId}
-                  onChange={(event) => { setSettings({ ...settings, tenantId: event.target.value }); setError(null); }} />
+                  onChange={(event) => edit({ containerUrl: event.target.value })} />
               </label>
               <label className="field">
                 <span className="field-label">Application (client) ID</span>
                 <input className="input" required autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  placeholder="From your Azure app registration"
                   disabled={!!busy} value={settings.clientId}
-                  onChange={(event) => { setSettings({ ...settings, clientId: event.target.value }); setError(null); }} />
+                  onChange={(event) => edit({ clientId: event.target.value })} />
               </label>
+              <details className="storage-advanced">
+                <summary>Directory (tenant) ID{settings.tenantId.trim() ? '' : ' \u00b7 found automatically'}</summary>
+                <label className="field">
+                  <span className="field-label">Leave empty and ReelForge finds it from the storage account.</span>
+                  <input className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                    aria-label="Directory (tenant) ID" placeholder="Found automatically"
+                    disabled={!!busy} value={settings.tenantId}
+                    onChange={(event) => edit({ tenantId: event.target.value })} />
+                </label>
+              </details>
             </>
-          ) : <label className="field">
+          )) : <label className="field">
             <span className="field-label">Container SAS URL</span>
             <input
               className="input"
@@ -251,14 +328,16 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
             checked={remember}
             onChange={setRemember}
             disabled={!!busy}
-            label={method === 'microsoft' ? 'Remember connection details' : 'Remember on this device'}
-            hint={method === 'microsoft' ? 'Saves only the IDs and container URL. Sign in again after closing the app.' : 'Otherwise the connection lasts only for this app session.'}
+            label={method === 'microsoft' ? 'Stay signed in' : 'Remember on this device'}
+            hint={method === 'microsoft'
+              ? `${quick ? '' : 'Remembers these details, and '}ReelForge reconnects by itself when it opens. Android encrypts the sign-in on this phone; Disconnect removes it.`
+              : 'Otherwise the connection lasts only for this app session.'}
           />
 
-          {method === 'microsoft' ? (
+          {method === 'microsoft' ? (!quick && (
             <div className="storage-help">
               <b>Use your Microsoft account</b>
-              <p>Your browser handles sign-in. No password, client secret or SAS is stored in ReelForge. Microsoft tokens stay in memory and refresh while the app is running.</p>
+              <p>Your browser handles sign-in. No password, client secret or SAS is stored in ReelForge. With Stay signed in, Android keeps the sign-in encrypted on this phone so you don’t sign in every time.</p>
               <p>Your signed-in user or group needs <b>Storage Blob Data Contributor</b> on this container. The ordinary Contributor role and permissions assigned only to the app do not grant your user blob access.</p>
               <details>
                 <summary>Azure app registration setup</summary>
@@ -268,7 +347,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
                 <p>Add the Azure Storage delegated permission <code>user_impersonation</code> and grant consent if your tenant requires it. Do not create a client secret.</p>
               </details>
             </div>
-          ) : <div className="storage-help">
+          )) : <div className="storage-help">
             <b>Use a limited container SAS</b>
             <p>In Azure, generate the URL for one existing container with Read, Create and Write permissions. Add List too if you want to browse its files in ReelForge. Do not paste an account key.</p>
             <p>The signed URL is never included in a ReelForge backup. If you remember it, anyone who can access this app's local site data may be able to use it until it expires.</p>
@@ -282,7 +361,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
 
           {error && <p className="error-text" role="alert">{error}</p>}
           {!busy ? (
-            <button className="primary-btn block" type="submit" disabled={method === 'sas' ? !sasUrl.trim() : !settings.containerUrl.trim() || !settings.tenantId.trim() || !settings.clientId.trim()}>
+            <button className="primary-btn block" type="submit" disabled={method === 'sas' ? !sasUrl.trim() : !settings.containerUrl.trim() || !settings.clientId.trim()}>
               <Link size={20} aria-hidden />
               {method === 'microsoft' ? 'Sign in with Microsoft' : 'Test and connect'}
             </button>
@@ -301,7 +380,11 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
             <div>
               <b>Connected to Azure Blob Storage</b>
               <p>{connection.account}/{connection.container}</p>
-              <small>{connection.auth === 'microsoft' ? 'Microsoft sign-in · This app session' : `Expires ${expires(connection.expiresAt)}`}</small>
+              <small>
+                {connection.auth === 'microsoft'
+                  ? `Microsoft sign-in · ${connection.remembered ? 'Stays signed in' : 'This app session'}`
+                  : `Expires ${expires(connection.expiresAt)}`}
+              </small>
             </div>
             <span className="connection-state">
               <Check size={15} aria-hidden />
@@ -311,7 +394,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
 
           <p className="note">
             {connection.auth === 'microsoft'
-              ? 'ReelForge writes only to this container and only after you confirm an upload. Disconnecting clears Microsoft tokens from this app, not your browser sign-in.'
+              ? 'ReelForge writes only to this container and only after you confirm an upload. Disconnecting removes the sign-in from ReelForge, including one kept on this phone, but not from your browser.'
               : 'ReelForge writes only to this container and only after you confirm an upload. Disconnecting removes the saved URL here; revoke the SAS in Azure to disable copies held elsewhere.'}
           </p>
 
@@ -322,7 +405,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
                 <span>{upload.index} of {upload.count} · {formatBytes(upload.uploaded)} / {formatBytes(upload.total)}</span>
               </div>
               <Progress value={upload.total ? upload.uploaded / upload.total : null} label="Upload progress" />
-              <p className="note">Keep ReelForge open with the screen on until the upload finishes.</p>
+              <p className="note">Keep ReelForge open until the upload finishes. The screen stays on, and if the connection drops, the upload picks up where it left off.</p>
             </div>
           )}
 
@@ -343,13 +426,19 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
 
           {!busy ? (
             <>
+              {pending && (
+                <button className="primary-btn block" onClick={() => void sendFiles(pending, uploaded)}>
+                  <RotateCw size={20} aria-hidden />
+                  {pending.length === 1 ? 'Try again' : `Upload the ${pending.length} files that didn’t finish`}
+                </button>
+              )}
               {onBrowse && (
-                <button className="primary-btn block" onClick={onBrowse}>
+                <button className={pending ? 'secondary-btn block' : 'primary-btn block'} onClick={onBrowse}>
                   <FolderOpen size={20} aria-hidden />
                   Browse files
                 </button>
               )}
-              <button className={onBrowse ? 'secondary-btn block' : 'primary-btn block'} onClick={chooseFiles}>
+              <button className={onBrowse || pending ? 'secondary-btn block' : 'primary-btn block'} onClick={chooseFiles}>
                 <CloudUploadIcon size={20} aria-hidden />
                 Upload files
               </button>

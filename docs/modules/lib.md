@@ -63,12 +63,23 @@ describes how those contracts cooperate.
   abstract backup operations to IndexedDB and localStorage, with immediate
   application of restored theme/look preferences.
 - **`cloudStorage.ts`** — `AzureBlobConnection` discriminates Microsoft and SAS
-  connections; validates container URLs, tests access and uploads cancellable
-  block blobs. Microsoft sessions are memory-only; remembered setup details and
+  connections; validates container URLs, tests access with a `GET` and uploads
+  cancellable block blobs. `discoverStorageTenant` reads the directory from the
+  storage account's anonymous `WWW-Authenticate` challenge, so the tenant ID is
+  optional. `connectMicrosoftStorage` takes `MicrosoftConnectOptions`
+  (`rememberDetails`, `staySignedIn`) and keeps the sign-in on the phone only
+  with `staySignedIn`; `readMicrosoftStorageSettings` returns that choice with the
+  details, false for details saved before a sign-in could be kept.
+  `restoreCloudConnection` brings a kept sign-in back at startup (and after a page reload),
+  ignoring a restore that a connect or disconnect overtook. Uploads retry a block
+  or commit that fails with a `network` or `unavailable` `CloudErrorCode` after a
+  backoff, once the page is visible and online, reporting each through
+  `UploadRetry`. Refusals become specific messages from Azure's error code, and
+  an ended Microsoft sign-in becomes `signed-out`. Remembered setup details and
   SAS credentials are excluded from the backup settings whitelist. Browsing adds
   `CloudFolder`/`CloudFile`/`CloudEntry`/`CloudListing`, `ListOptions`,
   `DownloadOptions`/`DownloadProgress`, `canListCloudFiles`, `signedBlobUrl`,
-  `parseBlobList`, `listAzureBlobs` and `downloadAzureBlob`.
+  `containerLabel`, `parseBlobList`, `listAzureBlobs` and `downloadAzureBlob`.
 - **`cloudBrowse.ts`** — pure helpers behind the file explorer: `fileKind`,
   `mimeFor`, `isMedia`, `isVisual`, `displayName`, `breadcrumbs`,
   `relativeFolder`, `parentPrefix`, `filterEntries`, `sortEntries`,
@@ -83,7 +94,15 @@ describes how those contracts cooperate.
 - **`azureIdentity.ts`** — Android identity bridge. `ReelForgeIdentityPlugin`
   uses AppAuth's browser authorization-code/PKCE flow, keeps refresh tokens in
   native memory and supplies a fresh access token for verification, each upload
-  block and commit. Disconnect cancels pending sign-in and clears native tokens.
+  block and commit. `keepMicrosoftSignIn` asks it to also keep the sign-in in a
+  no-backup file, encrypted with an AES-GCM key from the Android Keystore, and
+  `restoreMicrosoftSession` reads it back. A renewal rejects with `NETWORK` when
+  Microsoft can't be reached or asks to try again later (a network failure, a
+  gateway's non-JSON error page, `temporarily_unavailable` or `server_error`).
+  Because AppAuth records an OAuth error on the `AuthState` itself, the plugin
+  then puts back the copy from before the renewal. Any other refusal rejects
+  with `SIGNED_OUT` and deletes a kept copy. Disconnect cancels pending sign-in and clears native
+  tokens, kept or not.
 - **`backup.ts`** — `BACKUP_EXTENSION`, `BACKUP_MIME`, `SETTING_KEYS`,
   `BlobRef`, `BackupIndex`, `BackupStore`, `BackupSink`, `BlobSink`,
   `BackupProblem`/`BackupError`, `backupFileName`, `BackupOptions`,
@@ -138,7 +157,7 @@ describes how those contracts cooperate.
   back. A screen that closes a sheet and then navigates awaits `afterClosing()`
   first, so the sheet's history entry is gone before the route changes.
 - **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
-  `shareFile`, `canEncodeVideo`, `acquireWakeLock`.
+  `shareFile`, `canEncodeVideo`, `acquireWakeLock`, `holdWakeLock`.
 - **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
   `nativeNet`, `WriteOptions`, `nativeShare`, `nativeSave`, `nativeSavedFileExists`.
 - **`backgroundDownload.ts`** — `BackgroundDownloadPlan`,
@@ -348,6 +367,11 @@ should be treated as sensitive.
   It is used for external download requests, not for ReelForge persistence.
 - `nativePut` sends bounded, base64-encoded file blocks with Capacitor's
   `dataType: file` mode so Azure receives binary bytes rather than UTF-8 text.
+- A refused request keeps its status, headers and body through `nativeFetch`
+  only when the response has a body. Android turns a refused `HEAD` into a bare
+  exception, so Azure checks use `GET`. A Java exception's class name arrives as
+  the rejection's `code`; `UnknownHostException` names the storage host that
+  couldn't be found.
 - `nativeNet` supplies text and binary requests for `social.ts`; the Android
   cookie manager retains cookies between calls so the public-site pages behave
   like a browser session.
@@ -400,6 +424,9 @@ entry if the close callback returns `false`.
 `device.ts` adapts viewport keyboard height to CSS, primes iOS keyboard focus
 inside the original tap, exposes hidden file input results and chooses
 native/Web Share where available. Wake locks and haptics are best-effort.
+The browser drops a screen wake lock whenever the page is hidden, so
+`holdWakeLock` asks for it again each time the page becomes visible, until the
+job releases it.
 `downloadBlob` never uploads data: it uses a Documents write in Capacitor or an
 ephemeral browser download object URL that is revoked after one minute.
 

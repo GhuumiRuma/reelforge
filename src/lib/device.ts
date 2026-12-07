@@ -116,3 +116,25 @@ export async function acquireWakeLock(): Promise<{ release(): Promise<void> } | 
     return null;
   }
 }
+
+/**
+ * Keeps the screen on for a job that may outlast a trip to another app, until the returned function is
+ * called. The browser drops a wake lock whenever the page is hidden, so it is asked for again each time
+ * the page comes back.
+ */
+export function holdWakeLock(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  let held = true;
+  let lock: Promise<{ release(): Promise<void> } | null> | null = null;
+  const take = () => {
+    if (held && document.visibilityState !== 'hidden') lock = acquireWakeLock();
+  };
+  document.addEventListener('visibilitychange', take);
+  take();
+  return () => {
+    if (!held) return;
+    held = false;
+    document.removeEventListener('visibilitychange', take);
+    void lock?.then((current) => current?.release()).catch(() => undefined);
+  };
+}

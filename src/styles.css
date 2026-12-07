@@ -1511,6 +1511,39 @@ select.input {
   overflow-wrap: anywhere;
 }
 
+.storage-reconnect {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px 4px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+
+.storage-reconnect b {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.storage-reconnect small {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.storage-reconnect .text-btn {
+  margin-left: -12px;
+}
+
+.storage-advanced summary {
+  min-height: 44px;
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--dim);
+  cursor: pointer;
+}
+
 .storage-connected {
   display: flex;
   align-items: flex-start;
