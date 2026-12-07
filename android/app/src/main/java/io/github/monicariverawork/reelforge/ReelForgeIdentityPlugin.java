@@ -67,7 +67,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
     private long generation;
     private boolean destroyed;
     // Encryption and file work run one task at a time, so a write and a later delete can't swap places.
-    private final ExecutorService disk = Executors.newSingleThreadExecutor();
+    private ExecutorService disk;
 
     private void onMainThread(Runnable action) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -78,7 +78,15 @@ public final class ReelForgeIdentityPlugin extends Plugin {
     }
 
     private void onDisk(Runnable task, Runnable stopped) {
+        if (destroyed) {
+            if (stopped != null) stopped.run();
+            return;
+        }
         try {
+            if (keptFile == null) {
+                keptFile = new AtomicFile(new File(getContext().getNoBackupFilesDir(), KEPT_FILE));
+            }
+            if (disk == null) disk = Executors.newSingleThreadExecutor();
             disk.execute(task);
         } catch (RejectedExecutionException error) {
             if (stopped != null) stopped.run();
@@ -87,7 +95,6 @@ public final class ReelForgeIdentityPlugin extends Plugin {
 
     @Override
     public void load() {
-        keptFile = new AtomicFile(new File(getContext().getNoBackupFilesDir(), KEPT_FILE));
         onMainThread(() -> {
             if (!destroyed) service = new AuthorizationService(getContext());
         });
@@ -457,7 +464,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
             destroyed = true;
             invalidateSession();
             if (service != null) service.dispose();
-            disk.shutdown();
+            if (disk != null) disk.shutdown();
         });
     }
 }
