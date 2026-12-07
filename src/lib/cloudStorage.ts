@@ -283,7 +283,7 @@ async function request(url: URL, init: RequestInit = {}): Promise<Response> {
     if ((e as { name?: string } | null)?.name === 'AbortError') throw e;
     if (!isNativeApp() && e instanceof TypeError) {
       throw new CloudStorageError(
-        `The browser blocked the Azure request. Add ${window.location.origin} to this container's CORS origins with GET, HEAD, PUT and OPTIONS allowed, and allow all headers.`,
+        `The browser blocked the Azure request. Add ${window.location.origin} to this container's CORS origins with GET, PUT and OPTIONS allowed, and allow all headers.`,
         { cause: e, code: 'cors' },
       );
     }
@@ -291,21 +291,31 @@ async function request(url: URL, init: RequestInit = {}): Promise<Response> {
   }
 }
 
-function containerPropertiesUrl(connection: AzureBlobConnection): URL {
-  const url = new URL(connection.containerUrl);
-  url.searchParams.set('restype', 'container');
-  return url;
-}
+const CONNECTION_CHECK_BLOB = 'reelforge/.connection-check';
 
-/** Verifies that Azure accepts the current credentials and the container is reachable. */
+/**
+ * Verifies that Azure accepts the current credentials and the container is reachable.
+ * It reads a blob that normally doesn't exist: Get Container Properties only accepts an account SAS,
+ * while Get Blob works with any container SAS that has Read and with a signed-in user. GET, not HEAD,
+ * so the error code survives (Android's Capacitor HTTP gives a refused HEAD no status).
+ */
 export async function testCloudConnection(connection: AzureBlobConnection, signal?: AbortSignal): Promise<void> {
   const headers = await authorizationHeaders(connection);
-  const response = await request(containerPropertiesUrl(connection), {
-    method: 'HEAD',
-    headers: { ...headers, 'x-ms-version': '2023-11-03' },
+  const response = await request(blobUrl(connection, CONNECTION_CHECK_BLOB), {
+    headers: { ...headers, 'x-ms-version': '2023-11-03', 'x-ms-range': 'bytes=0-0' },
     signal,
   });
-  if (!response.ok) throw responseError(response.status, connection);
+  if (response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return;
+  }
+  if (response.status === 404) {
+    const body = await response.text().catch(() => '');
+    const code = response.headers.get('x-ms-error-code') || readTag(body, 'Code')?.text;
+    // Any other 404 means Azure authorized the read and simply has no such blob.
+    if (code !== 'ContainerNotFound') return;
+  }
+  throw responseError(response.status, connection);
 }
 
 async function authorizationHeaders(connection: AzureBlobConnection): Promise<Record<string, string>> {
