@@ -352,17 +352,43 @@ describe('Azure container connections', () => {
 });
 
 describe('Azure requests', () => {
-  it('verifies the container with the signed request', async () => {
+  it('verifies the container with a signed read that a container SAS allows', async () => {
     const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', fetch);
 
     await testCloudConnection(parseAzureContainerUrl(SAS));
 
     const [input, init] = fetch.mock.calls[0];
-    expect(String(input)).toContain('restype=container');
-    expect(String(input)).toContain('sig=fake-signature');
-    // GET rather than HEAD: Android only keeps the status and Azure's reason for a refusal that has a body.
+    const url = new URL(String(input));
+    expect(url.pathname).toBe('/backups/reelforge/.connection-check');
+    expect(url.searchParams.get('restype')).toBeNull();
+    expect(url.searchParams.get('sig')).toBe('fake-signature');
     expect(init).toMatchObject({ method: 'GET' });
+  });
+
+  it('accepts a missing check blob as proof the SAS can read', async () => {
+    const notFound = '<?xml version="1.0" encoding="utf-8"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.</Message></Error>';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(notFound, { status: 404 })));
+    await expect(testCloudConnection(parseAzureContainerUrl(SAS))).resolves.toBeUndefined();
+  });
+
+  it('stays cancelled when the check is aborted while its 404 body is read', async () => {
+    const controller = new AbortController();
+    const response = new Response('<Error><Code>BlobNotFound</Code></Error>', { status: 404 });
+    vi.spyOn(response, 'text').mockImplementation(async () => {
+      controller.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => response));
+    await expect(testCloudConnection(parseAzureContainerUrl(SAS), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it.each([
+    ['body', () => new Response('<?xml version="1.0" encoding="utf-8"?><Error><Code>ContainerNotFound</Code></Error>', { status: 404 })],
+    ['header', () => new Response(null, { status: 404, headers: { 'x-ms-error-code': 'ContainerNotFound' } })],
+  ])('reports a missing container from the error %s', async (_, response) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response()));
+    await expect(testCloudConnection(parseAzureContainerUrl(SAS))).rejects.toThrow(/no container named/i);
   });
 
   it('turns a rejected SAS into an actionable error', async () => {

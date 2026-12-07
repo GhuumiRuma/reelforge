@@ -352,7 +352,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
             <details>
               <summary>Browser upload requirements</summary>
               <p>
-                Add <code>{appOrigin}</code> to the Azure container's CORS origins and allow GET, HEAD, PUT and OPTIONS. Set allowed headers to <code>*</code>. Android uses its native network connection and does not need CORS.
+                Add <code>{appOrigin}</code> to the Azure container's CORS origins and allow GET, PUT and OPTIONS. Set allowed headers to <code>*</code>. Android uses its native network connection and does not need CORS.
               </p>
             </details>
           </div>}
