@@ -25,7 +25,7 @@ import { markBackedUp, readLastBackup } from '../lib/backupReminder';
 import { appStore } from '../lib/backupStore';
 import { BUILD_ID } from '../lib/build';
 import { readCloudConnection, uploadAzureBlob } from '../lib/cloudStorage';
-import { acquireWakeLock, pickFiles } from '../lib/device';
+import { holdWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import { ago, downloadBlob, formatBytes, isNativeApp } from '../lib/util';
 import { Progress, Sheet, Toggle } from './common';
@@ -205,7 +205,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
     };
     show(null);
     void (async () => {
-      const lock = await acquireWakeLock();
+      const release = holdWakeLock();
       let next: View;
       try {
         next = await work({ signal: ac.signal, show });
@@ -213,7 +213,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         console.error(e);
         next = { kind: 'error', title: 'Something went wrong', message: describe(e), retry: null, shareInstead: null };
       } finally {
-        void lock?.release().catch(() => undefined);
+        release();
         ctl.current = null;
       }
       if (mounted.current) setView(next);
@@ -258,7 +258,8 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           const result = await uploadAzureBlob(cloud, blob, name, {
             folder: 'backups',
             signal,
-            onProgress: ({ uploaded, total }) => show(total ? uploaded / total : null),
+            onProgress: ({ uploaded, total }) => show(total ? uploaded / total : null, 'Uploading to Azure…'),
+            onRetry: () => show(null, 'Connection dropped. Reconnecting…'),
           });
           where = `${cloud.account}/${cloud.container}/${result.blobName}`;
           uploaded = true;

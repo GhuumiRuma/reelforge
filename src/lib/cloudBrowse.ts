@@ -140,8 +140,10 @@ export function explainCloudError(error: unknown): CloudProblem {
   switch ((error as { code?: unknown } | null)?.code) {
     case 'no-list-permission': return { title: 'Add the List permission', message, fix: 'connection' };
     case 'denied': return { title: 'Azure refused access', message, fix: 'connection' };
+    case 'signed-out': return { title: 'Sign in again', message, fix: 'connection' };
     case 'not-found': return { title: 'Container not found', message, fix: 'connection' };
     case 'cors': return { title: 'The browser blocked Azure', message, fix: 'retry' };
+    case 'network': return { title: 'Can\u2019t reach Azure', message, fix: 'retry' };
     case 'unavailable': return { title: 'Azure is busy', message, fix: 'retry' };
     default: return { title: 'Could not load files', message, fix: 'retry' };
   }

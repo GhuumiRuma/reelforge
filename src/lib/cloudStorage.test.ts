@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { microsoftStorageHeaders, signInMicrosoft, signOutMicrosoft } from './azureIdentity';
+import {
+  keepMicrosoftSignIn,
+  microsoftStorageHeaders,
+  restoreMicrosoftSession,
+  signInMicrosoft,
+  signOutMicrosoft,
+  supportsMicrosoftStorage,
+  type MicrosoftSession,
+} from './azureIdentity';
 import {
   CLOUD_STORAGE_KEY,
   CloudStorageError,
@@ -14,19 +22,24 @@ import {
   parseMicrosoftStorage,
   readCloudConnection,
   readMicrosoftStorageSettings,
+  restoreCloudConnection,
   saveCloudConnection,
   signedBlobUrl,
   testCloudConnection,
   uploadAzureBlob,
   type AzureMicrosoftConnection,
   type DownloadProgress,
+  type UploadRetry,
 } from './cloudStorage';
-import { nativeFetch } from './native';
+import { nativeFetch, nativePut } from './native';
 
 vi.mock('./azureIdentity', () => ({
   signInMicrosoft: vi.fn(async () => {}),
   signOutMicrosoft: vi.fn(async () => {}),
   microsoftStorageHeaders: vi.fn(async () => ({ Authorization: 'Bearer test-access-token' })),
+  keepMicrosoftSignIn: vi.fn(async () => false),
+  restoreMicrosoftSession: vi.fn(async () => null),
+  supportsMicrosoftStorage: vi.fn(() => false),
 }));
 vi.mock('./native', () => ({
   nativeFetch: vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 200 })),
@@ -62,6 +75,9 @@ const MICROSOFT = {
   clientId: '22222222-2222-4222-8222-222222222222',
   containerUrl: 'https://reelforge.blob.core.windows.net/backups',
 };
+const SESSION_ONLY = { rememberDetails: false, staySignedIn: false };
+const DETAILS_ONLY = { rememberDetails: true, staySignedIn: false };
+const STAY_SIGNED_IN = { rememberDetails: true, staySignedIn: true };
 
 describe('Microsoft storage connections', () => {
   it.each([
@@ -69,24 +85,31 @@ describe('Microsoft storage connections', () => {
     [{ ...MICROSOFT, clientId: 'not-an-application-id' }, /application \(client\) ID/i],
     [{ ...MICROSOFT, containerUrl: 'https://example.com/backups' }, /supported Azure/i],
     [{ ...MICROSOFT, containerUrl: MICROSOFT.containerUrl.replace('windows.net', 'usgovcloudapi.net') }, /public-cloud/i],
+    [{ ...MICROSOFT, tenantId: 'contoso' }, /Leave it empty/i],
   ])('rejects invalid sign-in settings', (settings, message) => {
     expect(() => parseMicrosoftStorage(settings)).toThrow(message);
   });
 
   it('remembers only setup details and keeps the active connection in memory', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
-    const connection = await connectMicrosoftStorage(MICROSOFT, true);
+    const connection = await connectMicrosoftStorage(MICROSOFT, DETAILS_ONLY);
 
     expect(signInMicrosoft).toHaveBeenCalledWith(expect.objectContaining(MICROSOFT), undefined);
     expect(readCloudConnection()).toBe(connection);
-    expect(readMicrosoftStorageSettings()).toEqual(MICROSOFT);
+    expect(readMicrosoftStorageSettings()).toEqual({ ...MICROSOFT, staySignedIn: false });
     expect(localStorage.getItem(CLOUD_STORAGE_KEY)).toBeNull();
-    expect(JSON.parse(localStorage.getItem('rf-microsoft-storage-settings')!)).toEqual(MICROSOFT);
+    expect(JSON.parse(localStorage.getItem('rf-microsoft-storage-settings')!)).toEqual({ ...MICROSOFT, staySignedIn: false });
+    expect(keepMicrosoftSignIn).not.toHaveBeenCalled();
 
     await disconnectCloudStorage();
     expect(signOutMicrosoft).toHaveBeenCalled();
     expect(readCloudConnection()).toBeNull();
-    expect(readMicrosoftStorageSettings()).toEqual(MICROSOFT);
+    expect(readMicrosoftStorageSettings()).toEqual({ ...MICROSOFT, staySignedIn: false });
+  });
+
+  it('treats details saved before staying signed in existed as a choice not to', () => {
+    localStorage.setItem('rf-microsoft-storage-settings', JSON.stringify(MICROSOFT));
+    expect(readMicrosoftStorageSettings()).toEqual({ ...MICROSOFT, staySignedIn: false });
   });
 
   it('gets fresh authorization for verification, each block and the commit', async () => {
@@ -95,7 +118,7 @@ describe('Microsoft storage connections', () => {
     }
     const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', fetch);
-    const connection = await connectMicrosoftStorage(MICROSOFT, false);
+    const connection = await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY);
     await uploadAzureBlob(connection, new Blob([new Uint8Array(4 * 1024 * 1024)]), 'clip.mp4');
 
     expect(microsoftStorageHeaders).toHaveBeenCalledTimes(4);
@@ -111,14 +134,13 @@ describe('Microsoft storage connections', () => {
   it('authorizes native Android verification, binary blocks and the final commit', async () => {
     vi.stubGlobal('window', { ...window, Capacitor: { isNativePlatform: () => true } });
     const { nativeFetch, nativePut } = await import('./native');
-    const connection = await connectMicrosoftStorage(MICROSOFT, false);
+    const connection = await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY);
     const blob = new Blob(['video bytes'], { type: 'video/mp4' });
     await uploadAzureBlob(connection, blob, 'clip.mp4');
 
     expect(nativeFetch).toHaveBeenCalledWith(
-      expect.any(URL), expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-access-token' }) }),
+      expect.any(URL), expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer test-access-token' }) }),
     );
-    expect(vi.mocked(nativeFetch).mock.calls[0][1]?.method).toBeUndefined();
     expect(nativePut).toHaveBeenCalledWith(
       expect.any(URL), expect.any(Blob), expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-access-token' }) }),
     );
@@ -129,7 +151,7 @@ describe('Microsoft storage connections', () => {
 
   it('clears native tokens and does not connect when storage denies the signed-in user', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 403 })));
-    await expect(connectMicrosoftStorage(MICROSOFT, true)).rejects.toThrow(/signed-in user or group has Storage Blob Data Contributor/i);
+    await expect(connectMicrosoftStorage(MICROSOFT, STAY_SIGNED_IN)).rejects.toThrow(/signed-in user or group has Storage Blob Data Contributor/i);
     expect(signOutMicrosoft).toHaveBeenCalled();
     expect(readCloudConnection()).toBeNull();
     expect(readMicrosoftStorageSettings()).toBeNull();
@@ -150,9 +172,104 @@ describe('Microsoft storage connections', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
 
-    await expect(connectMicrosoftStorage(MICROSOFT, false, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(connectMicrosoftStorage(MICROSOFT, SESSION_ONLY, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(signOutMicrosoft).toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
+    expect(readCloudConnection()).toBeNull();
+  });
+
+  it('clears a kept sign-in if cancelled while Android saves it', async () => {
+    const controller = new AbortController();
+    let finishKeeping!: (kept: boolean) => void;
+    vi.mocked(keepMicrosoftSignIn).mockReturnValueOnce(new Promise((resolve) => { finishKeeping = resolve; }));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+
+    const connecting = connectMicrosoftStorage(MICROSOFT, STAY_SIGNED_IN, controller.signal);
+    await vi.waitFor(() => expect(keepMicrosoftSignIn).toHaveBeenCalledOnce());
+    controller.abort();
+    finishKeeping(true);
+
+    await expect(connecting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signOutMicrosoft).toHaveBeenCalled();
+    expect(readCloudConnection()).toBeNull();
+  });
+
+  it('finds the directory (tenant) from Azure\u2019s sign-in challenge when it is left empty', async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Headers(init?.headers).has('authorization')
+      ? new Response(null, { status: 200 })
+      : new Response('<Error><Code>NoAuthenticationInformation</Code></Error>', {
+        status: 401,
+        headers: { 'www-authenticate': `Bearer authorization_uri=https://login.microsoftonline.com/${MICROSOFT.tenantId}/oauth2/authorize resource_id=https://storage.azure.com` },
+      }));
+    vi.stubGlobal('fetch', fetch);
+
+    const connection = await connectMicrosoftStorage({ ...MICROSOFT, tenantId: ' ' }, DETAILS_ONLY);
+
+    expect(new URL(String(fetch.mock.calls[0][0])).search).toBe('?restype=container');
+    expect(signInMicrosoft).toHaveBeenCalledWith(expect.objectContaining({ tenantId: MICROSOFT.tenantId }), undefined);
+    expect(connection.tenantId).toBe(MICROSOFT.tenantId);
+    // Saved as typed, so a container in another directory is looked up again next time.
+    expect(readMicrosoftStorageSettings()).toEqual({ ...MICROSOFT, tenantId: '', staySignedIn: false });
+  });
+
+  it('explains when Azure doesn\u2019t name the directory, without opening sign-in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+    await expect(connectMicrosoftStorage({ ...MICROSOFT, tenantId: '' }, SESSION_ONLY)).rejects.toThrow(/Directory \(tenant\) ID under Advanced/);
+    expect(signInMicrosoft).not.toHaveBeenCalled();
+  });
+
+  it('reports a storage firewall before opening sign-in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 403, headers: { 'x-ms-error-code': 'AuthorizationFailure' } })));
+    await expect(connectMicrosoftStorage({ ...MICROSOFT, tenantId: '' }, SESSION_ONLY)).rejects.toMatchObject({
+      code: 'denied',
+      message: expect.stringMatching(/Networking/),
+    });
+    expect(signInMicrosoft).not.toHaveBeenCalled();
+  });
+
+  it('keeps the sign-in on the phone only when asked to, and remembers that choice', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+    vi.mocked(keepMicrosoftSignIn).mockResolvedValueOnce(true);
+    expect(await connectMicrosoftStorage(MICROSOFT, STAY_SIGNED_IN)).toMatchObject({ remembered: true });
+    expect(readMicrosoftStorageSettings()).toEqual({ ...MICROSOFT, staySignedIn: true });
+
+    await disconnectCloudStorage();
+    expect(await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY)).toMatchObject({ remembered: false });
+    expect(keepMicrosoftSignIn).toHaveBeenCalledOnce();
+  });
+
+  it('brings back a sign-in Android kept', async () => {
+    vi.mocked(supportsMicrosoftStorage).mockReturnValueOnce(true);
+    vi.mocked(restoreMicrosoftSession).mockResolvedValueOnce({ ...MICROSOFT, kept: true });
+
+    const restored = await restoreCloudConnection();
+
+    expect(restored).toMatchObject({ auth: 'microsoft', account: 'reelforge', container: 'backups', tenantId: MICROSOFT.tenantId, remembered: true });
+    expect(readCloudConnection()).toBe(restored);
+  });
+
+  it('doesn\u2019t let a slow restore bring back a sign-in that was disconnected meanwhile', async () => {
+    vi.mocked(supportsMicrosoftStorage).mockReturnValueOnce(true);
+    let finish!: (session: MicrosoftSession) => void;
+    vi.mocked(restoreMicrosoftSession).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+
+    const restoring = restoreCloudConnection();
+    await disconnectCloudStorage();
+    finish({ ...MICROSOFT, kept: true });
+
+    expect(await restoring).toBeNull();
+    expect(readCloudConnection()).toBeNull();
+  });
+
+  it('drops the connection when Android says the Microsoft sign-in has ended', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 201 })));
+    const connection = await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY);
+    vi.mocked(microsoftStorageHeaders).mockRejectedValueOnce(Object.assign(new Error('ended'), { code: 'SIGNED_OUT' }));
+
+    await expect(uploadAzureBlob(connection, new Blob(['clip']), 'clip.mp4')).rejects.toMatchObject({
+      code: 'signed-out',
+      message: expect.stringMatching(/Sign in again/),
+    });
     expect(readCloudConnection()).toBeNull();
   });
 });
@@ -205,6 +322,18 @@ describe('Azure container connections', () => {
     expect(readCloudConnection()).toBeNull();
   });
 
+  it('uses a saved SAS instead of a Microsoft connection restored first', async () => {
+    vi.mocked(supportsMicrosoftStorage).mockReturnValueOnce(true);
+    vi.mocked(restoreMicrosoftSession).mockResolvedValueOnce({ ...MICROSOFT, kept: true });
+    const restored = await restoreCloudConnection();
+    expect(restored?.auth).toBe('microsoft');
+
+    const saved = saveCloudConnection(parseAzureContainerUrl(SAS), false);
+
+    expect(readCloudConnection()).toEqual(saved);
+    expect(readCloudConnection()?.auth).not.toBe('microsoft');
+  });
+
   it('discards an expired remembered connection', () => {
     const sessionStorage = new MemoryStorage();
     const localStorage = new MemoryStorage();
@@ -234,7 +363,7 @@ describe('Azure requests', () => {
     expect(url.pathname).toBe('/backups/reelforge/.connection-check');
     expect(url.searchParams.get('restype')).toBeNull();
     expect(url.searchParams.get('sig')).toBe('fake-signature');
-    expect(init?.method ?? 'GET').toBe('GET');
+    expect(init).toMatchObject({ method: 'GET' });
   });
 
   it('accepts a missing check blob as proof the SAS can read', async () => {
@@ -248,7 +377,7 @@ describe('Azure requests', () => {
     ['header', () => new Response(null, { status: 404, headers: { 'x-ms-error-code': 'ContainerNotFound' } })],
   ])('reports a missing container from the error %s', async (_, response) => {
     vi.stubGlobal('fetch', vi.fn(async () => response()));
-    await expect(testCloudConnection(parseAzureContainerUrl(SAS))).rejects.toThrow(/could not find this container/i);
+    await expect(testCloudConnection(parseAzureContainerUrl(SAS))).rejects.toThrow(/no container named/i);
   });
 
   it('turns a rejected SAS into an actionable error', async () => {
@@ -384,7 +513,7 @@ describe('Azure file listing', () => {
 
   it('sends the signed-in user\u2019s token instead of a SAS', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
-    const connection = await connectMicrosoftStorage(MICROSOFT, false);
+    const connection = await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY);
     const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(listXml(''), { status: 200 }));
     vi.stubGlobal('fetch', fetch);
 
@@ -600,7 +729,7 @@ describe('Azure downloads', () => {
 
     it('sends the signed-in user\u2019s token with every range', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
-      const connection = await connectMicrosoftStorage(MICROSOFT, false);
+      const connection = await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY);
       native();
       vi.mocked(nativeFetch).mockImplementation(async () => new Response(new Uint8Array(2), { status: 206, headers: { 'content-range': 'bytes 0-1/2' } }));
       await downloadAzureBlob(connection, 'a.bin', { size: 2 });
@@ -609,5 +738,158 @@ describe('Azure downloads', () => {
         Range: 'bytes=0-1',
       });
     });
+  });
+});
+
+describe('Azure refusals', () => {
+  afterEach(() => vi.mocked(nativeFetch).mockReset());
+
+  it.each([
+    [
+      'Shared Key turned off, named only in the body',
+      () => new Response('<?xml version="1.0"?><Error><Code>KeyBasedAuthenticationNotPermitted</Code><Message>Key based authentication is not permitted on this storage account.</Message></Error>', { status: 403 }),
+      'denied',
+      /Shared Key access turned off/,
+    ],
+    ['a storage firewall', () => new Response(null, { status: 403, headers: { 'x-ms-error-code': 'AuthorizationFailure' } }), 'denied', /Networking/],
+    ['a missing container', () => new Response(null, { status: 404, headers: { 'x-ms-error-code': 'ContainerNotFound' } }), 'not-found', /no container named \u201cbackups\u201d/],
+    ['a damaged SAS', () => new Response(null, { status: 403, headers: { 'x-ms-error-code': 'AuthenticationFailed' } }), 'denied', /paste the whole URL/],
+  ] as const)('explains %s when connecting', async (_, response, code, message) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response()));
+    await expect(testCloudConnection(parseAzureContainerUrl(SAS))).rejects.toMatchObject({ code, message: expect.stringMatching(message) });
+  });
+
+  it('points a Microsoft sign-in from another directory at the tenant ID', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401, headers: { 'x-ms-error-code': 'InvalidAuthenticationInfo' } })));
+    await expect(testCloudConnection(signedIn())).rejects.toThrow(/Directory \(tenant\) ID empty/);
+  });
+
+  it('names a storage account Android can\u2019t find', async () => {
+    vi.stubGlobal('window', { ...window, Capacitor: { isNativePlatform: () => true } });
+    vi.mocked(nativeFetch).mockRejectedValueOnce(Object.assign(new Error('Unable to resolve host'), { code: 'UnknownHostException' }));
+    await expect(testCloudConnection(parseAzureContainerUrl(SAS))).rejects.toThrow(/couldn\u2019t find reelforge\.blob\.core\.windows\.net/);
+  });
+});
+
+describe('Azure upload retries', () => {
+  const native = () => vi.stubGlobal('window', { ...window, Capacitor: { isNativePlatform: () => true } });
+  const dropped = () => Object.assign(new Error('Software caused connection abort'), { code: 'SocketException' });
+  const created = async () => new Response(null, { status: 201 });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.mocked(nativePut).mockReset();
+    vi.mocked(nativeFetch).mockReset();
+  });
+
+  it('sends a dropped block again and finishes the upload', async () => {
+    native();
+    vi.mocked(nativePut).mockRejectedValueOnce(dropped()).mockImplementation(created);
+    vi.mocked(nativeFetch).mockImplementation(created);
+    const retries: UploadRetry[] = [];
+
+    const upload = uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob([new Uint8Array(4 * 1024 * 1024)]), 'clip.mp4', {
+      onRetry: (retry) => retries.push(retry),
+    });
+    await vi.runAllTimersAsync();
+
+    await expect(upload).resolves.toMatchObject({ size: 4 * 1024 * 1024 });
+    const blocks = vi.mocked(nativePut).mock.calls.map(([url]) => new URL(String(url)).searchParams.get('blockid'));
+    expect(blocks).toEqual([btoa('00000000'), btoa('00000000'), btoa('00000001')]);
+    expect(retries).toEqual([expect.objectContaining({ attempt: 1, error: expect.objectContaining({ code: 'network' }) })]);
+    const [commitUrl, commit] = vi.mocked(nativeFetch).mock.calls.at(-1)!;
+    expect(String(commitUrl)).toContain('comp=blocklist');
+    expect(String(commit?.body).match(/<Latest>/g)).toHaveLength(2);
+  });
+
+  it('gives up when the connection stays down', async () => {
+    native();
+    vi.mocked(nativePut).mockImplementation(async () => { throw dropped(); });
+    const retries: UploadRetry[] = [];
+
+    const upload = uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob(['clip']), 'clip.mp4', { onRetry: (retry) => retries.push(retry) });
+    const failed = expect(upload).rejects.toMatchObject({ code: 'network', message: expect.stringMatching(/dropped/) });
+    await vi.runAllTimersAsync();
+
+    await failed;
+    expect(retries.map(({ attempt }) => attempt)).toEqual([1, 2, 3, 4, 5]);
+    expect(nativePut).toHaveBeenCalledTimes(6);
+  });
+
+  it('waits out a busy server before committing again', async () => {
+    let commits = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes('comp=blocklist') && commits++ === 0 ? new Response(null, { status: 503 }) : new Response(null, { status: 201 })));
+    const retries: UploadRetry[] = [];
+
+    const upload = uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob(['clip']), 'clip.mp4', { onRetry: (retry) => retries.push(retry) });
+    await vi.runAllTimersAsync();
+
+    await expect(upload).resolves.toMatchObject({ size: 4 });
+    expect(commits).toBe(2);
+    expect(retries).toEqual([expect.objectContaining({ error: expect.objectContaining({ code: 'unavailable' }) })]);
+  });
+
+  it('tries again when Microsoft can\u2019t be reached to renew access', async () => {
+    vi.stubGlobal('fetch', vi.fn(created));
+    vi.mocked(microsoftStorageHeaders).mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'NETWORK' }));
+    const onRetry = vi.fn();
+
+    const upload = uploadAzureBlob(signedIn(), new Blob(['clip']), 'clip.mp4', { onRetry });
+    await vi.runAllTimersAsync();
+
+    await expect(upload).resolves.toMatchObject({ size: 4 });
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('doesn\u2019t repeat a request Azure refused', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 403 }));
+    vi.stubGlobal('fetch', fetch);
+    const onRetry = vi.fn();
+
+    await expect(uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob(['clip']), 'clip.mp4', { onRetry })).rejects.toMatchObject({ code: 'denied' });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
+  it('stops at once when cancelled while waiting to retry', async () => {
+    native();
+    vi.mocked(nativePut).mockImplementation(async () => { throw dropped(); });
+    const controller = new AbortController();
+
+    await expect(uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob(['clip']), 'clip.mp4', {
+      signal: controller.signal,
+      onRetry: () => controller.abort(),
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(nativePut).toHaveBeenCalledOnce();
+  });
+
+  it('treats a browser failure after a block went through as a dropped connection, not CORS', async () => {
+    vi.stubGlobal('window', { ...window, location: { origin: 'https://app.example' } });
+    let blocks = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('comp=block&') && ++blocks === 2) throw new TypeError('Failed to fetch');
+      return new Response(null, { status: 201 });
+    }));
+    const onRetry = vi.fn();
+
+    const upload = uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob([new Uint8Array(4 * 1024 * 1024)]), 'clip.mp4', { onRetry });
+    await vi.runAllTimersAsync();
+
+    await expect(upload).resolves.toBeDefined();
+    expect(onRetry).toHaveBeenCalledWith(expect.objectContaining({ error: expect.objectContaining({ code: 'network' }) }));
+  });
+
+  it('reports CORS when a browser can\u2019t send the first block', async () => {
+    vi.stubGlobal('window', { ...window, location: { origin: 'https://app.example' } });
+    const fetch = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob(['clip']), 'clip.mp4')).rejects.toMatchObject({ code: 'cors' });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 });
