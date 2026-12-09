@@ -195,6 +195,11 @@ same `Compositor` the editor uses, onto a 720 × 1280 canvas, and records that
 canvas, so a take is exactly what the preview showed. Effects are baked into the
 file; nothing is re-applied later.
 
+Opening or flipping the camera requests an uncropped native feed (`resizeMode:
+none`, with no portrait aspect-ratio constraint) and resets supported lens zoom
+to its minimum, even when the device omits the current zoom setting. Portrait
+framing happens in the compositor, not in the capture request.
+
 Per animation frame (capped near 30 fps):
 
 1. The screen keeps its `LiveState` (look and strength, green-screen settings,
@@ -205,8 +210,10 @@ Per animation frame (capped near 30 fps):
    cutout only), the look's grade values, the backdrop, the frame overlay and a
    per-item texture lookup.
 3. `buildLiveFrame` (`live/scene.ts`, pure) turns them into a `FrameSpec`. The
-   camera covers the frame (`coverSize`), mirrored through its UVs and graded by
-   `fxFromPreset`. In **Green screen** mode the picture carries a `chroma` key;
+   camera defaults to **Full view** (`cameraSize`), keeping the whole feed visible
+   with blurred fill behind any open edges. **Fill frame** deliberately crops it;
+   digital zoom applies to either framing mode. The picture is mirrored through
+   its UVs and graded by `fxFromPreset`. In **Green screen** mode it carries a `chroma` key;
    in **Auto cutout** mode it carries a `cutout` matte with a feather. A color
    or painted backdrop is a layer under the picture; "Blur my room" (Auto
    cutout only) is instead the compositor's blurred page background, made from a

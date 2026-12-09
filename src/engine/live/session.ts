@@ -100,10 +100,11 @@ const MIC_TROUBLE = new Set(['NotFoundError', 'DevicesNotFoundError', 'NotReadab
 
 const errorName = (error: unknown) => (error as { name?: string } | null)?.name ?? '';
 
-const cameraConstraints = (extra: MediaTrackConstraints = {}): MediaTrackConstraints => ({
+const cameraConstraints = (extra: MediaTrackConstraints = {}): MediaTrackConstraints & { resizeMode: ConstrainDOMString } => ({
   width: { ideal: OUTPUT_W },
   height: { ideal: OUTPUT_H },
-  aspectRatio: { ideal: OUTPUT_W / OUTPUT_H },
+  // Let the compositor frame the native picture instead of cropping the lens feed to portrait first.
+  resizeMode: { ideal: 'none' },
   frameRate: { ideal: 30 },
   ...extra,
 });
@@ -591,7 +592,9 @@ export class LiveSession {
   /** Phones sometimes reopen a front camera at a saved lens zoom; start each view at its widest supported setting. */
   private async openWide(track: MediaStreamTrack): Promise<void> {
     const zoom = this.cameraOptionsFor(track).find((option) => option.key === 'zoom');
-    if (!zoom || zoom.kind !== 'range' || Math.abs(zoom.value - zoom.min) < zoom.step / 2) return;
+    if (!zoom || zoom.kind !== 'range') return;
+    const current = (track.getSettings() as MediaTrackSettings & { zoom?: number }).zoom;
+    if (typeof current === 'number' && Number.isFinite(current) && Math.abs(current - zoom.min) < zoom.step / 2) return;
     try {
       const constraint: MediaTrackConstraintSet = {};
       Object.assign(constraint, { zoom: zoom.min });
