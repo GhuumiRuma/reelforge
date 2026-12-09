@@ -15,6 +15,7 @@ import {
   type BackupProblem,
   type BackupStore,
 } from './backup';
+import { CLOUD_STORAGE_KEY } from './cloudStorage';
 import type { ClipRecord } from './db';
 import { audioItem, imageItem, newProject, textItem, videoItem } from './defaults';
 
@@ -200,6 +201,14 @@ describe('writing a backup', () => {
     expect(opened.index.clips).toEqual([]);
   });
 
+  it('keeps a saved clip’s background removal choice', async () => {
+    const s = seeded();
+    const removal = { mode: 'subject' as const, color: '#00ff00', similarity: 0.4, smoothness: 0.08, feather: 0.2 };
+    s.clips.get('c1')!.meta.backgroundRemoval = removal;
+    const opened = await openBackup((await backUp(s)).blob);
+    expect(opened.index.clips.find((clip) => clip.meta.id === 'c1')?.meta.backgroundRemoval).toEqual(removal);
+  });
+
   it('counts files a project uses that are no longer on the phone', async () => {
     const s = seeded();
     s.media.delete('m3');
@@ -211,6 +220,8 @@ describe('writing a backup', () => {
     const s = seeded();
     s.settings.set('rf-install-hint', '1');
     s.settings.set('something-else', 'x');
+    s.settings.set(CLOUD_STORAGE_KEY, 'sensitive-sas-url');
+    s.settings.set('rf-microsoft-storage-settings', '{"tenantId":"tenant","clientId":"client","containerUrl":"https://example.com/container"}');
     const opened = await openBackup((await backUp(s)).blob);
     expect(Object.keys(opened.index.settings).sort()).toEqual(['rf-export', 'rf-theme']);
   });

@@ -1,3 +1,12 @@
+/**
+ * Persisted domain model shared by the editor, rendering engines, library and backups.
+ *
+ * Times are seconds unless a field says otherwise. Geometry is expressed in
+ * canvas-relative units where possible so project state stays independent of the
+ * current preview, device pixel ratio and export resolution. The `version` field
+ * makes the persisted schema explicit without embedding migrations into media or
+ * track item references.
+ */
 export type Aspect = '9:16' | '16:9' | '1:1' | '4:5' | '3:4' | '4:3' | '21:9';
 
 export const ASPECTS: { id: Aspect; hint: string; w: number; h: number }[] = [
@@ -86,6 +95,16 @@ export interface Anim {
 export type Motion = 'none' | 'zoomIn' | 'zoomOut' | 'panLeft' | 'panRight' | 'panUp' | 'panDown';
 export type BlendMode = 'normal' | 'screen' | 'multiply' | 'add';
 export type MaskShape = 'none' | 'circle' | 'rounded';
+export type BackgroundRemovalMode = 'off' | 'color' | 'subject';
+
+export interface BackgroundRemoval {
+  mode: BackgroundRemovalMode;
+  color: string;
+  similarity: number;
+  smoothness: number;
+  /** Softness around the automatic subject matte, 0..0.49. */
+  feather: number;
+}
 
 export interface Crop {
   /** fractions of the source cut away from each side */
@@ -111,6 +130,9 @@ export interface Visual {
   keyframes: Keyframe[];
   blend: BlendMode;
   mask: { shape: MaskShape; radius: number; feather: number };
+  /** Optional for projects saved before background removal gained automatic cutouts. */
+  backgroundRemoval?: BackgroundRemoval;
+  /** Legacy color-key field retained for older projects and backups. */
   chroma: { enabled: boolean; color: string; similarity: number; smoothness: number };
 }
 
@@ -251,10 +273,15 @@ export interface Project {
   audios: AudioItem[];
 }
 
+/** Narrows any timeline item to the union that participates in visual compositing. */
 export function isVisual(item: Item): item is VisualItem {
   return item.type !== 'audio';
 }
 
+/**
+ * Narrows a timeline item to the kinds whose `in` point is measured on a time-based
+ * source; this is used when media time must be separated from timeline time.
+ */
 export function isTimedMedia(item: Item): item is VideoItem | AudioItem {
   return item.type === 'video' || item.type === 'audio';
 }
@@ -280,6 +307,8 @@ export interface ClipMeta {
   youtubeId?: string;
   /** TikTok or Instagram post link when it came from one */
   sourceUrl?: string;
+  /** Reapplies a background-removal choice when the saved clip enters an editor project. */
+  backgroundRemoval?: BackgroundRemoval;
   /** seconds into the source */
   start: number;
   end: number;

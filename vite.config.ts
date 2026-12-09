@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { defineConfig, type Plugin } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, normalizePath, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
@@ -9,13 +10,59 @@ const BASE = process.env.CAPACITOR_BUILD ? '/' : '/reelforge/';
 // Which commit this build is made from. The app compares it with the one it last ran as, to notice an update.
 const BUILD_ID = (process.env.GITHUB_SHA ?? '').slice(0, 12) || 'dev';
 
+// The Experimental features section (src/experimental) goes only into ReelForge Experimental, built with
+// `--mode experimental`. Every other build, the public website and APK included, gets src/experimental/off.ts for
+// `@experimental`, and experimentalOnly() stops it if any other file from that folder would still end up in it.
+export const EXPERIMENTAL_MODE = 'experimental';
+
+/**
+ * Prevents unreleased code from entering an ordinary production bundle.
+ *
+ * The plugin runs only for non-experimental builds. It allows the stable `off.ts`
+ * adapter, but errors during Vite's load phase for every other module below
+ * `src/experimental/`, failing the build before an accidental transitive import
+ * can be shipped.
+ */
+export function experimentalOnly(): Plugin {
+  let section = '';
+  return {
+    name: 'rf-experimental-only',
+    apply: (_, { command, mode }) => command === 'build' && mode !== EXPERIMENTAL_MODE,
+    /** Captures Vite's normalized project root before modules are loaded. */
+    configResolved(config) {
+      section = `${normalizePath(config.root)}/src/experimental/`;
+    },
+    /**
+     * Inspects every resolved experimental-path import and rejects unstable
+     * modules in stable builds while allowing the contract-compatible adapter.
+     */
+    load(id) {
+      const file = normalizePath(id.split('?')[0]);
+      if (file.startsWith(section) && file !== `${section}off.ts`) {
+        this.error(
+          `src/experimental/${file.slice(section.length)} is experimental, so only the experimental build (--mode experimental) may include it. The rest of the app reaches that section only through '@experimental'.`,
+        );
+      }
+      return null;
+    },
+  };
+}
+
 // The license and its third-party notices live once, at the repository root, and ship with every build:
 // the website serves them next to index.html and the Android app carries them in its assets.
 const LEGAL_FILES = ['LICENSE', 'THIRD_PARTY_NOTICES.md'];
 
+/**
+ * Copies repository-root legal notices into every distribution.
+ *
+ * Emitting the files through Rollup keeps one source of truth and ensures the
+ * PWA, native assets copied by Capacitor and the website all receive identical
+ * license text.
+ */
 function legalFiles(): Plugin {
   return {
     name: 'rf-legal-files',
+    /** Emits root legal documents as literal bundle assets. */
     generateBundle() {
       for (const fileName of LEGAL_FILES) {
         this.emitFile({ type: 'asset', fileName, source: readFileSync(new URL(`./${fileName}`, import.meta.url), 'utf8') });
@@ -24,12 +71,21 @@ function legalFiles(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: BASE,
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
+  resolve: {
+    alias: [
+      {
+        find: /^@experimental$/,
+        replacement: fileURLToPath(new URL(`./src/experimental/${mode === EXPERIMENTAL_MODE ? 'index' : 'off'}.ts`, import.meta.url)),
+      },
+    ],
+  },
   plugins: [
     react(),
     legalFiles(),
+    experimentalOnly(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: null,
@@ -39,7 +95,7 @@ export default defineConfig({
         name: 'ReelForge – Video Editor',
         short_name: 'ReelForge',
         description:
-          'Edit videos on your phone: trim, split, auto-captions, text, music, voiceover, transitions, filters, green screen and HD export.',
+          'Edit videos on your phone: trim, split, auto-captions, text, music, voiceover, transitions, filters, background removal and HD export.',
         lang: 'en',
         theme_color: '#0b0b0f',
         background_color: '#0b0b0f',
@@ -57,8 +113,8 @@ export default defineConfig({
       workbox: {
         // Icons are added by includeAssets and the manifest, so they aren't globbed again here.
         globPatterns: ['**/*.{js,css,html}', 'assets/*-latin-[0-9]*-*.woff2'],
-        // The speech-recognition runtime is large and optional: cache it the first time captions are used.
-        globIgnores: ['**/captions.worker*', '**/*.wasm'],
+        // The on-device AI runtimes are large and optional: cache them when captions or cutouts are used.
+        globIgnores: ['**/captions.worker*', '**/background.worker*', '**/*.wasm'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         // The legal files are plain files next to index.html, not app screens, so they open as themselves.
@@ -74,6 +130,11 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: { cacheName: 'rf-captions', expiration: { maxEntries: 8 } },
           },
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/assets/background.worker'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'rf-background', expiration: { maxEntries: 8 } },
+          },
         ],
       },
     }),
@@ -83,4 +144,4 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 6000,
   },
-});
+}));

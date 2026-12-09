@@ -1,7 +1,27 @@
+/**
+ * IndexedDB persistence facade for ReelForge's projects, source media, derived media caches, and
+ * clip library.
+ *
+ * Records stay local to the browser/app origin. Public helpers serialize complete projects and
+ * blobs without sharing database connections outside this module, and the schema upgrade keeps
+ * version 1 data readable as version 2 clip stores and version 3 conflict metadata are introduced.
+ */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../types';
 import { allItems } from './layout';
+import {
+  LIBRARY_CHANGED_EVENT,
+  compareLibraryVersions,
+  legacyLibraryVersion,
+  libraryRecordKey,
+  type LibraryChange,
+  type LibraryKind,
+  type LibraryVersion,
+  type LocalLibraryRecord,
+} from './librarySnapshot';
+import { isNativeApp } from './util';
 
+/** Cached timeline thumbnail strip, keyed by the source media ID. */
 export interface ThumbRecord {
   id: string;
   /** seconds between thumbnails */
@@ -9,6 +29,7 @@ export interface ThumbRecord {
   blobs: Blob[];
 }
 
+/** Cached normalized waveform samples, keyed by the source media ID. */
 export interface PeakRecord {
   id: string;
   /** peak values per second */
@@ -16,6 +37,7 @@ export interface PeakRecord {
   data: Uint8Array;
 }
 
+/** Exact object stores and key paths used by the versioned `reelforge` database. */
 interface RFSchema extends DBSchema {
   projects: { key: string; value: Project };
   media: { key: string; value: { asset: MediaAsset; blob: Blob } };
@@ -23,8 +45,10 @@ interface RFSchema extends DBSchema {
   peaks: { key: string; value: PeakRecord };
   clips: { key: string; value: ClipRecord };
   folders: { key: string; value: ClipFolder };
+  libraryChanges: { key: string; value: LibraryChange };
 }
 
+/** A complete saved clip: immutable bytes plus editable library metadata and optional video poster. */
 export interface ClipRecord {
   meta: ClipMeta;
   blob: Blob;
@@ -32,10 +56,99 @@ export interface ClipRecord {
   poster: Blob | null;
 }
 
+/** Shared lazy-open promise, preventing concurrent callers from opening duplicate connections. */
 let dbp: Promise<IDBPDatabase<RFSchema>> | null = null;
+const LIBRARY_REVISION_KEY = 'rf-library-revision';
+const LIBRARY_CLOCK_KEY = 'rf-library-clock';
+const LIBRARY_ACTOR_KEY = 'rf-library-actor';
+let memoryClock = 0;
+let memoryActor = '';
 
+function actor(): string {
+  if (memoryActor) return memoryActor;
+  try {
+    const saved = localStorage.getItem(LIBRARY_ACTOR_KEY);
+    if (saved) {
+      memoryActor = saved;
+      return saved;
+    }
+    const next = crypto.randomUUID();
+    localStorage.setItem(LIBRARY_ACTOR_KEY, next);
+    memoryActor = next;
+  } catch {
+    memoryActor = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+  return memoryActor;
+}
+
+export function currentLibraryActor(): string {
+  return actor();
+}
+
+function observeLibraryVersion(version: LibraryVersion): void {
+  memoryClock = Math.max(memoryClock, version.clock);
+  try {
+    const saved = Number(localStorage.getItem(LIBRARY_CLOCK_KEY) ?? '0');
+    localStorage.setItem(LIBRARY_CLOCK_KEY, String(Math.max(Number.isSafeInteger(saved) ? saved : 0, memoryClock)));
+  } catch {
+    // A process-local logical clock still keeps multiple writes in this install ordered.
+  }
+}
+
+function nextLibraryVersion(): LibraryVersion {
+  let saved = 0;
+  try {
+    const raw = Number(localStorage.getItem(LIBRARY_CLOCK_KEY) ?? '0');
+    saved = Number.isSafeInteger(raw) ? raw : 0;
+  } catch {
+    // Use the process-local clock when browser storage is unavailable.
+  }
+  const version = { clock: Math.max(Date.now() * 1000, memoryClock, saved) + 1, actor: actor() };
+  observeLibraryVersion(version);
+  return version;
+}
+
+function changeOf(kind: LibraryKind, id: string, deleted: boolean, version = nextLibraryVersion()): LibraryChange {
+  return { key: libraryRecordKey(kind, id), kind, id, version, deleted };
+}
+
+const legacyVersionOf = (kind: LibraryKind, value: Project | ClipRecord | ClipFolder | { asset: MediaAsset; blob: Blob }): LibraryVersion => {
+  if (kind === 'project') return legacyLibraryVersion((value as Project).updatedAt);
+  if (kind === 'clip') return legacyLibraryVersion((value as ClipRecord).meta.createdAt);
+  if (kind === 'media') return legacyLibraryVersion((value as { asset: MediaAsset }).asset.createdAt);
+  return legacyLibraryVersion((value as ClipFolder).createdAt);
+};
+
+/** Marks durable library changes so the native recovery mirror can avoid rewriting unchanged media. */
+export function markLibraryChanged(): void {
+  if (!isNativeApp()) return;
+  try {
+    const current = Number.parseInt(localStorage.getItem(LIBRARY_REVISION_KEY) ?? '0', 10);
+    localStorage.setItem(LIBRARY_REVISION_KEY, String(Number.isFinite(current) ? current + 1 : 1));
+  } catch {
+    // Browser storage is optional; startup still refreshes the native mirror when it cannot compare revisions.
+  }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(LIBRARY_CHANGED_EVENT));
+}
+
+/** Current in-app library revision, or null when local comparison storage is unavailable. */
+export function libraryRevision(): string | null {
+  try {
+    return localStorage.getItem(LIBRARY_REVISION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens the local `reelforge` database once and applies in-order schema upgrades.
+ *
+ * Version 1 establishes projects, media, thumbnails, and waveforms; version 2 adds clip and folder
+ * stores; version 3 adds per-record recovery versions/tombstones. Callers receive the same promise
+ * connection. IndexedDB/open errors reject and are left for the caller or backup UI to present.
+ */
 export function db(): Promise<IDBPDatabase<RFSchema>> {
-  dbp ??= openDB<RFSchema>('reelforge', 2, {
+  dbp ??= openDB<RFSchema>('reelforge', 3, {
     upgrade(d, oldVersion) {
       if (oldVersion < 1) {
         d.createObjectStore('projects', { keyPath: 'id' });
@@ -47,53 +160,83 @@ export function db(): Promise<IDBPDatabase<RFSchema>> {
         d.createObjectStore('clips', { keyPath: 'meta.id' });
         d.createObjectStore('folders', { keyPath: 'id' });
       }
+      if (oldVersion < 3) d.createObjectStore('libraryChanges', { keyPath: 'key' });
     },
   });
   return dbp;
 }
 
+/** Lists complete saved project documents, ordered by descending update time. */
 export async function listProjects(): Promise<Project[]> {
   const all = await (await db()).getAll('projects');
   return all.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/** Reads a project by stable ID; missing records resolve to `undefined`. */
 export async function getProject(id: string): Promise<Project | undefined> {
   return (await db()).get('projects', id);
 }
 
+/** Inserts or replaces a complete project document using its `id` key path. */
 export async function saveProject(p: Project): Promise<void> {
-  await (await db()).put('projects', p);
+  const d = await db();
+  const tx = d.transaction(['projects', 'libraryChanges'], 'readwrite');
+  await tx.objectStore('projects').put(p);
+  await tx.objectStore('libraryChanges').put(changeOf('project', p.id, false));
+  await tx.done;
+  markLibraryChanged();
 }
 
+/**
+ * Deletes a project and then garbage-collects unreferenced source-media records and their caches.
+ * Errors from either transaction reject to the caller.
+ */
 export async function deleteProject(id: string): Promise<void> {
-  await (await db()).delete('projects', id);
+  const d = await db();
+  const tx = d.transaction(['projects', 'libraryChanges'], 'readwrite');
+  await tx.objectStore('projects').delete(id);
+  await tx.objectStore('libraryChanges').put(changeOf('project', id, true));
+  await tx.done;
+  markLibraryChanged();
   await gcMedia();
 }
 
+/** Stores source bytes with a metadata snapshot under `asset.id`. */
 export async function putMedia(asset: MediaAsset, blob: Blob): Promise<void> {
-  await (await db()).put('media', { asset, blob }, asset.id);
+  const d = await db();
+  const tx = d.transaction(['media', 'libraryChanges'], 'readwrite');
+  await tx.objectStore('media').put({ asset, blob }, asset.id);
+  await tx.objectStore('libraryChanges').put(changeOf('media', asset.id, false));
+  await tx.done;
+  markLibraryChanged();
 }
 
+/** Reads source metadata and its blob, or `undefined` if the ID is no longer stored. */
 export async function getMedia(id: string): Promise<{ asset: MediaAsset; blob: Blob } | undefined> {
   return (await db()).get('media', id);
 }
 
+/** Checks media existence without transferring the source blob from IndexedDB. */
 export async function hasMedia(id: string): Promise<boolean> {
   return (await (await db()).getKey('media', id)) !== undefined;
 }
 
+/** Reads a previously generated thumbnail strip, if available. */
 export async function getThumbs(id: string): Promise<ThumbRecord | undefined> {
   return (await db()).get('thumbs', id);
 }
 
+/** Inserts or replaces the cached thumbnail strip for a media ID. */
 export async function putThumbs(rec: ThumbRecord): Promise<void> {
   await (await db()).put('thumbs', rec);
 }
 
+/** Reads cached normalized waveform data, if available. */
 export async function getPeaks(id: string): Promise<PeakRecord | undefined> {
   return (await db()).get('peaks', id);
 }
 
+/** Inserts or replaces the cached waveform for a media ID. */
 export async function putPeaks(rec: PeakRecord): Promise<void> {
   await (await db()).put('peaks', rec);
 }
@@ -102,6 +245,11 @@ export async function putPeaks(rec: PeakRecord): Promise<void> {
 // Clip library
 
 /** Every clip's details, without loading the files. */
+/**
+ * Reads every clip's editable metadata and poster by cursor.
+ *
+ * Clip blobs are intentionally omitted to keep library listing responsive and memory-bounded.
+ */
 export async function listClips(): Promise<{ meta: ClipMeta; poster: Blob | null }[]> {
   const d = await db();
   const out: { meta: ClipMeta; poster: Blob | null }[] = [];
@@ -118,48 +266,86 @@ export async function listClipIds(): Promise<string[]> {
   return (await db()).getAllKeys('clips');
 }
 
+/** Reads a complete clip record, including its potentially large source blob. */
 export async function getClip(id: string): Promise<ClipRecord | undefined> {
   return (await db()).get('clips', id);
 }
 
+/** Inserts or replaces a complete clip record, keyed by `meta.id`. */
 export async function putClip(rec: ClipRecord): Promise<void> {
-  await (await db()).put('clips', rec);
+  const d = await db();
+  const tx = d.transaction(['clips', 'libraryChanges'], 'readwrite');
+  await tx.objectStore('clips').put(rec);
+  await tx.objectStore('libraryChanges').put(changeOf('clip', rec.meta.id, false));
+  await tx.done;
+  markLibraryChanged();
 }
 
+/**
+ * Atomically patches one clip's metadata while preserving its blobs.
+ * The stored ID is forced to match `id`, and a missing record is a no-op.
+ */
 export async function updateClipMeta(id: string, patch: Partial<ClipMeta>): Promise<void> {
   const d = await db();
-  const tx = d.transaction('clips', 'readwrite');
-  const rec = await tx.store.get(id);
-  if (rec) await tx.store.put({ ...rec, meta: { ...rec.meta, ...patch, id } });
+  const tx = d.transaction(['clips', 'libraryChanges'], 'readwrite');
+  const clips = tx.objectStore('clips');
+  const rec = await clips.get(id);
+  if (rec) {
+    await clips.put({ ...rec, meta: { ...rec.meta, ...patch, id } });
+    await tx.objectStore('libraryChanges').put(changeOf('clip', id, false));
+  }
   await tx.done;
+  if (rec) markLibraryChanged();
 }
 
+/** Deletes a saved clip record without affecting source media used by projects. */
 export async function deleteClip(id: string): Promise<void> {
-  await (await db()).delete('clips', id);
+  const d = await db();
+  const tx = d.transaction(['clips', 'libraryChanges'], 'readwrite');
+  await tx.objectStore('clips').delete(id);
+  await tx.objectStore('libraryChanges').put(changeOf('clip', id, true));
+  await tx.done;
+  markLibraryChanged();
 }
 
+/** Lists all folders in locale-aware ascending name order. */
 export async function listFolders(): Promise<ClipFolder[]> {
   const all = await (await db()).getAll('folders');
   return all.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Inserts or replaces a clip folder, keyed by its ID. */
 export async function putFolder(f: ClipFolder): Promise<void> {
-  await (await db()).put('folders', f);
+  const d = await db();
+  const tx = d.transaction(['folders', 'libraryChanges'], 'readwrite');
+  await tx.objectStore('folders').put(f);
+  await tx.objectStore('libraryChanges').put(changeOf('folder', f.id, false));
+  await tx.done;
+  markLibraryChanged();
 }
 
 /** Deletes a folder; its clips stay in the library, unfiled. */
 export async function deleteFolder(id: string): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['folders', 'clips'], 'readwrite');
+  const tx = d.transaction(['folders', 'clips', 'libraryChanges'], 'readwrite');
   await tx.objectStore('folders').delete(id);
+  await tx.objectStore('libraryChanges').put(changeOf('folder', id, true));
   let cur = await tx.objectStore('clips').openCursor();
   while (cur) {
-    if (cur.value.meta.folderId === id) await cur.update({ ...cur.value, meta: { ...cur.value.meta, folderId: null } });
+    if (cur.value.meta.folderId === id) {
+      await cur.update({ ...cur.value, meta: { ...cur.value.meta, folderId: null } });
+      await tx.objectStore('libraryChanges').put(changeOf('clip', cur.value.meta.id, false));
+    }
     cur = await cur.continue();
   }
   await tx.done;
+  markLibraryChanged();
 }
 
+/**
+ * Collects every media ID referenced anywhere in a project's tracks.
+ * A set de-duplicates repeated uses without depending on track kind.
+ */
 export function projectMediaIds(p: Project): string[] {
   const ids = new Set<string>();
   for (const it of allItems(p)) if ('mediaId' in it) ids.add(it.mediaId);
@@ -173,14 +359,127 @@ export async function gcMedia(keep: string[] = []): Promise<void> {
   const used = new Set<string>(keep);
   for (const p of projects) for (const id of projectMediaIds(p)) used.add(id);
   const keys = await d.getAllKeys('media');
+  const tx = d.transaction(['media', 'thumbs', 'peaks', 'libraryChanges'], 'readwrite');
+  let changed = false;
   for (const k of keys) {
     if (used.has(k)) continue;
-    await d.delete('media', k);
-    await d.delete('thumbs', k);
-    await d.delete('peaks', k);
+    await tx.objectStore('media').delete(k);
+    await tx.objectStore('thumbs').delete(k);
+    await tx.objectStore('peaks').delete(k);
+    await tx.objectStore('libraryChanges').put(changeOf('media', k, true));
+    changed = true;
   }
+  await tx.done;
+  if (changed) markLibraryChanged();
 }
 
+/** Materializes every active record and deletion tombstone needed by the native recovery mirror. */
+export async function listLocalLibraryRecords(): Promise<LocalLibraryRecord[]> {
+  const d = await db();
+  const changes = new Map((await d.getAll('libraryChanges')).map((change) => [change.key, change]));
+  const active = new Set<string>();
+  const out: LocalLibraryRecord[] = [];
+
+  for (const value of await d.getAll('projects')) {
+    const key = libraryRecordKey('project', value.id);
+    const version = changes.get(key)?.version ?? legacyVersionOf('project', value);
+    active.add(key);
+    out.push({ kind: 'project', id: value.id, version, deleted: false, value });
+  }
+  for (const value of await d.getAll('folders')) {
+    const key = libraryRecordKey('folder', value.id);
+    const version = changes.get(key)?.version ?? legacyVersionOf('folder', value);
+    active.add(key);
+    out.push({ kind: 'folder', id: value.id, version, deleted: false, value });
+  }
+  for (const recordId of await d.getAllKeys('media')) {
+    const value = await d.get('media', recordId);
+    if (!value) continue;
+    const key = libraryRecordKey('media', recordId);
+    const version = changes.get(key)?.version ?? legacyVersionOf('media', value);
+    active.add(key);
+    out.push({ kind: 'media', id: recordId, version, deleted: false, value: value.asset, blob: value.blob });
+  }
+  for (const value of await d.getAll('clips')) {
+    const key = libraryRecordKey('clip', value.meta.id);
+    const version = changes.get(key)?.version ?? legacyVersionOf('clip', value);
+    active.add(key);
+    out.push({ kind: 'clip', id: value.meta.id, version, deleted: false, value: value.meta, blob: value.blob, poster: value.poster });
+  }
+  for (const change of changes.values()) {
+    if (change.deleted && !active.has(change.key)) {
+      out.push({ kind: change.kind, id: change.id, version: change.version, deleted: true });
+    }
+  }
+  return out;
+}
+
+/**
+ * Applies one recovery record only when its logical version is newer than the active IndexedDB record/tombstone.
+ * The value write and imported version are one transaction, so a crash cannot replay an old body with a new head.
+ */
+export async function mergeLocalLibraryRecord(record: LocalLibraryRecord): Promise<'added' | 'updated' | 'deleted' | 'kept'> {
+  const d = await db();
+  const tx = d.transaction(['projects', 'media', 'thumbs', 'peaks', 'clips', 'folders', 'libraryChanges'], 'readwrite');
+  const key = libraryRecordKey(record.kind, record.id);
+  const priorChange = await tx.objectStore('libraryChanges').get(key);
+  let existing: Project | ClipRecord | ClipFolder | { asset: MediaAsset; blob: Blob } | undefined;
+  switch (record.kind) {
+    case 'project':
+      existing = await tx.objectStore('projects').get(record.id);
+      break;
+    case 'folder':
+      existing = await tx.objectStore('folders').get(record.id);
+      break;
+    case 'media':
+      existing = await tx.objectStore('media').get(record.id);
+      break;
+    case 'clip':
+      existing = await tx.objectStore('clips').get(record.id);
+      break;
+  }
+  const priorVersion = priorChange?.version ?? (existing ? legacyVersionOf(record.kind, existing) : null);
+  if (priorVersion && compareLibraryVersions(record.version, priorVersion) <= 0) {
+    await tx.done;
+    return 'kept';
+  }
+
+  switch (record.kind) {
+    case 'project':
+      if (record.deleted) await tx.objectStore('projects').delete(record.id);
+      else await tx.objectStore('projects').put(record.value);
+      break;
+    case 'folder':
+      if (record.deleted) await tx.objectStore('folders').delete(record.id);
+      else await tx.objectStore('folders').put(record.value);
+      break;
+    case 'media':
+      if (record.deleted) {
+        await tx.objectStore('media').delete(record.id);
+        await tx.objectStore('thumbs').delete(record.id);
+        await tx.objectStore('peaks').delete(record.id);
+      } else {
+        await tx.objectStore('media').put({ asset: record.value, blob: record.blob }, record.id);
+      }
+      break;
+    case 'clip':
+      if (record.deleted) await tx.objectStore('clips').delete(record.id);
+      else await tx.objectStore('clips').put({ meta: record.value, blob: record.blob, poster: record.poster });
+      break;
+  }
+  await tx.objectStore('libraryChanges').put(changeOf(record.kind, record.id, record.deleted, record.version));
+  await tx.done;
+  observeLibraryVersion(record.version);
+  markLibraryChanged();
+  return record.deleted ? 'deleted' : existing ? 'updated' : 'added';
+}
+
+/**
+ * Requests origin storage quota information and persistence status from the browser.
+ *
+ * Unsupported or denied StorageManager APIs resolve to zeros/false instead of failing the app.
+ * Values are estimates supplied by the browser, not a sum of IndexedDB records.
+ */
 export async function storageInfo(): Promise<{ usage: number; quota: number; persisted: boolean }> {
   try {
     const est = await navigator.storage?.estimate?.();
@@ -191,6 +490,10 @@ export async function storageInfo(): Promise<{ usage: number; quota: number; per
   }
 }
 
+/**
+ * Best-effort request for persistent storage protection on browsers that support it.
+ * User-agent denial and unsupported APIs are intentionally swallowed.
+ */
 export async function requestPersistence(): Promise<void> {
   try {
     if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();

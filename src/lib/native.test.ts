@@ -1,5 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { nativeFetch, nativeShare } from './native';
+import {
+  NATIVE_LIBRARY_DIRECTORY,
+  NATIVE_LIBRARY_FILE,
+  NATIVE_MAX_RANGE_BYTES,
+  nativeLibraryDirectoryForMode,
+  nativeFetch,
+  nativeFileInfo,
+  nativePut,
+  nativeReadRange,
+  nativeReadText,
+  nativeMove,
+  nativeReplaceText,
+  nativeSavedFileExists,
+  nativeShare,
+  nativeWriteFile,
+} from './native';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -8,14 +23,28 @@ const DAY = 24 * HOUR;
 const fake = vi.hoisted(() => ({
   log: [] as string[],
   files: [] as { name: string; type: 'file' | 'directory'; mtime: number }[],
+  saved: [] as string[],
+  contents: {} as Record<string, string>,
+  longRanges: [] as { path: string; offset: number; length: number }[],
+  indexedPaths: [] as string[],
   listFails: false,
   deleteFails: false,
-  requests: [] as { url: string; headers: Record<string, string> }[],
+  requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string }[],
   reply: null as null | { status: number; headers: Record<string, string>; data: unknown },
 }));
 
 vi.mock('@capacitor/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@capacitor/core')>()),
+  Capacitor: { isNativePlatform: () => true },
+  registerPlugin: () => ({
+    indexFile: async ({ path }: { path: string }) => {
+      fake.indexedPaths.push(path);
+    },
+    readRange: async (options: { path: string; offset: number; length: number }) => {
+      fake.longRanges.push(options);
+      return { data: btoa('wide') };
+    },
+  }),
   CapacitorHttp: {
     request: async (o: { url: string; headers: Record<string, string> }) => {
       fake.requests.push(o);
@@ -26,6 +55,7 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
 
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { Cache: 'CACHE', Documents: 'DOCUMENTS' },
+  Encoding: { UTF8: 'utf8' },
   Filesystem: {
     readdir: async ({ path }: { path: string }) => {
       fake.log.push(`list ${path}`);
@@ -35,9 +65,37 @@ vi.mock('@capacitor/filesystem', () => ({
     deleteFile: async ({ path }: { path: string }) => {
       fake.log.push(`delete ${path}`);
       if (fake.deleteFails) throw new Error('Could not delete');
+      fake.saved = fake.saved.filter((item) => item !== path);
+      delete fake.contents[path];
     },
-    writeFile: async ({ path }: { path: string }) => void fake.log.push(`write ${path}`),
+    writeFile: async ({ path, data }: { path: string; data: string }) => {
+      fake.log.push(`write ${path}`);
+      fake.saved.push(path);
+      fake.contents[path] = data;
+    },
     appendFile: async () => undefined,
+    stat: async ({ path }: { path: string }) => {
+      if (!fake.saved.includes(path)) throw new Error('File does not exist');
+      const data = fake.contents[path] ?? '';
+      const size = /^[A-Za-z0-9+/]*={0,2}$/.test(data) && data.length % 4 === 0 ? atob(data).length : new TextEncoder().encode(data).length;
+      return { type: 'file', size, mtime: 0, uri: `file:///documents/${path}` };
+    },
+    readFile: async ({ path, offset = 0, length = -1 }: { path: string; offset?: number; length?: number }) => {
+      if (!fake.saved.includes(path)) throw new Error('File does not exist');
+      const bytes = Uint8Array.from(atob(fake.contents[path] ?? ''), (char) => char.charCodeAt(0));
+      const end = length > 0 ? Math.min(bytes.byteLength, offset + length) : bytes.byteLength;
+      let binary = '';
+      for (const byte of bytes.subarray(offset, end)) binary += String.fromCharCode(byte);
+      return { data: btoa(binary) };
+    },
+    rename: async ({ from, to }: { from: string; to: string }) => {
+      fake.log.push(`rename ${from} ${to}`);
+      if (!fake.saved.includes(from)) throw new Error('File does not exist');
+      fake.saved = fake.saved.filter((item) => item !== from && item !== to);
+      fake.saved.push(to);
+      fake.contents[to] = fake.contents[from] ?? '';
+      delete fake.contents[from];
+    },
     getUri: async ({ path }: { path: string }) => ({ uri: `file:///cache/${path}` }),
   },
 }));
@@ -82,6 +140,116 @@ describe('sharing a file from the Android app', () => {
   });
 });
 
+describe('checking for a file already saved on the phone', () => {
+  beforeEach(() => {
+    fake.saved = [];
+  });
+
+  describe('the package-owned Android recovery file', () => {
+    beforeEach(() => {
+      fake.log.length = 0;
+      fake.saved = [];
+      fake.contents = {};
+      fake.longRanges.length = 0;
+      fake.indexedPaths.length = 0;
+      fake.deleteFails = false;
+    });
+
+    it('scopes recovery paths to the Android package that owns the build', async () => {
+      expect(NATIVE_LIBRARY_FILE).toBe('ReelForge/Library/io.github.monicariverawork.reelforge/manifest.json');
+      expect(NATIVE_LIBRARY_DIRECTORY).toBe('ReelForge/Library/io.github.monicariverawork.reelforge');
+      expect(nativeLibraryDirectoryForMode('experimental')).toBe(
+        'ReelForge/Library/io.github.monicariverawork.reelforge.experimental',
+      );
+      fake.saved = [NATIVE_LIBRARY_FILE];
+      fake.contents[NATIVE_LIBRARY_FILE] = btoa('x');
+      await expect(nativeFileInfo(NATIVE_LIBRARY_FILE)).resolves.toEqual({ size: 1, mtime: 0 });
+    });
+
+    it('reads a recovery manifest through bounded native ranges', async () => {
+      fake.saved = [NATIVE_LIBRARY_FILE];
+      fake.contents[NATIVE_LIBRARY_FILE] = btoa('library');
+      await expect(nativeReadText(NATIVE_LIBRARY_FILE, 1024)).resolves.toBe('library');
+      await expect(nativeReadRange(NATIVE_LIBRARY_FILE, 0, 3)).resolves.toEqual(new TextEncoder().encode('lib'));
+      await expect(nativeReadRange(NATIVE_LIBRARY_FILE, 0, NATIVE_MAX_RANGE_BYTES + 1)).rejects.toThrow('range is invalid');
+      await expect(nativeReadRange(NATIVE_LIBRARY_FILE, 2_147_483_648, 4)).resolves.toEqual(new TextEncoder().encode('wide'));
+      expect(fake.longRanges).toEqual([{ path: NATIVE_LIBRARY_FILE, offset: 2_147_483_648, length: 4 }]);
+    });
+
+    it('keeps the old manifest until an atomic replacement is complete', async () => {
+      fake.saved = [NATIVE_LIBRARY_FILE];
+      fake.contents[NATIVE_LIBRARY_FILE] = 'old';
+      await nativeReplaceText(NATIVE_LIBRARY_FILE, 'new');
+      expect(fake.log).toContain(`rename ${NATIVE_LIBRARY_FILE} ${NATIVE_LIBRARY_FILE}.previous`);
+      expect(fake.log).toContain(`rename ${NATIVE_LIBRARY_FILE}.writing ${NATIVE_LIBRARY_FILE}`);
+      expect(fake.log.at(-1)).toBe(`delete ${NATIVE_LIBRARY_FILE}.previous`);
+      expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
+      expect(fake.indexedPaths).toEqual([NATIVE_LIBRARY_FILE]);
+      expect(atob(fake.contents[NATIVE_LIBRARY_FILE]!)).toBe('new');
+    });
+
+    it('indexes renamed binary chunks at their final public path', async () => {
+      const from = `${NATIVE_LIBRARY_DIRECTORY}/chunks/.pending`;
+      const to = `${NATIVE_LIBRARY_DIRECTORY}/chunks/complete.bin`;
+      fake.saved = [from];
+
+      await nativeMove(from, to);
+
+      expect(fake.saved).toEqual([to]);
+      expect(fake.indexedPaths).toEqual([to]);
+    });
+
+    it('writes an empty file once instead of appending an unbounded stream of empty chunks', async () => {
+      const blob = new Blob([]);
+      const slice = vi.spyOn(blob, 'slice');
+      await expect(nativeWriteFile(blob, 'ReelForge/Library/empty.bin')).resolves.toBe(
+        'file:///cache/ReelForge/Library/empty.bin',
+      );
+      expect(fake.log).toEqual(['write ReelForge/Library/empty.bin']);
+      expect(slice).not.toHaveBeenCalled();
+      expect(atob(fake.contents['ReelForge/Library/empty.bin']!)).toBe('');
+    });
+
+    it('recovers the previous complete file after an interrupted canonical rename', async () => {
+      fake.saved = [`${NATIVE_LIBRARY_FILE}.previous`, `${NATIVE_LIBRARY_FILE}.writing`];
+      fake.contents[`${NATIVE_LIBRARY_FILE}.previous`] = btoa('{"snapshot":"old"}');
+      fake.contents[`${NATIVE_LIBRARY_FILE}.writing`] = btoa('{"snapshot":"new"}');
+
+      await expect(nativeReadText(NATIVE_LIBRARY_FILE, 1024)).resolves.toBe('{"snapshot":"old"}');
+      expect(fake.log[0]).toBe(`rename ${NATIVE_LIBRARY_FILE}.previous ${NATIVE_LIBRARY_FILE}`);
+      expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
+    });
+
+    it('promotes a complete initial write when there is no previous canonical file', async () => {
+      fake.saved = [`${NATIVE_LIBRARY_FILE}.writing`];
+      fake.contents[`${NATIVE_LIBRARY_FILE}.writing`] = btoa('{"snapshot":"complete"}');
+
+      await expect(nativeReadText(NATIVE_LIBRARY_FILE, 1024)).resolves.toBe('{"snapshot":"complete"}');
+      expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
+      expect(fake.saved).not.toContain(`${NATIVE_LIBRARY_FILE}.writing`);
+    });
+
+    it('reconciles an interrupted replacement before deleting its fallback files', async () => {
+      fake.saved = [`${NATIVE_LIBRARY_FILE}.previous`, `${NATIVE_LIBRARY_FILE}.writing`];
+      fake.contents[`${NATIVE_LIBRARY_FILE}.previous`] = btoa('{"snapshot":"old"}');
+      fake.contents[`${NATIVE_LIBRARY_FILE}.writing`] = btoa('{"snapshot":"interrupted"}');
+
+      await nativeReplaceText(NATIVE_LIBRARY_FILE, '{"snapshot":"fresh"}');
+
+      expect(fake.log.indexOf(`rename ${NATIVE_LIBRARY_FILE}.previous ${NATIVE_LIBRARY_FILE}`)).toBe(0);
+      expect(fake.log.indexOf(`delete ${NATIVE_LIBRARY_FILE}.writing`)).toBeGreaterThan(0);
+      expect(atob(fake.contents[NATIVE_LIBRARY_FILE]!)).toBe('{"snapshot":"fresh"}');
+    });
+  });
+
+  it('finds files under Documents/ReelForge and reports the rest as absent', async () => {
+    fake.saved = ['ReelForge/Cloud/clip.mp4'];
+    await expect(nativeSavedFileExists('Cloud/clip.mp4')).resolves.toBe(true);
+    await expect(nativeSavedFileExists('Cloud/clip (2).mp4')).resolves.toBe(false);
+    await expect(nativeSavedFileExists('clip.mp4')).resolves.toBe(false);
+  });
+});
+
 describe('fetching through the phone’s own networking', () => {
   beforeEach(() => {
     fake.reply = null;
@@ -117,5 +285,19 @@ describe('fetching through the phone’s own networking', () => {
     expect(await read({ status: 200, headers: { 'content-type': 'application/json' }, data: { ok: true } })).toEqual([200, '{"ok":true}']);
     expect(await read({ status: 403, headers: { 'Content-Type': 'text/plain' }, data: 'Forbidden' })).toEqual([403, 'Forbidden']);
     expect(await read({ status: 206, headers: { 'Content-Type': 'video/mp4' }, data: btoa('mp4 bytes') })).toEqual([206, 'mp4 bytes']);
+  });
+
+  it('base64-encodes bounded binary uploads for the native bridge', async () => {
+    fake.reply = { status: 201, headers: {}, data: '' };
+    await nativePut('https://account.blob.core.windows.net/container/file?sig=token', new Blob([new Uint8Array([0, 255, 16])]), {
+      headers: { 'Content-Type': 'video/mp4' },
+    });
+
+    expect(fake.requests.at(-1)).toMatchObject({
+      method: 'PUT',
+      headers: { 'content-type': 'video/mp4' },
+      data: 'AP8Q',
+      dataType: 'file',
+    });
   });
 });

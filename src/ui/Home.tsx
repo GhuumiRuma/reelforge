@@ -1,29 +1,42 @@
-import { Clapperboard, Copy, DatabaseBackup, EllipsisVertical, Film, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, X } from 'lucide-react';
+/**
+ * Project/library landing screen. It owns non-editor persistence queries and
+ * app-install/backup notices, while route changes and pending-import handoff move
+ * selected work into the editor or clip studio.
+ */
+import { Clapperboard, Cloud, Copy, EllipsisVertical, Film, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, Video, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { experimental } from '@experimental';
 import type { Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
-import { deleteProject, listProjects, requestPersistence, saveProject, storageInfo } from '../lib/db';
-import { newProject } from '../lib/defaults';
+import { deleteProject, listProjects, saveProject, storageInfo } from '../lib/db';
 import { canEncodeVideo, pickFiles } from '../lib/device';
 import { hasHostNetwork } from '../lib/hostNetwork';
+import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../lib/libraryMirror';
+import type { LibrarySyncProgress } from '../lib/libraryMirror';
+import { LIBRARY_CHANGED_EVENT } from '../lib/librarySnapshot';
 import { projectDuration } from '../lib/layout';
 import { ensureThumbs, getThumbStrip, mediaEvents } from '../lib/media';
-import { openProject, openStudio } from '../lib/route';
+import { openCamera, openCloud, openProject, openStudio } from '../lib/route';
 import { ago, formatBytes, formatDuration, isAndroid, isIOS, isNativeApp, isStandalone, uid } from '../lib/util';
 import { useApp } from '../state/app';
 import { toast } from '../state/store';
-import { setPendingImport } from './actions';
+import { startProject } from './actions';
 import { BackupSheet } from './BackupSheet';
+import { BackgroundDownloadNotice } from './BackgroundDownloadNotice';
 import { ClipsLibrary } from './Clips';
 import { Progress, Segmented } from './common';
 import { confirmDialog, menuDialog, promptDialog } from './dialog';
-import { ThemeButton } from './ThemeButton';
+import { SettingsButton } from './SettingsButton';
 
 const INSTALL_HINT_KEY = 'rf-install-hint';
 const TAB_KEY = 'rf-home-tab';
 
+// Only ReelForge Experimental has one (see src/experimental).
+const { HomeButton: ExperimentalButton } = experimental;
+
 type Tab = 'projects' | 'clips';
 
+/** Restores the Home tab for the browser session, falling back when storage is blocked. */
 function initialTab(): Tab {
   try {
     return sessionStorage.getItem(TAB_KEY) === 'clips' ? 'clips' : 'projects';
@@ -32,15 +45,22 @@ function initialTab(): Tab {
   }
 }
 
+/**
+ * Loads projects/storage notices and switches between project and clip-library
+ * views. New-project creation stays synchronous through the file picker, then the
+ * resulting files are consumed by Editor after the hash route changes.
+ */
 export function Home() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [backupOpen, setBackupOpen] = useState(false);
   const [remind, setRemind] = useState(false);
-  // Bumped by a restore so the clip library, which loads when it appears, reads what was added.
+  const [recovery, setRecovery] = useState<LibrarySyncProgress | null>(null);
+  // Bumped when a durable recovery merge may have changed clips/folders already mounted.
   const [restores, setRestores] = useState(0);
 
+  /** Persists a tab choice only for this browser session and updates the rendered pane. */
   const pickTab = (t: Tab) => {
     setTab(t);
     try {
@@ -50,6 +70,7 @@ export function Home() {
     }
   };
 
+  /** Reloads the independent IndexedDB project list and device storage estimate. */
   const refresh = () => {
     void listProjects()
       .then(setProjects)
@@ -61,7 +82,56 @@ export function Home() {
     void storageInfo().then((s) => setStorage(s.quota ? s : null));
   };
 
-  useEffect(refresh, []);
+  useEffect(() => {
+    const error = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      toast(detail ? `Recovery sync failed: ${detail}` : 'Could not sync the recovery library.', 'error');
+    };
+    window.addEventListener(LIBRARY_SYNC_ERROR_EVENT, error);
+    return () => window.removeEventListener(LIBRARY_SYNC_ERROR_EVENT, error);
+  }, []);
+
+  useEffect(() => {
+    const progress = (event: Event) => setRecovery((event as CustomEvent<LibrarySyncProgress | null>).detail);
+    window.addEventListener(LIBRARY_SYNC_PROGRESS_EVENT, progress);
+    return () => window.removeEventListener(LIBRARY_SYNC_PROGRESS_EVENT, progress);
+  }, []);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const changed = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        refresh();
+        setRestores((n) => n + 1);
+      }, 80);
+    };
+    window.addEventListener(LIBRARY_CHANGED_EVENT, changed);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(LIBRARY_CHANGED_EVENT, changed);
+    };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    refresh();
+    void syncNativeLibrary({ onProgress: (progress) => live && setRecovery(progress) })
+      .then((result) => {
+        if (!live || result.restored === 0) return;
+        toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
+        refresh();
+        setRestores((n) => n + 1);
+      })
+      .catch((error) => {
+        console.error('Could not synchronize the ReelForge recovery library', error);
+        if (live) toast('Could not open the recovery copy in Documents/ReelForge.', 'error');
+      })
+      .finally(() => live && setRecovery(null));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -71,25 +141,20 @@ export function Home() {
     };
   }, []);
 
+  /** Records reminder acknowledgement and removes it from the current Home render. */
   const answerBackupReminder = () => {
     answerReminder();
     setRemind(false);
   };
 
+  /**
+   * Opens the picker inside the tap, then creates an empty saved project and stores the
+   * chosen files for Editor's one-time import rather than importing on Home.
+   */
   const startNew = () => {
     // The picker has to open synchronously inside the tap.
-    void pickFiles('video/*,image/*').then(async (files) => {
-      if (!files.length) return;
-      const p = newProject(uniqueName(defaultName(), projects ?? []));
-      try {
-        await saveProject(p);
-      } catch {
-        toast('Could not create the project: device storage may be full', 'error');
-        return;
-      }
-      void requestPersistence();
-      setPendingImport(p.id, files);
-      openProject(p.id);
+    void pickFiles('video/*,image/*').then((files) => {
+      if (files.length) void startProject(files);
     });
   };
 
@@ -101,14 +166,28 @@ export function Home() {
           ReelForge
         </h1>
         <div className="head-actions">
-          <button className="icon-btn" aria-label="Back up and restore" onClick={() => setBackupOpen(true)}>
-            <DatabaseBackup size={22} />
-          </button>
-          <ThemeButton />
+          {ExperimentalButton && <ExperimentalButton />}
+          <SettingsButton
+            onRestored={() => {
+              refresh();
+              setRestores((n) => n + 1);
+            }}
+            onBackedUp={answerBackupReminder}
+          />
         </div>
       </header>
 
       <UpdateNotice />
+      <BackgroundDownloadNotice />
+      {recovery && (
+        <div className="notice" role="status">
+          <RefreshCw size={20} aria-hidden />
+          <div className="body">
+            <b>{recovery.label}</b>
+            <Progress value={recovery.progress} label={recovery.label} />
+          </div>
+        </div>
+      )}
       {remind && (
         <BackupReminder
           onOpen={() => {
@@ -144,6 +223,13 @@ export function Home() {
             <small>{isNativeApp() || hasHostNetwork() ? 'YouTube, links and files' : 'Links and files'}</small>
           </span>
         </button>
+        <button className="new-project alt wide" onClick={openCloud}>
+          <Cloud size={26} aria-hidden />
+          <span>
+            <b>Cloud files</b>
+            <small>Browse and download from your storage</small>
+          </span>
+        </button>
       </div>
 
       <Segmented
@@ -173,7 +259,7 @@ export function Home() {
         <div className="empty">
           <Film size={32} aria-hidden />
           <b>No projects yet</b>
-          <span>Tap New project to pick clips from your phone. Everything is saved on this device as you edit.</span>
+          <span>Tap New project to pick clips from your phone, or the camera button to film something new. Everything is saved on this device as you edit.</span>
         </div>
       )}
 
@@ -183,7 +269,7 @@ export function Home() {
             {formatBytes(storage.usage)} used of {formatBytes(storage.quota)} available on this device
           </span>
           <Progress value={storage.usage / storage.quota} label="Storage used" />
-          <span>Projects and clips are stored on this device and never uploaded.</span>
+          <span>Projects and clips stay on this device unless you choose to share or upload them.</span>
         </div>
       )}
 
@@ -197,12 +283,19 @@ export function Home() {
           onBackedUp={answerBackupReminder}
         />
       )}
+
+      <div className="home-dock">
+        <button className="dock-camera" onClick={openCamera} aria-label="Record with the camera" title="Record with the camera">
+          <Video size={30} aria-hidden />
+        </button>
+      </div>
     </main>
   );
 }
 
 // ---------------------------------------------------------------------------
 
+/** Presents the service-worker's downloaded update and invokes its reload bridge. */
 function UpdateNotice() {
   const needRefresh = useApp((s) => s.needRefresh);
   const updateSW = useApp((s) => s.updateSW);
@@ -221,6 +314,7 @@ function UpdateNotice() {
   );
 }
 
+/** Explains the post-update backup reminder and exposes open/dismiss actions. */
 function BackupReminder({ onOpen, onDismiss }: { onOpen: () => void; onDismiss: () => void }) {
   return (
     <div className="notice" role="status">
@@ -239,6 +333,7 @@ function BackupReminder({ onOpen, onDismiss }: { onOpen: () => void; onDismiss: 
   );
 }
 
+/** Shows platform-specific installation guidance and consumes a captured PWA prompt. */
 function InstallNotice() {
   const installEvent = useApp((s) => s.installEvent);
   const [dismissed, setDismissed] = useState(() => {
@@ -250,6 +345,7 @@ function InstallNotice() {
   });
   if (dismissed || isStandalone() || isNativeApp() || (!installEvent && !isIOS && !isAndroid)) return null;
 
+  /** Persists the user's install-hint dismissal without making storage failures fatal. */
   const dismiss = () => {
     setDismissed(true);
     try {
@@ -259,6 +355,7 @@ function InstallNotice() {
     }
   };
 
+  /** Runs the retained browser install prompt in the tap and clears it after settlement. */
   const install = () => {
     const ev = useApp.getState().installEvent;
     if (!ev) return;
@@ -300,10 +397,12 @@ function InstallNotice() {
 
 // ---------------------------------------------------------------------------
 
+/** Project open row plus rename, duplicate, and destructive menu operations. */
 function ProjectRow({ project: p, all, onChanged }: { project: Project; all: Project[]; onChanged: () => void }) {
   const dur = projectDuration(p);
   const meta = `${dur > 0 ? formatDuration(dur) : 'Empty'} · edited ${ago(p.updatedAt)}`;
 
+  /** Resolves the project menu, then persists its storage operation and refreshes Home. */
   const menu = async () => {
     const choice = await menuDialog({
       title: p.name,
@@ -362,6 +461,11 @@ function ProjectRow({ project: p, all, onChanged }: { project: Project; all: Pro
 const COVER_W = 112;
 const COVER_H = 144;
 
+/**
+ * Draws the project's first main item into a fixed cover canvas. Thumbnail events
+ * cause a redraw without retaining an object URL, and the effect is detached when
+ * the first media ID changes or the row unmounts.
+ */
 function Cover({ project }: { project: Project }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
@@ -369,6 +473,7 @@ function Cover({ project }: { project: Project }) {
 
   useEffect(() => {
     if (!first) return;
+    /** Paints a color clip or the nearest generated thumbnail and reports readiness. */
     const draw = (): boolean => {
       const c = ref.current;
       const ctx = c?.getContext('2d');
@@ -395,6 +500,7 @@ function Cover({ project }: { project: Project }) {
     }
     if (first.type === 'color') return;
     const id = first.mediaId;
+    /** Redraws and reveals the cover when this row's thumbnail media becomes ready. */
     const onUpdate = (e: Event) => {
       if ((e as CustomEvent<string>).detail === id && draw()) setReady(true);
     };
@@ -413,10 +519,7 @@ function Cover({ project }: { project: Project }) {
 
 // ---------------------------------------------------------------------------
 
-function defaultName(): string {
-  return `Video – ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-}
-
+/** Avoids colliding saved project names by adding the first available numeric suffix. */
 function uniqueName(base: string, projects: Project[]): string {
   const names = new Set(projects.map((p) => p.name));
   if (!names.has(base)) return base;

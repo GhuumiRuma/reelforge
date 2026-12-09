@@ -7,6 +7,7 @@ import {
   parseInstagramPage,
   parseSocialLink,
   parseTikTokPage,
+  prepareSocialDownload,
   SocialError,
   type HttpRequest,
   type SocialNet,
@@ -189,5 +190,17 @@ describe('downloadSocial', () => {
     await expect(downloadSocial({ site: 'tiktok', url: 'https://www.tiktok.com/@x/video/1234567' }, fakeNet(['bad', 'good']))).rejects.toThrow(
       /TikTok refused the download \(403\)/,
     );
+  });
+
+  it('prepares candidate URLs and headers without transferring bytes', async () => {
+    const net = fakeNet();
+    const got = await prepareSocialDownload(
+      { site: 'tiktok', url: 'https://www.tiktok.com/@x/video/1234567' },
+      net,
+      { maxHeight: 720 },
+    );
+    expect(got.videoUrls).toEqual(['https://cdn/bad', 'https://cdn/good']);
+    expect(got.headers).toMatchObject({ Referer: 'https://www.tiktok.com/' });
+    expect(net.ranges).toEqual([]);
   });
 });

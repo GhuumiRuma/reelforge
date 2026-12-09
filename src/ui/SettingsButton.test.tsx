@@ -1,0 +1,57 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CLOUD_STORAGE_KEY, parseAzureContainerUrl } from '../lib/cloudStorage';
+import { BackupSheet } from './BackupSheet';
+import { Home } from './Home';
+import { SettingsSheet } from './SettingsButton';
+
+const URL = 'https://reelforge.blob.core.windows.net/backups?se=2099-01-01T00%3A00%3A00Z&sr=c&sp=rcw&sig=test';
+
+function memoryStorage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('home settings', () => {
+  it('provides one settings entry point in the header', () => {
+    const html = renderToStaticMarkup(<Home />);
+
+    expect(html.match(/aria-label="Settings"/g)).toHaveLength(1);
+    expect(html).toContain('aria-haspopup="dialog"');
+  });
+
+  it('exposes appearance, backup, and the local-storage boundary', () => {
+    const noop = () => undefined;
+    const html = renderToStaticMarkup(<SettingsSheet onClose={noop} onStorage={noop} onAppearance={noop} onBackup={noop} />);
+
+    expect(html).toContain('Device storage');
+    expect(html).toContain('Appearance');
+    expect(html).toContain('Back up and restore');
+    expect(html).toContain('Connect storage account');
+    expect(html).toContain('Projects stay local unless you explicitly upload');
+  });
+
+  it('offers direct cloud backup after an Azure connection exists', () => {
+    const sessionStorage = memoryStorage();
+    const localStorage = memoryStorage();
+    sessionStorage.setItem(
+      CLOUD_STORAGE_KEY,
+      JSON.stringify({ version: 1, connection: parseAzureContainerUrl(URL) }),
+    );
+    vi.stubGlobal('window', { sessionStorage, localStorage });
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+
+    const noop = () => undefined;
+    const html = renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />);
+
+    expect(html).toContain('Upload a backup');
+    expect(html).toContain('Also download a copy');
+  });
+});

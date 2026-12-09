@@ -1,0 +1,199 @@
+import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../types';
+import { isAsset, isClipMeta, isFolder, isProject, SETTING_KEYS } from './backup';
+import { NATIVE_LIBRARY_CHUNK_PREFIX, NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX } from './nativePaths';
+
+export const LIBRARY_SNAPSHOT_VERSION = 2;
+export const LIBRARY_MANIFEST_MAX_BYTES = 32 * 1024 * 1024;
+export const LIBRARY_CHUNK_BYTES = 3 * 1024 * 1024;
+export const LIBRARY_CHUNK_PREFIX = NATIVE_LIBRARY_CHUNK_PREFIX;
+export const LIBRARY_CHANGED_EVENT = 'reelforge:library-changed';
+
+export type LibraryKind = 'project' | 'media' | 'clip' | 'folder';
+
+export interface LibraryVersion {
+  clock: number;
+  actor: string;
+}
+
+export interface LibraryChange {
+  key: string;
+  kind: LibraryKind;
+  id: string;
+  version: LibraryVersion;
+  deleted: boolean;
+}
+
+interface LibraryRecordBase {
+  kind: LibraryKind;
+  id: string;
+  version: LibraryVersion;
+  deleted: false | true;
+}
+
+export type LibraryTombstone = LibraryRecordBase & { deleted: true };
+
+export type LocalLibraryRecord =
+  | LibraryTombstone
+  | (LibraryRecordBase & { kind: 'project'; deleted: false; value: Project })
+  | (LibraryRecordBase & { kind: 'folder'; deleted: false; value: ClipFolder })
+  | (LibraryRecordBase & { kind: 'media'; deleted: false; value: MediaAsset; blob: Blob })
+  | (LibraryRecordBase & { kind: 'clip'; deleted: false; value: ClipMeta; blob: Blob; poster: Blob | null });
+
+export interface LibraryChunk {
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface LibraryBlobRef {
+  size: number;
+  type: string;
+  chunks: LibraryChunk[];
+}
+
+export type LibrarySnapshotRecord =
+  | LibraryTombstone
+  | (LibraryRecordBase & { kind: 'project'; deleted: false; value: Project })
+  | (LibraryRecordBase & { kind: 'folder'; deleted: false; value: ClipFolder })
+  | (LibraryRecordBase & { kind: 'media'; deleted: false; value: MediaAsset; file: LibraryBlobRef })
+  | (LibraryRecordBase & { kind: 'clip'; deleted: false; value: ClipMeta; file: LibraryBlobRef; poster: LibraryBlobRef | null });
+
+export interface LibrarySnapshotManifest {
+  app: 'reelforge-library';
+  format: number;
+  writer: string;
+  createdAt: number;
+  build: string;
+  recordsHash: string;
+  records: LibrarySnapshotRecord[];
+  settings: Record<string, string>;
+}
+
+const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200;
+const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+export function libraryRecordKey(kind: LibraryKind, recordId: string): string {
+  return `${kind}\u0000${recordId}`;
+}
+
+export function compareLibraryVersions(left: LibraryVersion, right: LibraryVersion): number {
+  if (left.clock !== right.clock) return left.clock < right.clock ? -1 : 1;
+  return left.actor === right.actor ? 0 : left.actor < right.actor ? -1 : 1;
+}
+
+export function legacyLibraryVersion(clock: number): LibraryVersion {
+  return { clock: Math.max(0, Math.trunc(clock)) * 1000, actor: 'legacy' };
+}
+
+/** SHA-256 for bounded manifest/chunk integrity checks. */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const owned = new Uint8Array(bytes.byteLength);
+  owned.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', owned);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const validVersion = (value: unknown): value is LibraryVersion =>
+  object(value) && finite(value.clock) && Number.isSafeInteger(value.clock) && value.clock >= 0 && id(value.actor);
+
+function validBlob(value: unknown): value is LibraryBlobRef {
+  if (!object(value) || !Number.isSafeInteger(value.size) || (value.size as number) < 0 || typeof value.type !== 'string' || !Array.isArray(value.chunks)) return false;
+  let bytes = 0;
+  for (const raw of value.chunks) {
+    if (
+      !object(raw) ||
+      typeof raw.path !== 'string' ||
+      !Number.isSafeInteger(raw.size) ||
+      (raw.size as number) < 0 ||
+      (raw.size as number) > LIBRARY_CHUNK_BYTES ||
+      !hash(raw.sha256)
+    ) {
+      return false;
+    }
+    const expected = `${LIBRARY_CHUNK_PREFIX}${raw.sha256}.bin`;
+    const legacy = `${NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX}${raw.sha256}.bin`;
+    if (raw.path !== expected && raw.path !== legacy) return false;
+    bytes += raw.size as number;
+  }
+  return bytes === value.size;
+}
+
+function validRecord(value: unknown): value is LibrarySnapshotRecord {
+  if (
+    !object(value) ||
+    !id(value.id) ||
+    !validVersion(value.version) ||
+    (value.kind !== 'project' && value.kind !== 'media' && value.kind !== 'clip' && value.kind !== 'folder') ||
+    typeof value.deleted !== 'boolean'
+  ) {
+    return false;
+  }
+  if (value.deleted) return value.value === undefined && value.file === undefined && value.poster === undefined;
+  if (value.kind === 'project') return isProject(value.value) && value.value.id === value.id;
+  if (value.kind === 'folder') return isFolder(value.value) && value.value.id === value.id;
+  if (value.kind === 'media') return isAsset(value.value) && value.value.id === value.id && validBlob(value.file);
+  return isClipMeta(value.value) && value.value.id === value.id && validBlob(value.file) && (value.poster === null || validBlob(value.poster));
+}
+
+/** Serializes records deterministically enough to integrity-check the manifest without trusting its JSON text. */
+export async function createLibraryManifest(
+  records: LibrarySnapshotRecord[],
+  settings: Record<string, string>,
+  options: { build: string; writer: string; createdAt?: number } = { build: 'dev', writer: 'unknown' },
+): Promise<LibrarySnapshotManifest> {
+  const recordsJson = new TextEncoder().encode(JSON.stringify({ records, settings }));
+  return {
+    app: 'reelforge-library',
+    format: LIBRARY_SNAPSHOT_VERSION,
+    writer: options.writer,
+    createdAt: options.createdAt ?? Date.now(),
+    build: options.build,
+    recordsHash: await sha256Hex(recordsJson),
+    records,
+    settings,
+  };
+}
+/** Validates and integrity-checks a future-versioned recovery manifest before any record reaches IndexedDB. */
+export async function parseLibraryManifest(text: string): Promise<LibrarySnapshotManifest> {
+  if (new TextEncoder().encode(text).byteLength > LIBRARY_MANIFEST_MAX_BYTES) throw new Error('The recovery manifest is too large.');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error('The recovery manifest is damaged.');
+  }
+  if (
+    !object(raw) ||
+    raw.app !== 'reelforge-library' ||
+    raw.format !== LIBRARY_SNAPSHOT_VERSION ||
+    !id(raw.writer) ||
+    !finite(raw.createdAt) ||
+    typeof raw.build !== 'string' ||
+    !hash(raw.recordsHash) ||
+    !Array.isArray(raw.records) ||
+    !object(raw.settings)
+  ) {
+    throw new Error('The recovery manifest is not compatible with this ReelForge version.');
+  }
+  const records = raw.records.filter(validRecord);
+  if (records.length !== raw.records.length) throw new Error('The recovery manifest contains an invalid record.');
+  const settings: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw.settings)) {
+    if (SETTING_KEYS.some((allowed) => allowed === key) && typeof value === 'string') settings[key] = value;
+  }
+  if (Object.keys(settings).length !== Object.keys(raw.settings).length) throw new Error('The recovery manifest contains an invalid setting.');
+  const actualHash = await sha256Hex(new TextEncoder().encode(JSON.stringify({ records, settings })));
+  if (actualHash !== raw.recordsHash) throw new Error('The recovery manifest integrity check failed.');
+  return {
+    app: 'reelforge-library',
+    format: LIBRARY_SNAPSHOT_VERSION,
+    writer: raw.writer,
+    createdAt: raw.createdAt,
+    build: raw.build,
+    recordsHash: raw.recordsHash,
+    records,
+    settings,
+  };
+}
