@@ -10,6 +10,7 @@ import {
 } from './azureIdentity';
 
 export const CLOUD_STORAGE_KEY = 'rf-cloud-storage';
+export const CLOUD_CONNECTION_CHANGED_EVENT = 'reelforge:cloud-connection-changed';
 
 const AZURE_BLOB_SUFFIXES = [
   '.blob.core.windows.net',
@@ -48,7 +49,29 @@ let microsoftConnection: AzureMicrosoftConnection | null = null;
 /** Bumped by every connect and disconnect, so a slower restore can't bring back a session that was replaced. */
 let epoch = 0;
 let restoring: Promise<AzureBlobConnection | null> | null = null;
+let connectionRevision = 0;
 const MICROSOFT_SETTINGS_KEY = 'rf-microsoft-storage-settings';
+
+function notifyCloudConnectionChanged(): void {
+  connectionRevision++;
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(CLOUD_CONNECTION_CHANGED_EVENT));
+  }
+}
+
+export const cloudConnectionRevision = (): number => connectionRevision;
+
+export function subscribeCloudConnection(listener: () => void): () => void {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    typeof window.removeEventListener !== 'function'
+  ) {
+    return () => {};
+  }
+  window.addEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
+  return () => window.removeEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
+}
 
 interface StoredConnection {
   version: 1;
@@ -274,6 +297,7 @@ export async function connectMicrosoftStorage(
     connection.remembered = options.staySignedIn && await keepMicrosoftSignIn();
     stopIfCancelled(signal);
     microsoftConnection = connection;
+    notifyCloudConnectionChanged();
     return connection;
   } catch (error) {
     await signOutMicrosoft();
@@ -306,6 +330,7 @@ export function restoreCloudConnection(): Promise<AzureBlobConnection | null> {
     } finally {
       restoring = null;
     }
+    notifyCloudConnectionChanged();
     return readCloudConnection();
   })();
   return restoring;
@@ -345,6 +370,7 @@ export function saveCloudConnection(connection: AzureSasConnection, remember: bo
     const payload = JSON.stringify({ version: 1, connection: parsed } satisfies StoredConnection);
     (remember ? localStorage : sessionStorage).setItem(CLOUD_STORAGE_KEY, payload);
     microsoftConnection = null;
+    notifyCloudConnectionChanged();
   } catch (e) {
     throw new CloudStorageError('The browser blocked storage, so the connection could not be saved.', { cause: e });
   }
@@ -372,6 +398,7 @@ export async function disconnectCloudStorage(): Promise<void> {
   await signOutMicrosoft();
   microsoftConnection = null;
   clearSavedConnection();
+  notifyCloudConnectionChanged();
 }
 
 /** What error messages need to know about a connection. */
@@ -514,7 +541,10 @@ async function authorizationHeaders(connection: AzureBlobConnection): Promise<Re
     }
     if (code === 'SIGNED_OUT') {
       // The sign-in ended (expired, revoked or disconnected), so screens offer to sign in again.
-      if (microsoftConnection === connection) microsoftConnection = null;
+      if (microsoftConnection === connection) {
+        microsoftConnection = null;
+        notifyCloudConnectionChanged();
+      }
       throw new CloudStorageError('Your Microsoft sign-in has ended. Sign in again in Settings \u203a Storage account.', { cause: error, code: 'signed-out' });
     }
     throw error;
@@ -657,13 +687,14 @@ export async function uploadAzureBlob(
   const ids: string[] = [];
   let uploaded = 0;
   let sent = 0;
-  const send = (work: () => Promise<void>) => withRetries(async () => {
+  const send = (work: () => Promise<void>, corsCanMeanDropped: boolean) => withRetries(async () => {
     try {
       await work();
       sent++;
     } catch (error) {
-      // A browser reports a dropped connection like a CORS refusal, but CORS can't refuse once a request got through.
-      if (sent > 0 && error instanceof CloudStorageError && error.code === 'cors') {
+      // Repeated block PUTs use the same request shape, so a later browser-level failure can be a dropped connection.
+      // The final block-list commit has an extra x-ms-blob-content-type header and its CORS preflight is independent.
+      if (corsCanMeanDropped && sent > 0 && error instanceof CloudStorageError && error.code === 'cors') {
         throw new CloudStorageError(DROPPED, { cause: error, code: 'network' });
       }
       throw error;
@@ -678,7 +709,7 @@ export async function uploadAzureBlob(
     const blockUrl = new URL(target);
     blockUrl.searchParams.set('comp', 'block');
     blockUrl.searchParams.set('blockid', id);
-    await send(() => putBlock(connection, blockUrl, chunk, options.signal));
+    await send(() => putBlock(connection, blockUrl, chunk, options.signal), true);
     uploaded += chunk.size;
     options.onProgress?.({ uploaded, total: blob.size, block: index + 1, blocks });
   }
@@ -700,7 +731,7 @@ export async function uploadAzureBlob(
       signal: options.signal,
     });
     if (!response.ok) throw await azureFailure(response, connection, 'upload');
-  });
+  }, false);
   return { blobName: name, size: blob.size };
 }
 

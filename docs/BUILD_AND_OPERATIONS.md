@@ -73,13 +73,18 @@ per WebView actor, and `chunks/*.bin` holds content-addressed blobs of at most
 version per project/media/clip/folder plus deletion tombstones, so an old head
 cannot resurrect deleted work. A normal same-package update keeps access to its
 snapshot; Stable/Experimental transfers require an explicit backup restore.
-Capacitor's
-native byte-range API migrates the earlier `ReelForge-library.rfbackup` without
-loading the whole backup into the WebView.
+Capacitor's native byte-range API migrates the earlier
+`ReelForge-library.rfbackup` without loading the whole backup into the WebView.
+Mirror updates reuse version-matched chunks after integrity checking them once
+and preflight shared storage with a 64 MiB reserve before writing new chunks.
+Projects whose referenced media is unavailable still restore as incomplete
+documents instead of stopping the rest of the library.
 
 Permissions are constrained to Internet, voice recording/audio configuration and
-legacy storage access only through Android 9. FileProvider grants temporary access
-to files selected for native sharing; it is not publicly exported.
+legacy storage access through Android 10. Android 7–10 checks those permissions
+without prompting at launch; Home offers an explicit action to enable the
+Documents recovery copy. FileProvider grants temporary access to files selected
+for native sharing; it is not publicly exported.
 
 ## Stable Android workflow
 

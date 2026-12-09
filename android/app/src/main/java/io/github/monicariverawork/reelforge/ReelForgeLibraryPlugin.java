@@ -2,6 +2,7 @@ package io.github.monicariverawork.reelforge;
 
 import android.media.MediaScannerConnection;
 import android.os.Environment;
+import android.os.StatFs;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -13,13 +14,26 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 
-/**
- * 64-bit ranged access used only when a legacy recovery backup is larger than
- * Capacitor Filesystem's 32-bit offset.
- */
+/** Android-only storage helpers for the recovery mirror and legacy 64-bit ranges. */
 @CapacitorPlugin(name = "ReelForgeLibrary")
 public final class ReelForgeLibraryPlugin extends Plugin {
     private static final int MAX_RANGE_BYTES = 3 * 1024 * 1024;
+
+    /** Reports free space before a recovery snapshot begins writing content-addressed chunks. */
+    @PluginMethod
+    public void storageInfo(PluginCall call) {
+        execute(() -> {
+            try {
+                File documents = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+                StatFs storage = new StatFs(documents.exists() ? documents.getPath() : documents.getParentFile().getPath());
+                JSObject result = new JSObject();
+                result.put("available", storage.getAvailableBytes());
+                call.resolve(result);
+            } catch (Exception error) {
+                call.reject(readable(error), error);
+            }
+        });
+    }
 
     /** Registers a newly renamed public Documents file before a later process tries to read it. */
     @PluginMethod

@@ -34,6 +34,7 @@ const NATIVE_INT32_MAX = 2_147_483_647;
 interface NativeLibraryPlugin {
   indexFile(options: { path: string }): Promise<void>;
   readRange(options: { path: string; offset: number; length: number }): Promise<{ data: string }>;
+  storageInfo(): Promise<{ available: number }>;
 }
 
 const libraryPlugin = registerPlugin<NativeLibraryPlugin>('ReelForgeLibrary');
@@ -340,6 +341,37 @@ export async function nativeSavedFileExists(name: string): Promise<boolean> {
 export interface NativeFileInfo {
   size: number;
   mtime: number;
+}
+
+export type NativeDocumentsPermission = 'granted' | 'prompt' | 'denied';
+
+/** Checks public Documents access without opening Android's permission prompt. */
+export async function nativeDocumentsPermission(): Promise<NativeDocumentsPermission> {
+  if (!isNative()) return 'granted';
+  const { Filesystem } = await import('@capacitor/filesystem');
+  const status = await Filesystem.checkPermissions();
+  if (status.publicStorage === 'granted') return 'granted';
+  return status.publicStorage === 'denied' ? 'denied' : 'prompt';
+}
+
+/** Requests public Documents access in response to an explicit user action. */
+export async function requestNativeDocumentsPermission(): Promise<boolean> {
+  if (!isNative()) return true;
+  const { Filesystem } = await import('@capacitor/filesystem');
+  try {
+    const status = await Filesystem.requestPermissions();
+    return status.publicStorage === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+/** Bytes available on the shared storage volume containing Documents/ReelForge. */
+export async function nativeLibraryFreeBytes(): Promise<number> {
+  if (!isNative()) return Number.POSITIVE_INFINITY;
+  const result = await libraryPlugin.storageInfo();
+  if (!Number.isFinite(result.available) || result.available < 0) throw new Error('Could not check the recovery storage space.');
+  return result.available;
 }
 
 const missingFile = (error: unknown) => /does not exist|not found|no such file/i.test(String((error as Error)?.message ?? error));

@@ -13,6 +13,7 @@ import {
   CloudStorageError,
   canListCloudFiles,
   cloudBlobName,
+  cloudConnectionRevision,
   connectMicrosoftStorage,
   disconnectCloudStorage,
   downloadAzureBlob,
@@ -25,6 +26,7 @@ import {
   restoreCloudConnection,
   saveCloudConnection,
   signedBlobUrl,
+  subscribeCloudConnection,
   testCloudConnection,
   uploadAzureBlob,
   type AzureMicrosoftConnection,
@@ -246,6 +248,29 @@ describe('Microsoft storage connections', () => {
 
     expect(restored).toMatchObject({ auth: 'microsoft', account: 'reelforge', container: 'backups', tenantId: MICROSOFT.tenantId, remembered: true });
     expect(readCloudConnection()).toBe(restored);
+  });
+
+  it('publishes a connection change when startup restores a kept sign-in', async () => {
+    const events = new EventTarget();
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    Object.assign(events, { sessionStorage, localStorage, Capacitor: { isNativePlatform: () => true } });
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+    vi.mocked(supportsMicrosoftStorage).mockReturnValueOnce(true);
+    vi.mocked(restoreMicrosoftSession).mockResolvedValueOnce({ ...MICROSOFT, kept: true });
+    const before = cloudConnectionRevision();
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+
+    try {
+      await restoreCloudConnection();
+      expect(cloudConnectionRevision()).toBeGreaterThan(before);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('doesn\u2019t let a slow restore bring back a sign-in that was disconnected meanwhile', async () => {
@@ -902,5 +927,21 @@ describe('Azure upload retries', () => {
 
     await expect(uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob(['clip']), 'clip.mp4')).rejects.toMatchObject({ code: 'cors' });
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('does not mislabel or retry a CORS refusal on the final block-list commit', async () => {
+    vi.stubGlobal('window', { ...window, location: { origin: 'https://app.example' } });
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('comp=blocklist')) throw new TypeError('Failed to fetch');
+      return new Response(null, { status: 201 });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const onRetry = vi.fn();
+
+    await expect(
+      uploadAzureBlob(parseAzureContainerUrl(SAS), new Blob(['clip']), 'clip.mp4', { onRetry }),
+    ).rejects.toMatchObject({ code: 'cors', message: expect.stringMatching(/browser blocked the Azure request/i) });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(onRetry).not.toHaveBeenCalled();
   });
 });

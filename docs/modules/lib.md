@@ -304,7 +304,14 @@ use. Normal v2 reads use Capacitor Filesystem; the tiny `ReelForgeLibrary`
 plugin supplies a 64-bit offset only when a legacy file is beyond the
 Filesystem API's 2 GiB `Int` limit. A process-wide, debounced listener in
 `main.tsx` refreshes the mirror after durable native library-change events, so
-changes made while Home remains mounted are included.
+changes made while Home remains mounted are included. Version-matched media and
+clip references reuse their content-addressed chunks instead of hashing every
+blob after each project autosave. New chunks are planned first and written only
+after the shared volume passes a free-space check that keeps 64 MiB in reserve;
+interrupted `.writing` chunks are removed before each sync. A project is restored
+even if one of its source media files is absent, and later records continue.
+Android 7–10 defers its storage permission prompt until the user chooses the
+Home recovery action, while Android 11+ does not need that permission.
 
 ## Backup container and restore semantics
 

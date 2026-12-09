@@ -5,7 +5,7 @@
  * paths diverge only after a valid backup blob has been assembled.
  */
 import { ArchiveRestore, CloudUpload, DatabaseBackup, FolderOpen, Share } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   BACKUP_EXTENSION,
   BACKUP_MIME,
@@ -24,7 +24,12 @@ import {
 import { markBackedUp, readLastBackup } from '../lib/backupReminder';
 import { appStore } from '../lib/backupStore';
 import { BUILD_ID } from '../lib/build';
-import { readCloudConnection, uploadAzureBlob } from '../lib/cloudStorage';
+import {
+  cloudConnectionRevision,
+  readCloudConnection,
+  subscribeCloudConnection,
+  uploadAzureBlob,
+} from '../lib/cloudStorage';
 import { holdWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import { ago, downloadBlob, formatBytes, isNativeApp } from '../lib/util';
@@ -152,6 +157,7 @@ interface Props {
  */
 export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
   const native = isNativeApp();
+  useSyncExternalStore(subscribeCloudConnection, cloudConnectionRevision, cloudConnectionRevision);
   const cloud = readCloudConnection();
   const [view, setView] = useState<View>({ kind: 'home' });
   const [withFiles, setWithFiles] = useState(true);

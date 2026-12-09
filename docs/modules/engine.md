@@ -196,9 +196,11 @@ canvas, so a take is exactly what the preview showed. Effects are baked into the
 file; nothing is re-applied later.
 
 Opening or flipping the camera requests an uncropped native feed (`resizeMode:
-none`, with no portrait aspect-ratio constraint) and resets supported lens zoom
-to its minimum, even when the device omits the current zoom setting. Portrait
-framing happens in the compositor, not in the capture request.
+none`, with no portrait aspect-ratio constraint), preferring a 1280 × 720
+mode with an optional 720-pixel floor, and resets supported lens zoom to its
+minimum even when the device omits the current zoom setting. The advanced floor
+is ignored on devices whose only mode is smaller. Portrait framing happens in
+the compositor, not in the capture request.
 
 Per animation frame (capped near 30 fps):
 

@@ -14,6 +14,10 @@ const fake = vi.hoisted(() => ({
   writeHook: null as null | ((path: string) => Promise<void>),
   merged: [] as LocalLibraryRecord[],
   settings: new Map<string, string>(),
+  permission: 'granted' as 'granted' | 'prompt' | 'denied',
+  permissionChecks: 0,
+  freeBytes: Number.MAX_SAFE_INTEGER,
+  rangeReads: 0,
 }));
 
 vi.mock('./native', () => ({
@@ -31,6 +35,11 @@ vi.mock('./native', () => ({
       .filter((name) => name.startsWith(prefix) && !name.slice(prefix.length).includes('/'))
       .map((name) => ({ name: name.slice(prefix.length), type: 'file' as const, size: (fake.texts.get(name) ?? fake.binary.get(name))?.length ?? 0, mtime: 0 }));
   },
+  nativeDocumentsPermission: async () => {
+    fake.permissionChecks++;
+    return fake.permission;
+  },
+  nativeLibraryFreeBytes: async () => fake.freeBytes,
   nativeFileInfo: async (path: string) => {
     const text = fake.texts.get(path);
     const binary = fake.binary.get(path);
@@ -39,6 +48,7 @@ vi.mock('./native', () => ({
   },
   nativeReadText: async (path: string) => fake.texts.get(path) ?? null,
   nativeReadRange: async (path: string, offset: number, length: number) => {
+    fake.rangeReads++;
     const bytes = fake.binary.get(path);
     if (!bytes) throw new Error(`Missing ${path}`);
     return bytes.slice(offset, offset + length);
@@ -74,8 +84,8 @@ vi.mock('./db', () => ({
     fake.recordLists++;
     return fake.local;
   },
-  projectMediaIds: () => [],
-  hasMedia: async () => true,
+  projectMediaIds: (project: Project) => project.id === 'incomplete' ? ['missing'] : [],
+  hasMedia: async (id: string) => id !== 'missing',
   mergeLocalLibraryRecord: async (record: LocalLibraryRecord) => {
     fake.merged.push(record);
     const at = fake.local.findIndex((item) => item.kind === record.kind && item.id === record.id);
@@ -118,6 +128,10 @@ describe('the chunked native recovery mirror', () => {
     fake.writeHook = null;
     fake.merged.length = 0;
     fake.settings.clear();
+    fake.permission = 'granted';
+    fake.permissionChecks = 0;
+    fake.freeBytes = Number.MAX_SAFE_INTEGER;
+    fake.rangeReads = 0;
     vi.stubGlobal('localStorage', storage);
     vi.stubGlobal('navigator', { storage: {} });
   });
@@ -152,6 +166,165 @@ describe('the chunked native recovery mirror', () => {
 
     fake.writes.length = 0;
     await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: false, records: 1 });
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('restores an incomplete project and keeps restoring later records', async () => {
+    const base: Project = {
+      id: 'incomplete',
+      name: 'Needs a file',
+      createdAt: 1,
+      updatedAt: 2,
+      version: 1,
+      aspect: '9:16',
+      fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 },
+      main: [{ id: 'missing-item', type: 'video', mediaId: 'missing', start: 0, duration: 1 } as Project['main'][number]],
+      overlays: [],
+      texts: [],
+      audios: [],
+    };
+    const manifest = await createLibraryManifest(
+      [
+        { kind: 'project', id: base.id, deleted: false, version: { clock: 10, actor: 'old' }, value: base },
+        {
+          kind: 'project',
+          id: 'later',
+          deleted: false,
+          version: { clock: 11, actor: 'old' },
+          value: { ...base, id: 'later', name: 'Later project', main: [] },
+        },
+      ],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 2, mirrored: true });
+    expect(fake.merged.map((record) => record.id)).toEqual(['incomplete', 'later']);
+  });
+
+  it('skips automatic Documents work until old Android grants permission', async () => {
+    fake.permission = 'prompt';
+    fake.local = [
+      {
+        kind: 'project',
+        id: 'p1',
+        deleted: false,
+        version: { clock: 10, actor: fake.actor },
+        value: {
+          id: 'p1',
+          name: 'Private project',
+          createdAt: 1,
+          updatedAt: 1,
+          version: 1,
+          aspect: '9:16',
+          fps: 30,
+          background: { mode: 'blur', color: '#000000', blur: 0.6 },
+          main: [],
+          overlays: [],
+          texts: [],
+          audios: [],
+        },
+      },
+    ];
+
+    await expect(syncNativeLibrary()).resolves.toEqual({
+      restored: 0,
+      mirrored: false,
+      records: 0,
+      permissionRequired: true,
+    });
+    expect(fake.permissionChecks).toBe(1);
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('reuses unchanged media chunks after a project autosave without re-reading them', async () => {
+    const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'video/mp4' });
+    fake.local = [
+      {
+        kind: 'media',
+        id: 'm1',
+        deleted: false,
+        version: { clock: 10, actor: fake.actor },
+        value: {
+          id: 'm1',
+          name: 'clip.mp4',
+          kind: 'video',
+          mime: 'video/mp4',
+          size: blob.size,
+          duration: 1,
+          width: 720,
+          height: 1280,
+          hasAudio: true,
+          canDecodeVideo: true,
+          canDecodeAudio: true,
+          createdAt: 1,
+        },
+        blob,
+      },
+      {
+        kind: 'project',
+        id: 'p1',
+        deleted: false,
+        version: { clock: 10, actor: fake.actor },
+        value: {
+          id: 'p1',
+          name: 'First',
+          createdAt: 1,
+          updatedAt: 1,
+          version: 1,
+          aspect: '9:16',
+          fps: 30,
+          background: { mode: 'blur', color: '#000000', blur: 0.6 },
+          main: [],
+          overlays: [],
+          texts: [],
+          audios: [],
+        },
+      },
+    ];
+    await syncNativeLibrary();
+    fake.rangeReads = 0;
+    const sourceReads = vi.spyOn(blob, 'slice');
+    fake.revision = '2';
+    const project = fake.local[1]!;
+    if (project.deleted || project.kind !== 'project') throw new Error('Expected project');
+    project.version = { clock: 11, actor: fake.actor };
+    project.value.name = 'Autosaved';
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true });
+    expect(fake.rangeReads).toBe(0);
+    expect(sourceReads).not.toHaveBeenCalled();
+  });
+
+  it('checks free space before writing the first recovery chunks', async () => {
+    fake.freeBytes = 0;
+    fake.local = [
+      {
+        kind: 'media',
+        id: 'large',
+        deleted: false,
+        version: { clock: 10, actor: fake.actor },
+        value: {
+          id: 'large',
+          name: 'clip.mp4',
+          kind: 'video',
+          mime: 'video/mp4',
+          size: 4,
+          duration: 1,
+          width: 720,
+          height: 1280,
+          hasAudio: true,
+          canDecodeVideo: true,
+          canDecodeAudio: true,
+          createdAt: 1,
+        },
+        blob: new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'video/mp4' }),
+      },
+    ];
+
+    await expect(syncNativeLibrary()).rejects.toThrow(/only 0 MiB is free/);
     expect(fake.writes).toEqual([]);
   });
 

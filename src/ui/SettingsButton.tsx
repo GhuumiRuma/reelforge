@@ -1,9 +1,9 @@
 import { ChevronRight, CloudUpload, DatabaseBackup, HardDrive, Palette, Settings as SettingsIcon, ShieldCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { afterClosing } from '../lib/back';
 import { readLastBackup } from '../lib/backupReminder';
-import { readCloudConnection } from '../lib/cloudStorage';
+import { cloudConnectionRevision, readCloudConnection, subscribeCloudConnection } from '../lib/cloudStorage';
 import { requestPersistence, storageInfo } from '../lib/db';
 import { openCloud } from '../lib/route';
 import { ago, formatBytes } from '../lib/util';
@@ -89,6 +89,7 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
   const pref = useTheme((s) => s.pref);
   const look = useTheme((s) => s.look);
   const lastBackup = readLastBackup();
+  useSyncExternalStore(subscribeCloudConnection, cloudConnectionRevision, cloudConnectionRevision);
   const cloud = readCloudConnection();
   const persistSupported = typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function';
 

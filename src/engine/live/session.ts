@@ -101,11 +101,14 @@ const MIC_TROUBLE = new Set(['NotFoundError', 'DevicesNotFoundError', 'NotReadab
 const errorName = (error: unknown) => (error as { name?: string } | null)?.name ?? '';
 
 const cameraConstraints = (extra: MediaTrackConstraints = {}): MediaTrackConstraints & { resizeMode: ConstrainDOMString } => ({
-  width: { ideal: OUTPUT_W },
-  height: { ideal: OUTPUT_H },
+  // Native feeds are usually landscape. Prefer a useful landscape mode and keep a smaller-mode
+  // fallback as an advanced constraint, rather than forcing a portrait shape the lens must crop.
+  width: { ideal: OUTPUT_H },
+  height: { ideal: OUTPUT_W },
   // Let the compositor frame the native picture instead of cropping the lens feed to portrait first.
   resizeMode: { ideal: 'none' },
   frameRate: { ideal: 30 },
+  advanced: [{ width: { min: OUTPUT_W }, height: { min: OUTPUT_W } }],
   ...extra,
 });
 

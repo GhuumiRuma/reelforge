@@ -6,6 +6,8 @@ import {
   nativeLibraryDirectoryForMode,
   nativeFetch,
   nativeFileInfo,
+  nativeDocumentsPermission,
+  nativeLibraryFreeBytes,
   nativePut,
   nativeReadRange,
   nativeReadText,
@@ -14,6 +16,7 @@ import {
   nativeSavedFileExists,
   nativeShare,
   nativeWriteFile,
+  requestNativeDocumentsPermission,
 } from './native';
 
 const HOUR = 60 * 60 * 1000;
@@ -29,6 +32,10 @@ const fake = vi.hoisted(() => ({
   indexedPaths: [] as string[],
   listFails: false,
   deleteFails: false,
+  permission: 'granted' as 'granted' | 'prompt' | 'denied',
+  permissionRequestResult: 'granted' as 'granted' | 'prompt' | 'denied',
+  permissionRequests: 0,
+  available: 10 * 1024 * 1024,
   requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string }[],
   reply: null as null | { status: number; headers: Record<string, string>; data: unknown },
 }));
@@ -44,6 +51,7 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
       fake.longRanges.push(options);
       return { data: btoa('wide') };
     },
+    storageInfo: async () => ({ available: fake.available }),
   }),
   CapacitorHttp: {
     request: async (o: { url: string; headers: Record<string, string> }) => {
@@ -57,6 +65,12 @@ vi.mock('@capacitor/filesystem', () => ({
   Directory: { Cache: 'CACHE', Documents: 'DOCUMENTS' },
   Encoding: { UTF8: 'utf8' },
   Filesystem: {
+    checkPermissions: async () => ({ publicStorage: fake.permission }),
+    requestPermissions: async () => {
+      fake.permissionRequests++;
+      fake.permission = fake.permissionRequestResult;
+      return { publicStorage: fake.permission };
+    },
     readdir: async ({ path }: { path: string }) => {
       fake.log.push(`list ${path}`);
       if (fake.listFails) throw new Error('Folder does not exist');
@@ -113,6 +127,10 @@ describe('sharing a file from the Android app', () => {
     fake.files = [];
     fake.listFails = false;
     fake.deleteFails = false;
+    fake.permission = 'granted';
+    fake.permissionRequestResult = 'granted';
+    fake.permissionRequests = 0;
+    fake.available = 10 * 1024 * 1024;
   });
 
   it('clears copies from earlier shares that are over a day old before writing the new one', async () => {
@@ -124,6 +142,33 @@ describe('sharing a file from the Android app', () => {
     ];
     await expect(nativeShare(file(), 'ReelForge backup')).resolves.toBe('shared');
     expect(fake.log).toEqual(['list share', 'delete share/old.rfbackup', ...newCopy]);
+  });
+
+  describe('Android recovery storage access', () => {
+    it('checks old-Android Documents permission without prompting', async () => {
+      fake.permission = 'prompt';
+
+      await expect(nativeDocumentsPermission()).resolves.toBe('prompt');
+      expect(fake.permissionRequests).toBe(0);
+    });
+
+    it('treats Android\u2019s rationale prompt as permission still being required', async () => {
+      fake.permission = 'prompt-with-rationale' as typeof fake.permission;
+      await expect(nativeDocumentsPermission()).resolves.toBe('prompt');
+    });
+
+    it('requests Documents permission only through the explicit helper', async () => {
+      fake.permission = 'prompt';
+
+      await expect(requestNativeDocumentsPermission()).resolves.toBe(true);
+      expect(fake.permissionRequests).toBe(1);
+      expect(fake.permission).toBe('granted');
+    });
+
+    it('reads the shared volume free space from the native library plugin', async () => {
+      fake.available = 123_456;
+      await expect(nativeLibraryFreeBytes()).resolves.toBe(123_456);
+    });
   });
 
   it('still shares when nothing has been shared before', async () => {
