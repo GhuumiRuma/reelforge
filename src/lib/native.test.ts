@@ -36,7 +36,7 @@ const fake = vi.hoisted(() => ({
   permissionRequestResult: 'granted' as 'granted' | 'prompt' | 'denied',
   permissionRequests: 0,
   available: 10 * 1024 * 1024,
-  requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string }[],
+  requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string; disableRedirects?: boolean }[],
   reply: null as null | { status: number; headers: Record<string, string>; data: unknown },
 }));
 
@@ -317,6 +317,14 @@ describe('fetching through the phone’s own networking', () => {
       vi.unstubAllGlobals();
     }
     expect(fake.requests.at(-1)?.headers).toEqual({ 'user-agent': 'Desktop browser', referer: 'https://www.tiktok.com/', range: 'bytes=0-9' });
+  });
+
+  it('disables native redirects for authenticated broker calls without changing ordinary networking', async () => {
+    fake.reply = { status: 200, headers: {}, data: '' };
+    await nativeFetch('https://library.example.test/library/assets', { redirect: 'error', headers: { Authorization: 'Bearer library-token' } });
+    expect(fake.requests.at(-1)?.disableRedirects).toBe(true);
+    await nativeFetch('https://www.youtube.com/sw.js_data');
+    expect(fake.requests.at(-1)?.disableRedirects).toBe(false);
   });
 
   // CapacitorHttp sends text, not base64, for anything labelled JSON (parsed when it can be) and for error bodies.

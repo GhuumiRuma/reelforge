@@ -52,7 +52,7 @@ let restoring: Promise<AzureBlobConnection | null> | null = null;
 let connectionRevision = 0;
 const MICROSOFT_SETTINGS_KEY = 'rf-microsoft-storage-settings';
 
-function notifyCloudConnectionChanged(): void {
+export function notifyCloudConnectionChanged(): void {
   connectionRevision++;
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new Event(CLOUD_CONNECTION_CHANGED_EVENT));
@@ -318,6 +318,7 @@ export function restoreCloudConnection(): Promise<AzureBlobConnection | null> {
   restoring = (async () => {
     try {
       const session = await restoreMicrosoftSession();
+      if (session?.audience === 'library') return null;
       if (session && started === epoch && !microsoftConnection) {
         try {
           microsoftConnection = { ...parseMicrosoftStorage(session), remembered: session.kept };
@@ -681,6 +682,16 @@ export async function uploadAzureBlob(
   options: UploadOptions = {},
 ): Promise<CloudUpload> {
   const name = cloudBlobName(fileName, new Date(), options.folder);
+  return uploadAzureBlobAt(connection, blob, name, options);
+}
+
+/** Stages blocks at an exact granted blob path; never generates or moves a library object name. */
+export async function uploadAzureBlobAt(
+  connection: AzureBlobConnection,
+  blob: Blob,
+  name: string,
+  options: UploadOptions = {},
+): Promise<CloudUpload> {
   const blocks = Math.max(1, Math.ceil(blob.size / BLOCK_BYTES));
   if (blocks > MAX_BLOCKS) throw new CloudStorageError('This file is too large to upload as one Azure blob.');
   const target = blobUrl(connection, name);

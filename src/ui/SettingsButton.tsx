@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { afterClosing } from '../lib/back';
 import { readLastBackup } from '../lib/backupReminder';
 import { cloudConnectionRevision, readCloudConnection, subscribeCloudConnection } from '../lib/cloudStorage';
+import { readLibraryConnection } from '../lib/cloudLibrary';
 import { requestPersistence, storageInfo } from '../lib/db';
 import { openCloud } from '../lib/route';
 import { ago, formatBytes } from '../lib/util';
@@ -91,6 +92,7 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
   const lastBackup = readLastBackup();
   useSyncExternalStore(subscribeCloudConnection, cloudConnectionRevision, cloudConnectionRevision);
   const cloud = readCloudConnection();
+  const library = readLibraryConnection();
   const persistSupported = typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function';
 
   useEffect(() => {
@@ -176,8 +178,9 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
               <CloudUpload size={21} />
             </span>
             <span className="settings-row-copy">
-              <b>{cloud ? 'Azure Blob Storage' : 'Connect storage account'}</b>
-              <small>{cloud ? `${cloud.account}/${cloud.container} · Connected` : 'Upload files directly from ReelForge'}</small>
+              <b>{library ? 'Shared cloud library' : cloud ? 'Azure Blob Storage' : 'Connect storage account'}</b>
+              <small>{library ? `${new URL(library.serviceAddress).host} · Connected`
+                : cloud ? `${cloud.account}/${cloud.container} · Connected` : 'Connect StreamStudio library or direct Azure'}</small>
             </span>
             <ChevronRight size={20} aria-hidden />
           </button>

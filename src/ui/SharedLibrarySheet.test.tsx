@@ -1,0 +1,128 @@
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { StorageAccountSheet } from './StorageAccountSheet';
+import { connectLibrary, uploadLibraryReel, type LibraryConnection } from '../lib/cloudLibrary';
+import { Toggle } from './common';
+import { ReelUploadButton } from './ReelUploadButton';
+
+const settings = {
+  tenantId: '11111111-1111-4111-8111-111111111111', clientId: '22222222-2222-4222-8222-222222222222',
+  serviceAddress: 'https://library.example.test/',
+};
+const connection: LibraryConnection = { ...settings, provider: 'streamstudio-library', remembered: false };
+const harness = vi.hoisted(() => ({
+  state: [] as unknown[], cursor: 0, supported: true, connection: null as LibraryConnection | null,
+}));
+vi.mock('react', async (original) => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: unknown) => {
+    const index = harness.cursor++;
+    if (!(index in harness.state)) harness.state[index] = typeof initial === 'function' ? initial() : initial;
+    return [harness.state[index], (value: unknown) => {
+      harness.state[index] = typeof value === 'function' ? value(harness.state[index]) : value;
+    }];
+  },
+  useRef: (initial: unknown) => ({ current: initial }),
+  useEffect: (effect: () => void) => { effect(); },
+}));
+vi.mock('../lib/azureIdentity', () => ({ supportsMicrosoftStorage: () => harness.supported }));
+vi.mock('../lib/cloudLibrary', async (original) => ({
+  ...await original<typeof import('../lib/cloudLibrary')>(),
+  readLibraryConnection: () => harness.connection,
+  restoreLibraryConnection: vi.fn(async () => harness.connection),
+  readLibrarySettings: () => null,
+  connectLibrary: vi.fn(),
+  uploadLibraryReel: vi.fn(async () => ({ blobName: 'Reels/video.mp4', size: 5 })),
+}));
+vi.mock('../lib/device', () => ({
+  holdWakeLock: () => () => {},
+  pickFiles: async () => [new File(['video'], 'video.mp4', { type: 'video/mp4' })],
+}));
+vi.mock('../state/store', () => ({ toast: vi.fn() }));
+vi.mock('./common', () => ({ Sheet: () => null, Toggle: () => null, Progress: () => null }));
+
+interface Props {
+  children?: ReactNode; disabled?: boolean;
+  onClick: () => void; onChange: (value: unknown) => void; onSubmit: (event: { preventDefault: () => void }) => void;
+}
+const text = (node: ReactNode): string => {
+  let value = '';
+  Children.forEach(node, (child) => {
+    if (typeof child === 'string') value += child;
+    else if (isValidElement<Props>(child)) value += text(child.props.children);
+  });
+  return value;
+};
+function render() {
+  harness.cursor = 0;
+  const root = StorageAccountSheet({ onClose: () => {}, onBrowse: () => {} });
+  const nodes: ReactElement<Props>[] = [];
+  const visit = (node: ReactNode) => Children.forEach(node, (child) => {
+    if (isValidElement<Props>(child)) { nodes.push(child); visit(child.props.children); }
+  });
+  visit(root);
+  const find = (type: ReactElement['type'], label = '') => {
+    const found = nodes.find((node) => node.type === type && text(node).includes(label));
+    if (!found) throw new Error(`Missing ${String(type)}: ${label}`);
+    return found.props;
+  };
+  return { text: text(root), find };
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  harness.state = [];
+  harness.supported = true;
+  harness.connection = null;
+  vi.mocked(connectLibrary).mockResolvedValue(connection);
+});
+
+it('starts with the setup code and retains a separate legacy Azure option', () => {
+  const view = render();
+  expect(view.text).toContain('Cloud library setup code');
+  expect(view.text).toContain('Direct Azure connection (legacy)');
+  expect(view.text).not.toContain('Application (client) ID');
+  expect(uploadLibraryReel).not.toHaveBeenCalled();
+});
+it('disables unsupported Microsoft sign-in while explaining the browser alternative', () => {
+  harness.supported = false;
+  const view = render();
+  expect(view.find('button', 'Sign in with Microsoft').disabled).toBe(true);
+  expect(view.text).toContain('requires the Android app');
+  expect(view.text).toContain('direct Azure container SAS');
+});
+it('decodes setup and forwards explicit stay-signed-in consent only after submitting', async () => {
+  const setup = `streamstudio-cloud-v1:${Buffer.from(JSON.stringify({ version: 1, ...settings })).toString('base64url')}`;
+  render().find('textarea').onChange({ target: { value: setup } });
+  render().find(Toggle).onChange(true);
+  expect(connectLibrary).not.toHaveBeenCalled();
+  render().find('form').onSubmit({ preventDefault: () => {} });
+  await vi.waitFor(() => expect(connectLibrary).toHaveBeenCalledWith(settings, true, expect.any(AbortSignal)));
+  expect(render().text).toContain('Browse cloud files');
+});
+it('shows invalid setup without opening Microsoft sign-in', async () => {
+  render().find('textarea').onChange({ target: { value: 'broken' } });
+  render().find('form').onSubmit({ preventDefault: () => {} });
+  await vi.waitFor(() => expect(render().text).toContain('valid Directory and App IDs'));
+  expect(connectLibrary).not.toHaveBeenCalled();
+});
+it('uploads a selected video as a Reel only after an explicit tap', async () => {
+  harness.connection = connection;
+  const view = render();
+  expect(uploadLibraryReel).not.toHaveBeenCalled();
+  view.find('button', 'Upload videos to Reels').onClick();
+  await vi.waitFor(() => expect(uploadLibraryReel).toHaveBeenCalledWith(connection, expect.any(File), 'video.mp4', expect.objectContaining({ signal: expect.any(AbortSignal) })));
+});
+it('keeps finished exports local until Upload to Reels is tapped', async () => {
+  harness.connection = connection;
+  const onBusy = vi.fn();
+  const node = ReelUploadButton({ file: new File(['video'], 'export.mp4', { type: 'video/mp4' }), onBusy });
+  expect(uploadLibraryReel).not.toHaveBeenCalled();
+  let click: (() => void) | undefined;
+  Children.forEach(node?.props.children, (child) => {
+    if (isValidElement<Props>(child) && child.type === 'button') click = child.props.onClick;
+  });
+  expect(click).toBeDefined();
+  click!();
+  await vi.waitFor(() => expect(uploadLibraryReel).toHaveBeenCalledWith(connection, expect.any(File), 'export.mp4', expect.anything()));
+  expect(onBusy.mock.calls.map(([busy]) => busy)).toEqual([true, false]);
+});

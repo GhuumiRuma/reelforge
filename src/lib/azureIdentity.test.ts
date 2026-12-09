@@ -34,6 +34,16 @@ describe('Android Microsoft identity bridge', () => {
     expect(await keepMicrosoftSignIn()).toBe(false);
   });
 
+  it('carries the broker audience and exact target through sign-in, restore and token requests', async () => {
+    const library = { ...settings, audience: 'library' as const };
+    await signInMicrosoft(library);
+    expect(bridge.signIn).toHaveBeenCalledWith(library);
+    bridge.restore.mockResolvedValueOnce({ ...library, kept: true });
+    expect(await restoreMicrosoftSession()).toEqual({ ...library, kept: true });
+    await microsoftStorageHeaders(library);
+    expect(bridge.getAccessToken).toHaveBeenCalledWith(library);
+  });
+
   it('restores only a complete sign-in', async () => {
     bridge.restore.mockResolvedValueOnce({ ...settings, kept: true });
     expect(await restoreMicrosoftSession()).toEqual({ ...settings, kept: true });

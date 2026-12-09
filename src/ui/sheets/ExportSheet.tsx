@@ -23,6 +23,7 @@ import { downloadBlob, formatBytes, formatDuration, formatTime, isAndroid, isIOS
 import { now, pause } from '../../state/runtime';
 import { toast, useEditor } from '../../state/store';
 import { loadPrefs, Progress, savePrefs, Segmented, Sheet } from '../common';
+import { ReelUploadButton } from '../ReelUploadButton';
 
 /** localStorage key shared by Editor's resolution chip and this settings sheet. */
 export const EXPORT_PREFS_KEY = 'rf-export';
@@ -97,6 +98,7 @@ export function ExportSheet({ onClose, autoStart }: { onClose: () => void; autoS
   const [view, setView] = useState<View>({ kind: 'settings' });
   const [supported, setSupported] = useState<boolean | null>(null);
   const [stillBusy, setStillBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const project = useEditor((s) => s.project);
   const runId = useRef(0);
   const ctl = useRef<AbortController | null>(null);
@@ -236,7 +238,7 @@ export function ExportSheet({ onClose, autoStart }: { onClose: () => void; autoS
   if (view.kind === 'done') {
     const { file } = view;
     return (
-      <Sheet title="Video saved" onClose={onClose} tall closeIcon="x">
+      <Sheet title="Video saved" onClose={onClose} tall closeIcon="x" busy={uploading ? 'Your Reels upload is still running. Tap Cancel upload to stop.' : null}>
         <div className="export-done">
           <video src={view.url} controls playsInline loop preload="metadata" aria-label="Your finished video" />
           <p className="stat-row">
@@ -246,14 +248,15 @@ export function ExportSheet({ onClose, autoStart }: { onClose: () => void; autoS
             <span>{formatBytes(file.size)}</span>
           </p>
         </div>
-        <button className="primary-btn block" onClick={() => shareOrDownload(file)}>
+        <button className="primary-btn block" disabled={uploading} onClick={() => shareOrDownload(file)}>
           <Share size={20} aria-hidden />
           Share
         </button>
-        <button className="secondary-btn block" onClick={() => downloadBlob(file, file.name)}>
+        <button className="secondary-btn block" disabled={uploading} onClick={() => downloadBlob(file, file.name)}>
           <Download size={20} aria-hidden />
           Download
         </button>
+        <ReelUploadButton file={file} onBusy={setUploading} />
         <p className="note">
           {isIOS
             ? 'To keep it in Photos, tap Share, then Save Video. You can post straight to TikTok, Instagram or YouTube from there too.'
@@ -261,7 +264,7 @@ export function ExportSheet({ onClose, autoStart }: { onClose: () => void; autoS
               ? 'Share posts it straight to TikTok, Instagram or YouTube. Download keeps a copy in your Downloads folder.'
               : 'Download saves an MP4 file you can upload anywhere.'}
         </p>
-        <button className="text-btn" onClick={() => setView({ kind: 'settings' })}>
+        <button className="text-btn" disabled={uploading} onClick={() => setView({ kind: 'settings' })}>
           Change settings and save again
         </button>
       </Sheet>

@@ -4,6 +4,7 @@ export interface MicrosoftStorageSettings {
   tenantId: string;
   clientId: string;
   containerUrl: string;
+  audience?: 'library';
 }
 
 /** A sign-in Android still holds, and whether it is kept (encrypted) beyond this run of the app. */
@@ -15,7 +16,7 @@ interface IdentityPlugin {
   signIn(options: MicrosoftStorageSettings): Promise<void>;
   keep(): Promise<{ kept?: boolean }>;
   restore(): Promise<Partial<MicrosoftSession>>;
-  getAccessToken(): Promise<{ accessToken: string }>;
+  getAccessToken(options?: MicrosoftStorageSettings): Promise<{ accessToken: string }>;
   signOut(): Promise<void>;
 }
 
@@ -43,7 +44,10 @@ export async function signInMicrosoft(settings: MicrosoftStorageSettings, signal
   signal?.addEventListener('abort', cancel, { once: true });
   try {
     await Promise.race([
-      identity.signIn({ tenantId: settings.tenantId, clientId: settings.clientId, containerUrl: settings.containerUrl }),
+      identity.signIn({
+        tenantId: settings.tenantId, clientId: settings.clientId, containerUrl: settings.containerUrl,
+        ...(settings.audience === 'library' ? { audience: 'library' as const } : {}),
+      }),
       cancelled,
     ]);
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
@@ -74,15 +78,17 @@ export async function keepMicrosoftSignIn(): Promise<boolean> {
 export async function restoreMicrosoftSession(): Promise<MicrosoftSession | null> {
   if (!supportsMicrosoftStorage()) return null;
   try {
-    const { tenantId, clientId, containerUrl, kept } = await identity.restore();
-    return tenantId && clientId && containerUrl ? { tenantId, clientId, containerUrl, kept: kept === true } : null;
+    const restored = await identity.restore();
+    const { tenantId, clientId, containerUrl, kept, audience } = restored;
+    return tenantId && clientId && containerUrl
+      ? { tenantId, clientId, containerUrl, kept: kept === true, ...(audience ? { audience } : {}) } : null;
   } catch {
     return null;
   }
 }
 
-export async function microsoftStorageHeaders(): Promise<Record<string, string>> {
-  const { accessToken } = await identity.getAccessToken();
+export async function microsoftStorageHeaders(settings?: MicrosoftStorageSettings): Promise<Record<string, string>> {
+  const { accessToken } = await identity.getAccessToken(settings);
   if (!accessToken) throw Object.assign(new Error('Sign in to Microsoft again.'), { code: 'SIGNED_OUT' satisfies IdentityErrorCode });
   return { Authorization: `Bearer ${accessToken}` };
 }
