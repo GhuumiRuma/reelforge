@@ -104,7 +104,10 @@ export function Home() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const changed = () => {
       clearTimeout(timer);
-      timer = setTimeout(refresh, 80);
+      timer = setTimeout(() => {
+        refresh();
+        setRestores((n) => n + 1);
+      }, 80);
     };
     window.addEventListener(LIBRARY_CHANGED_EVENT, changed);
     return () => {

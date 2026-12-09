@@ -85,7 +85,7 @@ let mirrorStarted = false;
 let mirrorTimer: ReturnType<typeof setTimeout> | undefined;
 let mirrorSyncing = false;
 let mirrorRequested = false;
-const verifiedChunks = new Set<string>();
+const verifiedChunks = new Map<string, string>();
 
 function stored(key: string): string | null {
   try {
@@ -258,15 +258,21 @@ async function mergeSnapshotRecord(record: LibrarySnapshotRecord, options: Libra
   }
 }
 
+function rememberVerifiedChunk(path: string, expectedHash: string, info: { size: number; mtime: number }): void {
+  verifiedChunks.set(path, `${expectedHash}:${info.size}:${info.mtime}`);
+}
+
 async function verifyExistingChunk(path: string, size: number, expectedHash: string): Promise<boolean> {
   const info = await nativeFileInfo(path);
-  if (!info || info.size !== size) return false;
-  if (size > LIBRARY_CHUNK_BYTES) return false;
-  const key = `${path}:${expectedHash}`;
-  if (verifiedChunks.has(key)) return true;
+  if (!info || info.size !== size || size > LIBRARY_CHUNK_BYTES) {
+    verifiedChunks.delete(path);
+    return false;
+  }
+  const identity = `${expectedHash}:${info.size}:${info.mtime}`;
+  if (verifiedChunks.get(path) === identity) return true;
   const valid = (await sha256Hex(await nativeReadRange(path, 0, size))) === expectedHash;
-  if (valid) verifiedChunks.add(key);
-  else verifiedChunks.delete(key);
+  if (valid) rememberVerifiedChunk(path, expectedHash, info);
+  else verifiedChunks.delete(path);
   return valid;
 }
 
@@ -274,13 +280,15 @@ async function ensureChunk(bytes: Uint8Array<ArrayBuffer>, digest = ''): Promise
   digest ||= await sha256Hex(bytes);
   const path = `${NATIVE_LIBRARY_CHUNKS}/${digest}.bin`;
   if (await verifyExistingChunk(path, bytes.byteLength, digest)) return path;
-  verifiedChunks.delete(`${path}:${digest}`);
+  verifiedChunks.delete(path);
   const temporary = `${NATIVE_LIBRARY_CHUNKS}/.${digest}-${crypto.randomUUID()}.writing`;
   try {
     await nativeWriteFile(new Blob([bytes]), temporary);
     await nativeRemoveFile(path);
     await nativeMove(temporary, path);
-    verifiedChunks.add(`${path}:${digest}`);
+    const info = await nativeFileInfo(path);
+    if (info?.size === bytes.byteLength) rememberVerifiedChunk(path, digest, info);
+    else verifiedChunks.delete(path);
     return path;
   } catch (error) {
     if (await verifyExistingChunk(path, bytes.byteLength, digest)) return path;
@@ -454,14 +462,41 @@ async function readRangeText(path: string, offset: number, size: number): Promis
   return parts.join('');
 }
 
-async function migrateLegacyBlob(path: string, ref: BlobRef, options: LibrarySyncOptions): Promise<LibraryBlobRef> {
+interface LegacyPlannedChunk {
+  path: string;
+  sha256: string;
+  size: number;
+  offset: number;
+  missing: boolean;
+}
+
+async function planLegacyBlob(
+  path: string,
+  ref: BlobRef,
+  options: LibrarySyncOptions,
+  planned: Map<string, LegacyPlannedChunk>,
+): Promise<LibraryBlobRef> {
   const chunks: LibraryBlobRef['chunks'] = [];
   for (let offset = 0; offset < ref.size; offset += LIBRARY_CHUNK_BYTES) {
     check(options.signal);
     const size = Math.min(LIBRARY_CHUNK_BYTES, ref.size - offset);
-    const bytes = await nativeReadRange(path, ref.offset + offset, size);
+    const sourceOffset = ref.offset + offset;
+    const bytes = await nativeReadRange(path, sourceOffset, size);
+    if (bytes.byteLength !== size) throw new Error('The previous recovery file is incomplete.');
     const sha256 = await sha256Hex(bytes);
-    chunks.push({ path: await ensureChunk(bytes, sha256), size, sha256 });
+    const chunkPath = `${NATIVE_LIBRARY_CHUNKS}/${sha256}.bin`;
+    const existing = planned.get(chunkPath);
+    if (existing && existing.size !== size) throw new Error('The previous recovery file contains a chunk hash collision.');
+    if (!existing) {
+      planned.set(chunkPath, {
+        path: chunkPath,
+        sha256,
+        size,
+        offset: sourceOffset,
+        missing: !(await verifyExistingChunk(chunkPath, size, sha256)),
+      });
+    }
+    chunks.push({ path: chunkPath, size, sha256 });
     progress(options, 'read', (offset + size) / Math.max(1, ref.size), 'Migrating the previous recovery file…');
   }
   return { size: ref.size, type: ref.type, chunks };
@@ -492,34 +527,8 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
   if (!raw || raw.app !== 'reelforge' || !Array.isArray(raw.projects) || !Array.isArray(raw.folders)) {
     throw new Error('The previous recovery index is not a ReelForge backup.');
   }
-  let requiredBytes = 0;
-  if (Array.isArray(raw.media)) {
-    for (const entry of raw.media) {
-      if (
-        typeof entry === 'object' &&
-        entry !== null &&
-        legacyRef((entry as { file?: unknown }).file, dataEnd)
-      ) {
-        requiredBytes += (entry as { file: BlobRef }).file.size;
-      }
-    }
-  }
-  if (Array.isArray(raw.clips)) {
-    for (const entry of raw.clips) {
-      if (
-        typeof entry !== 'object' ||
-        entry === null ||
-        !legacyRef((entry as { file?: unknown }).file, dataEnd)
-      ) {
-        continue;
-      }
-      requiredBytes += (entry as { file: BlobRef }).file.size;
-      const poster = (entry as { poster?: unknown }).poster;
-      if (legacyRef(poster, dataEnd)) requiredBytes += poster.size;
-    }
-  }
-  await requireRecoverySpace(requiredBytes);
   const records: LibrarySnapshotRecord[] = [];
+  const planned = new Map<string, LegacyPlannedChunk>();
   for (const value of raw.projects) {
     if (isProject(value)) records.push({ kind: 'project', id: value.id, version: legacyLibraryVersion(value.updatedAt), deleted: false, value });
   }
@@ -541,7 +550,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
           version: legacyLibraryVersion(asset.createdAt),
           deleted: false,
           value: asset,
-          file: await migrateLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options),
+          file: await planLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options, planned),
         });
       }
     }
@@ -562,11 +571,25 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
           version: legacyLibraryVersion(meta.createdAt),
           deleted: false,
           value: meta,
-          file: await migrateLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options),
-          poster: poster ? await migrateLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, poster, options) : null,
+          file: await planLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options, planned),
+          poster: poster ? await planLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, poster, options, planned) : null,
         });
       }
     }
+  }
+  const missing = [...planned.values()].filter((chunk) => chunk.missing);
+  const requiredBytes = missing.reduce((total, chunk) => total + chunk.size, 0);
+  await requireRecoverySpace(requiredBytes);
+  let copied = 0;
+  for (const chunk of missing) {
+    check(options.signal);
+    const bytes = await nativeReadRange(NATIVE_LIBRARY_LEGACY_FILE, chunk.offset, chunk.size);
+    if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
+      throw new Error('A previous recovery file changed while its chunks were being prepared.');
+    }
+    await ensureChunk(bytes, chunk.sha256);
+    copied += chunk.size;
+    progress(options, 'write', copied / Math.max(1, requiredBytes), 'Migrating the previous recovery file…');
   }
   const settings: Record<string, string> = {};
   if (typeof raw.settings === 'object' && raw.settings !== null) {

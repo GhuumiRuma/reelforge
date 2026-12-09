@@ -8,7 +8,10 @@ const fake = vi.hoisted(() => ({
   local: [] as LocalLibraryRecord[],
   texts: new Map<string, string>(),
   binary: new Map<string, Uint8Array<ArrayBuffer>>(),
+  mtimes: new Map<string, number>(),
+  nextMtime: 1,
   writes: [] as string[],
+  moves: [] as Array<{ from: string; to: string }>,
   directoryReads: 0,
   recordLists: 0,
   writeHook: null as null | ((path: string) => Promise<void>),
@@ -33,7 +36,12 @@ vi.mock('./native', () => ({
     const prefix = `${path}/`;
     return [...fake.texts.keys(), ...fake.binary.keys()]
       .filter((name) => name.startsWith(prefix) && !name.slice(prefix.length).includes('/'))
-      .map((name) => ({ name: name.slice(prefix.length), type: 'file' as const, size: (fake.texts.get(name) ?? fake.binary.get(name))?.length ?? 0, mtime: 0 }));
+      .map((name) => ({
+        name: name.slice(prefix.length),
+        type: 'file' as const,
+        size: (fake.texts.get(name) ?? fake.binary.get(name))?.length ?? 0,
+        mtime: fake.mtimes.get(name) ?? 0,
+      }));
   },
   nativeDocumentsPermission: async () => {
     fake.permissionChecks++;
@@ -44,7 +52,10 @@ vi.mock('./native', () => ({
     const text = fake.texts.get(path);
     const binary = fake.binary.get(path);
     if (text === undefined && binary === undefined) return null;
-    return { size: text === undefined ? binary!.byteLength : new TextEncoder().encode(text).byteLength, mtime: 0 };
+    return {
+      size: text === undefined ? binary!.byteLength : new TextEncoder().encode(text).byteLength,
+      mtime: fake.mtimes.get(path) ?? 0,
+    };
   },
   nativeReadText: async (path: string) => fake.texts.get(path) ?? null,
   nativeReadRange: async (path: string, offset: number, length: number) => {
@@ -56,6 +67,7 @@ vi.mock('./native', () => ({
   nativeWriteFile: async (blob: Blob, path: string) => {
     fake.writes.push(path);
     fake.binary.set(path, new Uint8Array(await blob.arrayBuffer()));
+    fake.mtimes.set(path, fake.nextMtime++);
     return `file://${path}`;
   },
   nativeReplaceText: async (path: string, text: string) => {
@@ -64,16 +76,21 @@ vi.mock('./native', () => ({
     fake.writeHook = null;
     if (hook) await hook(path);
     fake.texts.set(path, text);
+    fake.mtimes.set(path, fake.nextMtime++);
   },
   nativeMove: async (from: string, to: string) => {
     const bytes = fake.binary.get(from);
     if (!bytes) throw new Error(`Missing ${from}`);
+    fake.moves.push({ from, to });
     fake.binary.delete(from);
+    fake.mtimes.delete(from);
     fake.binary.set(to, bytes);
+    fake.mtimes.set(to, fake.nextMtime++);
   },
   nativeRemoveFile: async (path: string) => {
     fake.texts.delete(path);
     fake.binary.delete(path);
+    fake.mtimes.delete(path);
   },
 }));
 
@@ -122,7 +139,10 @@ describe('the chunked native recovery mirror', () => {
     fake.local = [];
     fake.texts.clear();
     fake.binary.clear();
+    fake.mtimes.clear();
+    fake.nextMtime = 1;
     fake.writes.length = 0;
+    fake.moves.length = 0;
     fake.directoryReads = 0;
     fake.recordLists = 0;
     fake.writeHook = null;
@@ -296,6 +316,47 @@ describe('the chunked native recovery mirror', () => {
     await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true });
     expect(fake.rangeReads).toBe(0);
     expect(sourceReads).not.toHaveBeenCalled();
+  });
+
+  it('revalidates a cached chunk when a same-size replacement has a new mtime', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const digest = await sha256Hex(bytes);
+    const path = `ReelForge/Library/io.github.monicariverawork.reelforge/chunks/${digest}.bin`;
+    fake.local = [
+      {
+        kind: 'media',
+        id: 'replaceable',
+        deleted: false,
+        version: { clock: 10, actor: fake.actor },
+        value: {
+          id: 'replaceable',
+          name: 'clip.mp4',
+          kind: 'video',
+          mime: 'video/mp4',
+          size: bytes.byteLength,
+          duration: 1,
+          width: 720,
+          height: 1280,
+          hasAudio: true,
+          canDecodeVideo: true,
+          canDecodeAudio: true,
+          createdAt: 1,
+        },
+        blob: new Blob([bytes], { type: 'video/mp4' }),
+      },
+    ];
+    await syncNativeLibrary();
+
+    fake.binary.set(path, new Uint8Array([9, 9, 9, 9]));
+    fake.mtimes.set(path, fake.nextMtime++);
+    fake.moves.length = 0;
+    fake.revision = '2';
+    fake.rangeReads = 0;
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true });
+    expect(fake.moves.filter((move) => move.to === path)).toHaveLength(1);
+    expect(fake.binary.get(path)).toEqual(bytes);
+    expect(fake.rangeReads).toBeGreaterThan(0);
   });
 
   it('checks free space before writing the first recovery chunks', async () => {
@@ -546,6 +607,87 @@ describe('the chunked native recovery mirror', () => {
 
     await expect(syncNativeLibrary()).rejects.toThrow('integrity check');
     expect(fake.merged).toEqual([]);
+  });
+
+  it('resumes legacy migration by charging only missing unique chunks', async () => {
+    const existing = new Uint8Array([1, 2, 3, 4]);
+    const missing = new Uint8Array([5, 6, 7, 8]);
+    const existingDigest = await sha256Hex(existing);
+    const missingDigest = await sha256Hex(missing);
+    const chunksPath = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    const existingPath = `${chunksPath}/${existingDigest}.bin`;
+    const missingPath = `${chunksPath}/${missingDigest}.bin`;
+    fake.binary.set(existingPath, existing);
+    fake.mtimes.set(existingPath, fake.nextMtime++);
+
+    const asset = (id: string) => ({
+      id,
+      name: `${id}.mp4`,
+      kind: 'video',
+      mime: 'video/mp4',
+      size: 4,
+      duration: 1,
+      width: 720,
+      height: 1280,
+      hasAudio: true,
+      canDecodeVideo: true,
+      canDecodeAudio: true,
+      createdAt: 1,
+    });
+    const index = new TextEncoder().encode(
+      JSON.stringify({
+        app: 'reelforge',
+        format: 1,
+        createdAt: 3,
+        build: 'legacy',
+        files: true,
+        settings: {},
+        folders: [],
+        projects: [],
+        media: [
+          {
+            asset: asset('existing'),
+            file: { offset: 12, size: existing.byteLength, type: 'video/mp4' },
+          },
+          {
+            asset: asset('missing-a'),
+            file: { offset: 12 + existing.byteLength, size: missing.byteLength, type: 'video/mp4' },
+          },
+          {
+            asset: asset('missing-b'),
+            file: { offset: 12 + existing.byteLength, size: missing.byteLength, type: 'video/mp4' },
+          },
+        ],
+        clips: [],
+      }),
+    );
+    const magic = new TextEncoder().encode('RFBACKUP');
+    const format = new Uint8Array(4);
+    new DataView(format.buffer).setUint32(0, 1, true);
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, index.byteLength, true);
+    const backup = new Uint8Array(magic.length + format.length + existing.length + missing.length + index.length + length.length + magic.length);
+    let at = 0;
+    backup.set(magic, at);
+    at += magic.length;
+    backup.set(format, at);
+    at += format.length;
+    backup.set(existing, at);
+    at += existing.length;
+    backup.set(missing, at);
+    at += missing.length;
+    backup.set(index, at);
+    at += index.length;
+    backup.set(length, at);
+    at += length.length;
+    backup.set(magic, at);
+    fake.binary.set('ReelForge/Library/ReelForge-library.rfbackup', backup);
+    fake.freeBytes = 64 * 1024 * 1024 + missing.byteLength;
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 3, mirrored: true, records: 3 });
+    expect(fake.moves.filter((move) => move.to === existingPath)).toHaveLength(0);
+    expect(fake.moves.filter((move) => move.to === missingPath)).toHaveLength(1);
+    expect(fake.binary.get(missingPath)).toEqual(missing);
   });
 
   it('migrates the earlier monolithic recovery file through bounded ranges', async () => {
