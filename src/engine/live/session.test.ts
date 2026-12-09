@@ -78,7 +78,10 @@ describe('opening the camera at its widest view', () => {
       expect(await session.flip()).toBe('environment');
       expect(getUserMedia).toHaveBeenCalledTimes(2);
       for (const [request] of getUserMedia.mock.calls) {
+        expect(request.video.width).toEqual({ ideal: 1280 });
+        expect(request.video.height).toEqual({ ideal: 720 });
         expect(request.video.resizeMode).toEqual({ ideal: 'none' });
+        expect(request.video.advanced).toEqual([{ width: { min: 720 }, height: { min: 720 } }]);
         expect(request.video).not.toHaveProperty('aspectRatio');
       }
       expect(front.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 1 }] });

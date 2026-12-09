@@ -128,7 +128,9 @@ export function markLibraryChanged(): void {
   } catch {
     // Browser storage is optional; startup still refreshes the native mirror when it cannot compare revisions.
   }
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event(LIBRARY_CHANGED_EVENT));
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(LIBRARY_CHANGED_EVENT));
+  }
 }
 
 /** Current in-app library revision, or null when local comparison storage is unavailable. */

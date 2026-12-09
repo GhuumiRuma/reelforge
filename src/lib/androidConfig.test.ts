@@ -72,4 +72,11 @@ describe('Android data origin', () => {
     expect(activity).toContain('registerPlugin(ReelForgeDownloadPlugin.class)');
     expect(activity).toContain('registerPlugin(ReelForgeLibraryPlugin.class)');
   });
+
+  it('supports Documents access on Android 10 while retaining the old-storage prompt only on older Android', () => {
+    const manifest = read('android/app/src/main/AndroidManifest.xml');
+    expect(manifest).toContain('android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"');
+    expect(manifest).toContain('android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29"');
+    expect(manifest).toContain('android:requestLegacyExternalStorage="true"');
+  });
 });

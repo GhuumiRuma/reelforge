@@ -44,7 +44,7 @@ async function saveClipToDevice(id: string) {
 }
 
 /** The clip library: folders, filters and every saved clip. */
-export function ClipsLibrary() {
+export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [folders, setFolders] = useState<ClipFolder[]>([]);
   const [folder, setFolder] = useState<string>('all');
@@ -66,7 +66,7 @@ export function ClipsLibrary() {
         toast('Could not read saved clips', 'error');
       });
   };
-  useEffect(refresh, []);
+  useEffect(refresh, [refreshVersion]);
 
   const shown = useMemo(() => filterClips(rows?.map((r) => r.meta) ?? [], { folder, kind, query }), [rows, folder, kind, query]);
   const posters = useMemo(() => new Map(rows?.map((r) => [r.meta.id, r.poster]) ?? []), [rows]);

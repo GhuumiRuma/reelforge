@@ -16,6 +16,7 @@ import type { LibrarySyncProgress } from '../lib/libraryMirror';
 import { LIBRARY_CHANGED_EVENT } from '../lib/librarySnapshot';
 import { projectDuration } from '../lib/layout';
 import { ensureThumbs, getThumbStrip, mediaEvents } from '../lib/media';
+import { requestNativeDocumentsPermission } from '../lib/native';
 import { openCamera, openCloud, openProject, openStudio } from '../lib/route';
 import { ago, formatBytes, formatDuration, isAndroid, isIOS, isNativeApp, isStandalone, uid } from '../lib/util';
 import { useApp } from '../state/app';
@@ -57,6 +58,8 @@ export function Home() {
   const [backupOpen, setBackupOpen] = useState(false);
   const [remind, setRemind] = useState(false);
   const [recovery, setRecovery] = useState<LibrarySyncProgress | null>(null);
+  const [recoveryPermission, setRecoveryPermission] = useState(false);
+  const [allowingRecovery, setAllowingRecovery] = useState(false);
   // Bumped when a durable recovery merge may have changed clips/folders already mounted.
   const [restores, setRestores] = useState(0);
 
@@ -118,7 +121,9 @@ export function Home() {
     refresh();
     void syncNativeLibrary({ onProgress: (progress) => live && setRecovery(progress) })
       .then((result) => {
-        if (!live || result.restored === 0) return;
+        if (!live) return;
+        setRecoveryPermission(!!result.permissionRequired);
+        if (result.restored === 0) return;
         toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
         refresh();
         setRestores((n) => n + 1);
@@ -140,6 +145,30 @@ export function Home() {
       live = false;
     };
   }, []);
+
+  const allowRecovery = async () => {
+    setAllowingRecovery(true);
+    try {
+      if (!(await requestNativeDocumentsPermission())) {
+        toast('Documents access is still off. Enable it in Android settings to keep a recovery copy.', 'error');
+        return;
+      }
+      setRecoveryPermission(false);
+      const result = await syncNativeLibrary({ onProgress: setRecovery });
+      setRecoveryPermission(!!result.permissionRequired);
+      if (result.restored > 0) {
+        toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
+        refresh();
+        setRestores((n) => n + 1);
+      }
+    } catch (error) {
+      console.error('Could not enable the ReelForge recovery library', error);
+      toast('Could not open the recovery copy in Documents/ReelForge.', 'error');
+    } finally {
+      setRecovery(null);
+      setAllowingRecovery(false);
+    }
+  };
 
   /** Records reminder acknowledgement and removes it from the current Home render. */
   const answerBackupReminder = () => {
@@ -185,6 +214,18 @@ export function Home() {
           <div className="body">
             <b>{recovery.label}</b>
             <Progress value={recovery.progress} label={recovery.label} />
+          </div>
+        </div>
+      )}
+      {recoveryPermission && (
+        <div className="notice" role="note">
+          <ShieldCheck size={20} aria-hidden />
+          <div className="body">
+            <b>Allow Documents to protect your library</b>
+            <p>Older Android versions need permission to keep the recovery copy in Documents/ReelForge. ReelForge will only ask when you choose Allow.</p>
+            <button className="secondary-btn" disabled={allowingRecovery} onClick={() => void allowRecovery()}>
+              {allowingRecovery ? 'Opening permission…' : 'Allow recovery copy'}
+            </button>
           </div>
         </div>
       )}
@@ -242,7 +283,7 @@ export function Home() {
         ]}
       />
 
-      {tab === 'clips' && <ClipsLibrary key={restores} />}
+      {tab === 'clips' && <ClipsLibrary refreshVersion={restores} />}
 
       {tab === 'projects' && projects && projects.length > 0 && (
         <>

@@ -226,7 +226,7 @@ describe('setLook', () => {
 });
 
 describe('resetAppearance', () => {
-  it('removes everything saved and restores the default look and System', async () => {
+  it('persists the defaults so recovery cannot restore an older appearance', async () => {
     const page = installBrowser({ systemLight: true });
     const { initTheme, resetAppearance, setLook, setThemePref, useTheme } = await load();
     initTheme();
@@ -234,7 +234,10 @@ describe('resetAppearance', () => {
     setLook(SLATE_SKY);
     expect(Object.keys(page.storage).sort()).toEqual(['rf-look', 'rf-theme']);
     resetAppearance();
-    expect(page.storage).toEqual({});
+    expect(page.storage).toEqual({
+      'rf-theme': 'system',
+      'rf-look': '{"v":1,"style":"standard","accent":"#ff3d6e","corners":"standard","css":"","bg":{"dark":"#0b0b0f","light":"#f4f4f8"}}',
+    });
     expect(page.head).toEqual([]);
     const s = useTheme.getState();
     expect(s.pref).toBe('system');

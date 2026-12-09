@@ -10,11 +10,9 @@ import {
 } from './backup';
 import {
   currentLibraryActor,
-  hasMedia,
   libraryRevision,
   listLocalLibraryRecords,
   mergeLocalLibraryRecord,
-  projectMediaIds,
 } from './db';
 import {
   LIBRARY_CHANGED_EVENT,
@@ -41,6 +39,8 @@ import {
   NATIVE_LIBRARY_MANIFEST,
   nativeDirectory,
   nativeFileInfo,
+  nativeDocumentsPermission,
+  nativeLibraryFreeBytes,
   nativeMove,
   nativeReadRange,
   nativeReadText,
@@ -57,6 +57,7 @@ const LEGACY_TAIL = 12;
 const LEGACY_MAGIC = new TextEncoder().encode('RFBACKUP');
 const MAX_HEADS = 256;
 const CLEANUP_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const MIRROR_FREE_SPACE_RESERVE_BYTES = 64 * 1024 * 1024;
 
 export const LIBRARY_SYNC_ERROR_EVENT = 'reelforge:library-sync-error';
 export const LIBRARY_SYNC_PROGRESS_EVENT = 'reelforge:library-sync-progress';
@@ -76,6 +77,7 @@ export interface LibrarySyncResult {
   restored: number;
   mirrored: boolean;
   records: number;
+  permissionRequired?: boolean;
 }
 
 let syncing: Promise<LibrarySyncResult> | null = null;
@@ -83,6 +85,7 @@ let mirrorStarted = false;
 let mirrorTimer: ReturnType<typeof setTimeout> | undefined;
 let mirrorSyncing = false;
 let mirrorRequested = false;
+const verifiedChunks = new Map<string, string>();
 
 function stored(key: string): string | null {
   try {
@@ -248,11 +251,6 @@ async function mergeSnapshotRecord(record: LibrarySnapshotRecord, options: Libra
         poster: poster?.blob ?? null,
       };
     }
-    if (local.kind === 'project' && !local.deleted) {
-      for (const id of projectMediaIds(local.value)) {
-        if (!(await hasMedia(id))) throw new Error(`Project ${local.value.name} is missing recovery media.`);
-      }
-    }
     const result = await mergeLocalLibraryRecord(local);
     return result === 'added' || result === 'updated';
   } finally {
@@ -260,22 +258,37 @@ async function mergeSnapshotRecord(record: LibrarySnapshotRecord, options: Libra
   }
 }
 
+function rememberVerifiedChunk(path: string, expectedHash: string, info: { size: number; mtime: number }): void {
+  verifiedChunks.set(path, `${expectedHash}:${info.size}:${info.mtime}`);
+}
+
 async function verifyExistingChunk(path: string, size: number, expectedHash: string): Promise<boolean> {
   const info = await nativeFileInfo(path);
-  if (!info || info.size !== size) return false;
-  if (size > LIBRARY_CHUNK_BYTES) return false;
-  return (await sha256Hex(await nativeReadRange(path, 0, size))) === expectedHash;
+  if (!info || info.size !== size || size > LIBRARY_CHUNK_BYTES) {
+    verifiedChunks.delete(path);
+    return false;
+  }
+  const identity = `${expectedHash}:${info.size}:${info.mtime}`;
+  if (verifiedChunks.get(path) === identity) return true;
+  const valid = (await sha256Hex(await nativeReadRange(path, 0, size))) === expectedHash;
+  if (valid) rememberVerifiedChunk(path, expectedHash, info);
+  else verifiedChunks.delete(path);
+  return valid;
 }
 
 async function ensureChunk(bytes: Uint8Array<ArrayBuffer>, digest = ''): Promise<string> {
   digest ||= await sha256Hex(bytes);
   const path = `${NATIVE_LIBRARY_CHUNKS}/${digest}.bin`;
   if (await verifyExistingChunk(path, bytes.byteLength, digest)) return path;
+  verifiedChunks.delete(path);
   const temporary = `${NATIVE_LIBRARY_CHUNKS}/.${digest}-${crypto.randomUUID()}.writing`;
   try {
     await nativeWriteFile(new Blob([bytes]), temporary);
     await nativeRemoveFile(path);
     await nativeMove(temporary, path);
+    const info = await nativeFileInfo(path);
+    if (info?.size === bytes.byteLength) rememberVerifiedChunk(path, digest, info);
+    else verifiedChunks.delete(path);
     return path;
   } catch (error) {
     if (await verifyExistingChunk(path, bytes.byteLength, digest)) return path;
@@ -285,32 +298,88 @@ async function ensureChunk(bytes: Uint8Array<ArrayBuffer>, digest = ''): Promise
   }
 }
 
-async function writeBlobReference(blob: Blob, options: LibrarySyncOptions, onBytes: (bytes: number) => void): Promise<LibraryBlobRef> {
+interface PendingChunk {
+  path: string;
+  sha256: string;
+  size: number;
+  blob: Blob;
+  offset: number;
+}
+
+async function planBlobReference(
+  blob: Blob,
+  options: LibrarySyncOptions,
+  pending: Map<string, PendingChunk>,
+): Promise<LibraryBlobRef> {
   const chunks: LibraryBlobRef['chunks'] = [];
   for (let offset = 0; offset < blob.size; offset += LIBRARY_CHUNK_BYTES) {
     check(options.signal);
     const end = Math.min(blob.size, offset + LIBRARY_CHUNK_BYTES);
     const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer());
     const sha256 = await sha256Hex(bytes);
-    chunks.push({ path: await ensureChunk(bytes, sha256), size: bytes.byteLength, sha256 });
-    onBytes(bytes.byteLength);
+    const path = `${NATIVE_LIBRARY_CHUNKS}/${sha256}.bin`;
+    chunks.push({ path, size: bytes.byteLength, sha256 });
+    if (!(await verifyExistingChunk(path, bytes.byteLength, sha256)) && !pending.has(path)) {
+      pending.set(path, { path, sha256, size: bytes.byteLength, blob, offset });
+    }
   }
   return { size: blob.size, type: blob.type, chunks };
 }
 
-async function snapshotRecord(record: LocalLibraryRecord, options: LibrarySyncOptions, onBytes: (bytes: number) => void): Promise<LibrarySnapshotRecord> {
-  if (record.deleted || record.kind === 'project' || record.kind === 'folder') return record;
-  if (record.kind === 'media') {
-    return { kind: record.kind, id: record.id, version: record.version, deleted: false, value: record.value, file: await writeBlobReference(record.blob, options, onBytes) };
+async function blobReferenceIsUsable(ref: LibraryBlobRef, blob: Blob): Promise<boolean> {
+  if (ref.size !== blob.size || ref.type !== blob.type) return false;
+  for (const chunk of ref.chunks) {
+    if (!(await verifyExistingChunk(chunk.path, chunk.size, chunk.sha256))) return false;
   }
+  return true;
+}
+
+async function snapshotRecord(
+  record: LocalLibraryRecord,
+  previous: LibrarySnapshotRecord | undefined,
+  options: LibrarySyncOptions,
+  pending: Map<string, PendingChunk>,
+): Promise<LibrarySnapshotRecord> {
+  if (record.deleted || record.kind === 'project' || record.kind === 'folder') return record;
+  const sameVersion =
+    previous &&
+    !previous.deleted &&
+    previous.kind === record.kind &&
+    compareLibraryVersions(previous.version, record.version) === 0;
+  const priorMedia = sameVersion && previous?.kind === 'media' ? previous : null;
+  const priorClip = sameVersion && previous?.kind === 'clip' ? previous : null;
+  if (record.kind === 'media') {
+    if (priorMedia && (await blobReferenceIsUsable(priorMedia.file, record.blob))) {
+      return { kind: record.kind, id: record.id, version: record.version, deleted: false, value: record.value, file: priorMedia.file };
+    }
+    return {
+      kind: record.kind,
+      id: record.id,
+      version: record.version,
+      deleted: false,
+      value: record.value,
+      file: await planBlobReference(record.blob, options, pending),
+    };
+  }
+  const reusePoster =
+    priorClip &&
+    (record.poster === null
+      ? priorClip.poster === null
+      : priorClip.poster !== null && (await blobReferenceIsUsable(priorClip.poster, record.poster)));
+  const reuseFile = priorClip && (await blobReferenceIsUsable(priorClip.file, record.blob));
   return {
     kind: 'clip',
     id: record.id,
     version: record.version,
     deleted: false,
     value: record.value,
-    file: await writeBlobReference(record.blob, options, onBytes),
-    poster: record.poster ? await writeBlobReference(record.poster, options, onBytes) : null,
+    file: reuseFile ? priorClip.file : await planBlobReference(record.blob, options, pending),
+    poster:
+      record.poster === null
+        ? null
+        : reusePoster && priorClip.poster
+          ? priorClip.poster
+          : await planBlobReference(record.poster, options, pending),
   };
 }
 
@@ -323,21 +392,40 @@ async function readAllowedSettings(): Promise<Record<string, string>> {
   return settings;
 }
 
-async function publishSnapshot(records: LocalLibraryRecord[], options: LibrarySyncOptions): Promise<{ manifest: LibrarySnapshotManifest; bytes: number }> {
-  const total = records.reduce((sum, record) => {
-    if (record.deleted || record.kind === 'project' || record.kind === 'folder') return sum;
-    return sum + record.blob.size + (record.kind === 'clip' ? record.poster?.size ?? 0 : 0);
-  }, 0);
+async function requireRecoverySpace(required: number): Promise<void> {
+  if (required <= 0) return;
+  const available = await nativeLibraryFreeBytes();
+  if (required + MIRROR_FREE_SPACE_RESERVE_BYTES <= available) return;
+  const neededMiB = Math.ceil(required / (1024 * 1024));
+  const freeMiB = Math.max(0, Math.floor(available / (1024 * 1024)));
+  throw new Error(
+    `The recovery copy needs ${neededMiB} MiB, but only ${freeMiB} MiB is free. Free some space and try again.`,
+  );
+}
+
+async function publishSnapshot(
+  records: LocalLibraryRecord[],
+  previousRecords: LibrarySnapshotRecord[],
+  options: LibrarySyncOptions,
+): Promise<{ manifest: LibrarySnapshotManifest; bytes: number }> {
+  const previous = new Map(previousRecords.map((record) => [recordKey(record), record]));
+  const pending = new Map<string, PendingChunk>();
   let copied = 0;
-  const snapshot = [];
+  const snapshot: LibrarySnapshotRecord[] = [];
   for (let index = 0; index < records.length; index++) {
     check(options.signal);
-    snapshot.push(
-      await snapshotRecord(records[index]!, options, (bytes) => {
-        copied += bytes;
-        progress(options, 'write', copied / Math.max(1, total), 'Updating the recovery copy…');
-      }),
-    );
+    const record = records[index]!;
+    snapshot.push(await snapshotRecord(record, previous.get(recordKey(record)), options, pending));
+  }
+  const required = [...pending.values()].reduce((total, chunk) => total + chunk.size, 0);
+  await requireRecoverySpace(required);
+  for (const chunk of pending.values()) {
+    check(options.signal);
+    const bytes = new Uint8Array(await chunk.blob.slice(chunk.offset, chunk.offset + chunk.size).arrayBuffer());
+    if ((await sha256Hex(bytes)) !== chunk.sha256) throw new Error('A library file changed while the recovery copy was being prepared.');
+    await ensureChunk(bytes, chunk.sha256);
+    copied += chunk.size;
+    progress(options, 'write', copied / Math.max(1, required), 'Updating the recovery copy…');
   }
   sortedRecords(snapshot);
   const settings = await readAllowedSettings();
@@ -374,14 +462,41 @@ async function readRangeText(path: string, offset: number, size: number): Promis
   return parts.join('');
 }
 
-async function migrateLegacyBlob(path: string, ref: BlobRef, options: LibrarySyncOptions): Promise<LibraryBlobRef> {
+interface LegacyPlannedChunk {
+  path: string;
+  sha256: string;
+  size: number;
+  offset: number;
+  missing: boolean;
+}
+
+async function planLegacyBlob(
+  path: string,
+  ref: BlobRef,
+  options: LibrarySyncOptions,
+  planned: Map<string, LegacyPlannedChunk>,
+): Promise<LibraryBlobRef> {
   const chunks: LibraryBlobRef['chunks'] = [];
   for (let offset = 0; offset < ref.size; offset += LIBRARY_CHUNK_BYTES) {
     check(options.signal);
     const size = Math.min(LIBRARY_CHUNK_BYTES, ref.size - offset);
-    const bytes = await nativeReadRange(path, ref.offset + offset, size);
+    const sourceOffset = ref.offset + offset;
+    const bytes = await nativeReadRange(path, sourceOffset, size);
+    if (bytes.byteLength !== size) throw new Error('The previous recovery file is incomplete.');
     const sha256 = await sha256Hex(bytes);
-    chunks.push({ path: await ensureChunk(bytes, sha256), size, sha256 });
+    const chunkPath = `${NATIVE_LIBRARY_CHUNKS}/${sha256}.bin`;
+    const existing = planned.get(chunkPath);
+    if (existing && existing.size !== size) throw new Error('The previous recovery file contains a chunk hash collision.');
+    if (!existing) {
+      planned.set(chunkPath, {
+        path: chunkPath,
+        sha256,
+        size,
+        offset: sourceOffset,
+        missing: !(await verifyExistingChunk(chunkPath, size, sha256)),
+      });
+    }
+    chunks.push({ path: chunkPath, size, sha256 });
     progress(options, 'read', (offset + size) / Math.max(1, ref.size), 'Migrating the previous recovery file…');
   }
   return { size: ref.size, type: ref.type, chunks };
@@ -413,6 +528,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
     throw new Error('The previous recovery index is not a ReelForge backup.');
   }
   const records: LibrarySnapshotRecord[] = [];
+  const planned = new Map<string, LegacyPlannedChunk>();
   for (const value of raw.projects) {
     if (isProject(value)) records.push({ kind: 'project', id: value.id, version: legacyLibraryVersion(value.updatedAt), deleted: false, value });
   }
@@ -434,7 +550,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
           version: legacyLibraryVersion(asset.createdAt),
           deleted: false,
           value: asset,
-          file: await migrateLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options),
+          file: await planLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options, planned),
         });
       }
     }
@@ -455,11 +571,25 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
           version: legacyLibraryVersion(meta.createdAt),
           deleted: false,
           value: meta,
-          file: await migrateLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options),
-          poster: poster ? await migrateLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, poster, options) : null,
+          file: await planLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, file, options, planned),
+          poster: poster ? await planLegacyBlob(NATIVE_LIBRARY_LEGACY_FILE, poster, options, planned) : null,
         });
       }
     }
+  }
+  const missing = [...planned.values()].filter((chunk) => chunk.missing);
+  const requiredBytes = missing.reduce((total, chunk) => total + chunk.size, 0);
+  await requireRecoverySpace(requiredBytes);
+  let copied = 0;
+  for (const chunk of missing) {
+    check(options.signal);
+    const bytes = await nativeReadRange(NATIVE_LIBRARY_LEGACY_FILE, chunk.offset, chunk.size);
+    if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
+      throw new Error('A previous recovery file changed while its chunks were being prepared.');
+    }
+    await ensureChunk(bytes, chunk.sha256);
+    copied += chunk.size;
+    progress(options, 'write', copied / Math.max(1, requiredBytes), 'Migrating the previous recovery file…');
   }
   const settings: Record<string, string> = {};
   if (typeof raw.settings === 'object' && raw.settings !== null) {
@@ -501,8 +631,9 @@ async function cleanupOldChunks(records: LibrarySnapshotRecord[]): Promise<void>
       .filter(
         (entry) =>
           entry.type === 'file' &&
-          entry.mtime < cutoff &&
-          (entry.name.startsWith('.') || entry.name.endsWith('.writing') || !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`)),
+          (entry.name.startsWith('.') ||
+            entry.name.endsWith('.writing') ||
+            (entry.mtime < cutoff && !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`))),
       )
       .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
   );
@@ -510,6 +641,15 @@ async function cleanupOldChunks(records: LibrarySnapshotRecord[]): Promise<void>
 
 async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyncResult> {
   if (!isNative()) return { restored: 0, mirrored: false, records: 0 };
+  if ((await nativeDocumentsPermission()) !== 'granted') {
+    return { restored: 0, mirrored: false, records: 0, permissionRequired: true };
+  }
+  const interrupted = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
+  await Promise.all(
+    interrupted
+      .filter((entry) => entry.type === 'file' && (entry.name.startsWith('.') || entry.name.endsWith('.writing')))
+      .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
+  );
   let recovery = await readRecoveryManifests(options);
   if (!recovery) {
     const legacy = await migrateLegacyRecovery(options);
@@ -541,7 +681,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   }
   if (records.length === 0 && recovery === null) return { restored, mirrored: false, records: 0 };
 
-  const published = await publishSnapshot(records, options);
+  const published = await publishSnapshot(records, recovery?.records ?? [], options);
   remember(MIRRORED_REVISION_KEY, revision ?? 'untracked');
   const latest = await readRecoveryManifests(options);
   remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);

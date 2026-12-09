@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { markLibraryChanged } from '../lib/db';
 import { isNativeApp } from '../lib/util';
 import { DEFAULT_LOOK, lookBackground, lookCss, mergeLook, parseLook, serializeLook } from './appearance';
 import type { Look } from './appearance';
@@ -122,6 +123,7 @@ export function setThemePref(pref: ThemePref) {
   } catch {
     // Storage can be blocked or full; the choice then lasts until the app closes.
   }
+  markLibraryChanged();
   commit(pref, useTheme.getState().look);
 }
 
@@ -138,18 +140,22 @@ export function setLook(patch: Partial<Look>) {
   } catch {
     // As in setThemePref: the choice then lasts until the app closes.
   }
+  markLibraryChanged();
   commit(useTheme.getState().pref, look);
 }
 
-/** Back to System with the default look and nothing left in storage, as on a first run. */
+/**
+ * Back to System with the default look. Persist the defaults so Android recovery cannot treat reset
+ * appearance as an absent setting and restore an older theme.
+ */
 export function resetAppearance() {
-  for (const key of [THEME_KEY, LOOK_KEY]) {
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      // Storage can't be reached, so there is nothing saved to undo.
-    }
+  try {
+    localStorage.setItem(THEME_KEY, DEFAULT_PREF);
+    localStorage.setItem(LOOK_KEY, serializeLook(DEFAULT_LOOK));
+  } catch {
+    // Storage can be blocked or full; the default still applies until the app closes.
   }
+  markLibraryChanged();
   commit(DEFAULT_PREF, { ...DEFAULT_LOOK });
 }
 
@@ -162,7 +168,10 @@ function refreshSavedLook(look: Look) {
     const saved = localStorage.getItem(LOOK_KEY);
     if (saved === null) return;
     const fresh = serializeLook(look);
-    if (saved !== fresh) localStorage.setItem(LOOK_KEY, fresh);
+    if (saved !== fresh) {
+      localStorage.setItem(LOOK_KEY, fresh);
+      markLibraryChanged();
+    }
   } catch {
     // Storage can't be reached; the app still has the look in memory.
   }
