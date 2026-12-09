@@ -14,7 +14,7 @@ import {
 } from '../lib/cloudStorage';
 import type { MicrosoftStorageSettings } from '../lib/azureIdentity';
 import { Toggle } from './common';
-import { StorageAccountSheet } from './StorageAccountSheet';
+import { DirectStorageAccountSheet as StorageAccountSheet } from './DirectStorageAccountSheet';
 
 const DETAILS = { tenantId: 'tenant', clientId: 'client', containerUrl: 'https://account.blob.core.windows.net/backups' };
 

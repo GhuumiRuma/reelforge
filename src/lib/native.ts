@@ -101,6 +101,7 @@ export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit):
     shouldEncodeUrlParams: false,
     connectTimeout: 20_000,
     readTimeout: 60_000,
+    disableRedirects: init?.redirect === 'error' || init?.redirect === 'manual',
   });
   if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   // Asked for an arraybuffer, CapacitorHttp sends the body as base64, except error bodies and anything

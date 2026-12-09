@@ -49,16 +49,17 @@ import '@fontsource/roboto-mono/700-italic.css';
 import './styles.css';
 import { App } from './App';
 import { useApp } from './state/app';
-import { restoreCloudConnection } from './lib/cloudStorage';
+import { restoreBrowseConnection } from './lib/cloudAccess';
 import { trackKeyboard } from './lib/device';
 import { startNativeLibraryMirror } from './lib/libraryMirror';
 import { isNativeApp } from './lib/util';
 import { initTheme } from './state/theme';
+import { toast } from './state/store';
 
 initTheme();
 trackKeyboard();
 startNativeLibraryMirror();
-void restoreCloudConnection();
+void restoreBrowseConnection().catch(() => toast('Could not restore the cloud connection. Open Settings and sign in again.', 'error'));
 
 // The Android app updates by installing a new APK, so it doesn't use the offline service worker.
 const updateSW = isNativeApp()

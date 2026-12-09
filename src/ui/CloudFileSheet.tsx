@@ -1,7 +1,8 @@
 import { Clapperboard, Download, File as FileIcon, Image as ImageIcon, Music, Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { displayName, fileKind, isVisual, mimeFor, relativeFolder } from '../lib/cloudBrowse';
-import { downloadAzureBlob, signedBlobUrl, type AzureBlobConnection, type CloudFile } from '../lib/cloudStorage';
+import type { CloudFile } from '../lib/cloudStorage';
+import { downloadCloudFile, signedCloudUrl, type CloudConnection } from '../lib/cloudAccess';
 import { formatBytes } from '../lib/util';
 import { Progress, Sheet } from './common';
 
@@ -9,7 +10,7 @@ import { Progress, Sheet } from './common';
 const PREVIEW_LIMIT = 100 * 1024 * 1024;
 
 interface Props {
-  connection: AzureBlobConnection;
+  connection: CloudConnection;
   file: CloudFile;
   /** a transfer is already running, so the actions wait */
   busy: boolean;
@@ -49,7 +50,7 @@ export function CloudFileSheet({ connection, file, busy, onClose, onDownload, on
 }
 
 interface PreviewProps {
-  connection: AzureBlobConnection;
+  connection: CloudConnection;
   file: CloudFile;
   name: string;
 }
@@ -60,7 +61,7 @@ interface PreviewProps {
  */
 function Preview({ connection, file, name }: PreviewProps) {
   const kind = fileKind(file.name, file.contentType);
-  const direct = signedBlobUrl(connection, file.path);
+  const direct = signedCloudUrl(connection, file.path);
   const [loaded, setLoaded] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -79,7 +80,7 @@ function Preview({ connection, file, name }: PreviewProps) {
     setProblem(null);
     setProgress(0);
     try {
-      const blob = await downloadAzureBlob(connection, file.path, {
+      const blob = await downloadCloudFile(connection, file.path, {
         size: file.size,
         contentType: mimeFor(file.name, file.contentType),
         signal: controller.signal,

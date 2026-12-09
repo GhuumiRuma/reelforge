@@ -4,7 +4,8 @@
  * big ones at once, and a file that has vanished from the container is skipped, not fatal.
  */
 import { displayName, mimeFor, saveNames } from './cloudBrowse';
-import { CloudStorageError, downloadAzureBlob, type AzureBlobConnection, type CloudFile } from './cloudStorage';
+import { CloudStorageError, type CloudFile } from './cloudStorage';
+import { downloadCloudFile, type CloudConnection } from './cloudAccess';
 import { downloadBlob, isNativeApp, numberedName } from './util';
 
 export interface TransferProgress {
@@ -56,7 +57,7 @@ export function overallFraction(p: TransferProgress): number {
 }
 
 async function fetchEach<T>(
-  connection: AzureBlobConnection,
+  connection: CloudConnection,
   files: readonly CloudFile[],
   options: TransferOptions,
   keep: (blob: Blob, file: CloudFile, index: number) => Promise<T>,
@@ -79,7 +80,7 @@ async function fetchEach<T>(
     const base = { index, count: files.length, name: displayName(file.name), size: file.size, doneBytes, allBytes, finished: kept.length };
     emit({ ...base, received: 0, total: file.size }, true);
     try {
-      const blob = await downloadAzureBlob(connection, file.path, {
+      const blob = await downloadCloudFile(connection, file.path, {
         size: file.size,
         contentType: file.contentType,
         signal: options.signal,
@@ -121,7 +122,7 @@ export function downloadSummary(result: DeviceDownload): string {
 
 /** Saves the files to the device: Documents/ReelForge/Cloud on Android, the browser's downloads elsewhere. */
 export async function downloadToDevice(
-  connection: AzureBlobConnection,
+  connection: CloudConnection,
   files: readonly CloudFile[],
   options: TransferOptions = {},
 ): Promise<DeviceDownload> {
@@ -140,7 +141,7 @@ export async function downloadToDevice(
 
 /** Fetches the files into memory as `File`s the editor can import, labelled so it recognises them. */
 export async function fetchAsFiles(
-  connection: AzureBlobConnection,
+  connection: CloudConnection,
   files: readonly CloudFile[],
   options: TransferOptions = {},
 ): Promise<FetchedFiles> {

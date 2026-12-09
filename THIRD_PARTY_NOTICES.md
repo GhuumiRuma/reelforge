@@ -150,6 +150,7 @@ version.
 | `@capacitor/core`, `@capacitor/android` | MIT | Copyright (c) 2017-present Drifty Co. |
 | `@capacitor/filesystem` | MIT | Copyright (c) 2025 Ionic |
 | `@capacitor/share` | MIT | Copyright 2020-present Ionic |
+| `@noble/hashes` | MIT | Copyright (c) 2022 Paul Miller (https://paulmillr.com). Incremental SHA-256 for shared cloud library transfers. |
 | `@capacitor/synapse` | MIT (its `LICENSE.md`; its `package.json` says ISC) | Copyright (c) 2025 Ionic |
 | `fflate` | MIT | Copyright (c) 2026 Arjun Barrett |
 | `immer` | MIT | Copyright (c) 2017 Michel Weststrate |

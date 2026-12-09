@@ -117,6 +117,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
         String tenant = call.getString("tenantId", "");
         String client = call.getString("clientId", "");
         String container = call.getString("containerUrl", "");
+        boolean library = "library".equals(call.getString("audience", ""));
         try {
             UUID.fromString(tenant);
             UUID.fromString(client);
@@ -138,6 +139,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
         pendingDetails.put("tenantId", tenant);
         pendingDetails.put("clientId", client);
         pendingDetails.put("containerUrl", container);
+        if (library) pendingDetails.put("audience", "library");
         String authority = "https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/";
         AuthorizationServiceConfiguration configuration = new AuthorizationServiceConfiguration(
             Uri.parse(authority + "authorize"), Uri.parse(authority + "token")
@@ -146,7 +148,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
             configuration, client, ResponseTypeValues.CODE,
             Uri.parse(getContext().getPackageName() + "://oauth2redirect")
         )
-            .setScope("https://storage.azure.com/user_impersonation offline_access")
+            .setScope((library ? "api://" + client + "/Library.ReadWrite" : "https://storage.azure.com/user_impersonation") + " offline_access")
             .setPrompt("select_account")
             .build();
         expectedState = request.state;
@@ -174,7 +176,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
             if (data == null || AuthorizationException.GeneralErrors.USER_CANCELED_AUTH_FLOW.equals(error)) {
                 call.reject("Microsoft sign-in was cancelled.", "CANCELLED");
             } else {
-                call.reject("Microsoft sign-in failed. Check the tenant, mobile redirect URI and Azure Storage delegated permission.");
+                call.reject("Microsoft sign-in failed. Check the tenant, mobile redirect URI and delegated permission for this connection.");
             }
             return;
         }
@@ -189,7 +191,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
             if (attempt != generation || pendingSignIn != call) return;
             pendingSignIn = null;
             if (tokens == null || tokenError != null || tokens.accessToken == null) {
-                call.reject("Microsoft could not authorize storage access. Check the public-client redirect URI and consent for Azure Storage user_impersonation.");
+                call.reject("Microsoft could not authorize this connection. Check the public-client redirect URI and delegated permission consent.");
                 return;
             }
             candidate.update(tokens, null);
@@ -263,6 +265,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
             restored.put("tenantId", json.getString("tenantId"));
             restored.put("clientId", json.getString("clientId"));
             restored.put("containerUrl", json.getString("containerUrl"));
+            if ("library".equals(json.optString("audience"))) restored.put("audience", "library");
             session = state;
             details = restored;
             kept = true;
@@ -281,6 +284,14 @@ public final class ReelForgeIdentityPlugin extends Plugin {
     private void returnAccessToken(PluginCall call) {
         AuthState current = session;
         long attempt = generation;
+        String audience = call.getString("audience", "");
+        if (details != null && (!audience.equals(details.optString("audience"))
+            || ("library".equals(audience) && (!Objects.equals(call.getString("containerUrl"), details.optString("containerUrl"))
+                || !Objects.equals(call.getString("clientId"), details.optString("clientId"))
+                || !Objects.equals(call.getString("tenantId"), details.optString("tenantId")))))) {
+            call.reject("This sign-in belongs to a different connection. Sign in again.", "SIGNED_OUT");
+            return;
+        }
         if (destroyed || current == null || !current.isAuthorized()) {
             call.reject("Sign in to Microsoft again.", "SIGNED_OUT");
             return;
@@ -369,6 +380,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
         value.put("tenantId", details.optString("tenantId"));
         value.put("clientId", details.optString("clientId"));
         value.put("containerUrl", details.optString("containerUrl"));
+        if ("library".equals(details.optString("audience"))) value.put("audience", "library");
         value.put("kept", kept);
         return value;
     }
@@ -387,6 +399,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
             json.put("tenantId", details.optString("tenantId"));
             json.put("clientId", details.optString("clientId"));
             json.put("containerUrl", details.optString("containerUrl"));
+            if ("library".equals(details.optString("audience"))) json.put("audience", "library");
             json.put("authState", state.jsonSerializeString());
             return json.toString();
         } catch (JSONException error) {

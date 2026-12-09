@@ -41,16 +41,11 @@ import {
   type KindFilter,
   type SortKey,
 } from '../lib/cloudBrowse';
+import type { CloudEntry, CloudFile } from '../lib/cloudStorage';
 import {
-  canListCloudFiles,
-  listAzureBlobs,
-  readCloudConnection,
-  restoreCloudConnection,
-  signedBlobUrl,
-  type AzureBlobConnection,
-  type CloudEntry,
-  type CloudFile,
-} from '../lib/cloudStorage';
+  canBrowse, listCloudFiles, readBrowseConnection, restoreBrowseConnection,
+  signedCloudUrl, connectionLabel, type CloudConnection,
+} from '../lib/cloudAccess';
 import { downloadSummary, downloadToDevice, fetchAsFiles, overallFraction, type TransferProgress } from '../lib/cloudTransfer';
 import { haptic } from '../lib/haptics';
 import { goHome } from '../lib/route';
@@ -102,7 +97,9 @@ const readPrefs = (): Prefs => {
   };
 };
 
-const labelOf = (conn: AzureBlobConnection | null) => (conn ? `${conn.account}/${conn.container}` : '');
+const labelOf = connectionLabel;
+const targetOf = (connection: CloudConnection | null) => connection?.provider === 'streamstudio-library'
+  ? `${connection.serviceAddress}|${connection.tenantId}|${connection.clientId}` : connection?.containerUrl;
 const isAbort = (error: unknown) => (error as { name?: string } | null)?.name === 'AbortError';
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -114,9 +111,9 @@ function stopText(error: unknown, progress: TransferProgress | null, verb: strin
   return error instanceof Error && error.message ? error.message : `${verb} failed. Try again.`;
 }
 
-/** Browse the connected Azure container like a file manager, then download or start a project from what you pick. */
+/** Browse the shared catalog or direct container, then download or start a project from what you pick. */
 export function CloudExplorer() {
-  const [conn, setConn] = useState<AzureBlobConnection | null>(() => readCloudConnection());
+  const [conn, setConn] = useState<CloudConnection | null>(() => readBrowseConnection());
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
   const [prefix, setPrefix] = useState('');
   const [scope, setScope] = useState<Scope>('folder');
@@ -141,13 +138,15 @@ export function CloudExplorer() {
   const firstPrefix = useRef(true);
   const mounted = useRef(false);
 
-  const canList = conn !== null && canListCloudFiles(conn);
+  const canList = conn !== null && canBrowse(conn);
 
   useEffect(() => {
     mounted.current = true;
     // On a cold start the explorer can open before Android has handed back a kept sign-in.
-    void restoreCloudConnection().then((restored) => {
+    void restoreBrowseConnection().then((restored) => {
       if (restored && mounted.current) setConn(restored);
+    }).catch((error: unknown) => {
+      if (mounted.current) { setProblem(explainCloudError(error)); setStatus('error'); }
     });
     return () => {
       mounted.current = false;
@@ -170,7 +169,7 @@ export function CloudExplorer() {
     setEntries([]);
     setNext(null);
     setLoadingMore(false);
-    listAzureBlobs(conn, { prefix, delimiter: scope === 'all' ? null : '/', signal: abort.signal })
+    listCloudFiles(conn, { prefix, delimiter: scope === 'all' ? null : '/', signal: abort.signal })
       .then((page) => {
         if (abort.signal.aborted) return;
         setEntries([...page.folders, ...page.files]);
@@ -228,8 +227,8 @@ export function CloudExplorer() {
   };
 
   const closeConnection = () => {
-    const now = readCloudConnection();
-    if (labelOf(now) !== labelOf(conn)) {
+    const now = readBrowseConnection();
+    if (targetOf(now) !== targetOf(conn)) {
       setPrefix('');
       setScope('folder');
       setSelected(new Set());
@@ -245,7 +244,7 @@ export function CloudExplorer() {
     moreAbort.current = abort;
     setLoadingMore(true);
     try {
-      const page = await listAzureBlobs(conn, {
+      const page = await listCloudFiles(conn, {
         prefix,
         delimiter: scope === 'all' ? null : '/',
         marker: next,
@@ -349,7 +348,8 @@ export function CloudExplorer() {
     }
   };
 
-  const crumbs = conn ? breadcrumbs(prefix, conn.container) : [];
+  const shared = conn?.provider === 'streamstudio-library';
+  const crumbs = conn ? breadcrumbs(prefix, shared ? 'Cloud library' : conn.container) : [];
   const folderCount = visible.length - visibleFiles.length;
   const counts =
     [
@@ -366,7 +366,7 @@ export function CloudExplorer() {
       <div className="empty cx-empty">
         <Cloud size={40} aria-hidden />
         <b>Connect your storage to see its files</b>
-        <p>Link an Azure Blob container to browse its folders, preview photos and clips, and download what you pick.</p>
+        <p>Connect the same cloud library as StreamStudio, or a direct Azure container, to browse, download and start a project from your files.</p>
         <div className="cx-empty-actions">
           <button className="primary-btn" onClick={() => setConnecting(true)}>
             Connect storage
@@ -445,11 +445,12 @@ export function CloudExplorer() {
     body = (
       <div className="empty cx-empty">
         <Folder size={40} aria-hidden />
-        <b>{prefix ? 'This folder is empty' : 'This container is empty'}</b>
+        <b>{prefix ? 'This folder is empty' : shared ? 'This library is empty' : 'This container is empty'}</b>
         <p>
           {prefix
             ? 'Everything in it may have been moved or deleted.'
-            : 'Files you upload from ReelForge, or add in the Azure portal, show up here.'}
+            : shared ? 'Videos you explicitly upload from ReelForge appear in Reels. Your StreamStudio files appear in their own categories.'
+              : 'Files you upload from ReelForge, or add in the Azure portal, show up here.'}
         </p>
         <div className="cx-empty-actions">
           {prefix ? (
@@ -705,7 +706,7 @@ export function CloudExplorer() {
 
 interface ItemProps {
   entry: CloudEntry;
-  conn: AzureBlobConnection;
+  conn: CloudConnection;
   view: View;
   selected: boolean;
   anySelected: boolean;
@@ -776,9 +777,9 @@ function useNear(enabled: boolean) {
  * A SAS connection can show the real picture or first frame. A Microsoft-signed one has no link to
  * hand an image tag, so it shows the kind of file; the detail sheet can still load a preview.
  */
-function Thumb({ conn, file }: { conn: AzureBlobConnection; file: CloudFile }) {
+function Thumb({ conn, file }: { conn: CloudConnection; file: CloudFile }) {
   const kind: FileKind = fileKind(file.name, file.contentType);
-  const url = useMemo(() => (kind === 'image' || kind === 'video' ? signedBlobUrl(conn, file.path) : null), [conn, file.path, kind]);
+  const url = useMemo(() => (kind === 'image' || kind === 'video' ? signedCloudUrl(conn, file.path) : null), [conn, file.path, kind]);
   const [ref, near] = useNear(url !== null);
   const [failed, setFailed] = useState(false);
   const Icon = ICONS[kind];

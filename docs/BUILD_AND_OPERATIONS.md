@@ -86,6 +86,65 @@ without prompting at launch; Home offers an explicit action to enable the
 Documents recovery copy. FileProvider grants temporary access to files selected
 for native sharing; it is not publicly exported.
 
+## Shared StreamStudio cloud library
+
+Settings > Cloud storage now starts with StreamStudio's setup-code-first flow:
+paste `streamstudio-cloud-v1:` followed by base64url UTF-8 JSON with
+`version: 1`, `tenantId`, `clientId` and `serviceAddress`, then choose Microsoft
+sign-in. Padded base64 and the earlier `Directory ID:`, `App ID:` and
+`Library address:` output are also accepted. Use the existing StreamStudio
+library and its existing owner account, not another storage account.
+
+The Android public client requests `api://{clientId}/Library.ReadWrite` and
+`offline_access` from the setup tenant. It uses the **same app registration**
+as the broker. Operators must add the native redirect URIs
+`io.github.monicariverawork.reelforge://oauth2redirect` and
+`io.github.monicariverawork.reelforge.experimental://oauth2redirect` to that
+registration's mobile/desktop authentication configuration, retaining
+StreamStudio's existing desktop redirect. No client secret, Azure Storage token
+or Microsoft Graph permission is used for broker access. Do not change the app
+package IDs to work around a missing registration.
+
+The existing broker must include the companion StreamStudio Reels changes.
+ReelForge sends `X-StreamStudio-Library-Capabilities: reels`, lists
+`GET library/assets`, starts `POST library/uploads` with kind `video` and role
+`reel`, uploads bounded Azure blocks through the returned per-object SAS, then
+calls `POST library/assets/{id}/complete`. Grants are restricted to HTTPS
+public-cloud Azure Blob hosts and the expected asset/version. Broker Bearer
+tokens never go to Blob Storage; authenticated broker requests do not follow
+redirects. Incremental SHA-256 avoids loading a whole large video into the
+JavaScript heap while hashing. Managed downloads verify the catalog hash and
+length before device save or project import. Legacy raw files have no catalog
+hash to verify, so only their length is checked.
+
+Cloud files uses the shared catalog categories and the existing explicit
+download/start-project workflow. Existing `reelforge/uploads/**` videos are
+shown by the broker as read-only Reels; download grants resolve their original
+paths. No files are moved or migrated. Upload videos in the connection sheet,
+or tap **Upload to Reels** after exporting a video. Saving/exporting alone
+never uploads it. The shared broker accepts MP4 video; other source formats
+must first be imported/exported as MP4 in ReelForge. Files must be non-empty,
+at most 64 GiB, and have a name no longer than 200 characters.
+A cancelled upload can leave a pending broker reservation;
+retrying the same file uses the broker's existing deduplication/reservation
+behavior. Broker space limits and permission failures are shown explicitly.
+
+Shared library Microsoft sign-in is currently supported only in Android.
+Web/iOS do not claim this connection works; direct Azure container SAS remains
+available. Direct Azure Microsoft sign-in also remains available on Android.
+Switching to the shared library replaces the current direct connection; to
+use direct cloud backups, disconnect the shared library and connect directly
+again. Backups keep their existing direct Azure path and are never categorized
+as Reels. Public library setup details can be remembered, but they and native
+credentials are excluded from backups.
+
+These changes do **not** deploy the broker, modify the Entra registration, or
+change storage CORS. Android uses native HTTP. Any future browser sign-in would
+also require broker CORS for the exact app origin, GET/POST/OPTIONS, Authorization,
+Content-Type and `X-StreamStudio-Library-Capabilities`, plus Blob CORS for the
+existing block/range transfer headers. Live owner sign-in and cross-app transfers
+must be checked against the deployed broker after operator setup.
+
 ## Stable Android workflow
 
 `.github/workflows/android.yml` runs for pushes and manual dispatches:
