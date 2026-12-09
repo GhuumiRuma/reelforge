@@ -10,6 +10,7 @@ import type { Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
 import { deleteProject, listProjects, saveProject, storageInfo } from '../lib/db';
 import { canEncodeVideo, pickFiles } from '../lib/device';
+import { hasHostNetwork } from '../lib/hostNetwork';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../lib/libraryMirror';
 import type { LibrarySyncProgress } from '../lib/libraryMirror';
 import { LIBRARY_CHANGED_EVENT } from '../lib/librarySnapshot';
@@ -219,7 +220,7 @@ export function Home() {
           <Scissors size={26} aria-hidden />
           <span>
             <b>Clip studio</b>
-            <small>{isNativeApp() ? 'YouTube, links and files' : 'Links and files'}</small>
+            <small>{isNativeApp() || hasHostNetwork() ? 'YouTube, links and files' : 'Links and files'}</small>
           </span>
         </button>
         <button className="new-project alt wide" onClick={openCloud}>

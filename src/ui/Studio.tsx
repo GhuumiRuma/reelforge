@@ -54,12 +54,13 @@ import {
 import { listClips, listFolders, putClip, putFolder, requestPersistence } from '../lib/db';
 import { acquireWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
+import { hasHostNetwork } from '../lib/hostNetwork';
 import { probe } from '../lib/media';
 import { anyFetch, nativeNet } from '../lib/native';
-import { parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
+import { downloadSocial, parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
 import { goHome } from '../lib/route';
 import { clamp, formatBytes, formatClock, formatDuration, parseTime, safeFileName, uid } from '../lib/util';
-import { canUseYouTubeApi, prepareYouTubeDownload, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
+import { canUseYouTubeApi, downloadYouTube, prepareYouTubeDownload, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
 import { toast } from '../state/store';
 import { prettyName } from './actions';
 import { BackgroundRemovalControls } from './BackgroundRemovalControls';
@@ -124,7 +125,8 @@ export function Studio() {
   const [backgroundRemoval, setBackgroundRemoval] = useState<BackgroundRemoval>({ ...DEFAULT_BACKGROUND_REMOVAL });
   const [name, setName] = useState('');
   const [folders, setFolders] = useState<ClipFolder[]>([]);
-  const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs<Prefs>(PREFS_KEY, { quality: 720, folderId: null }));
+  // A computer has room for the best the downloader can get; a phone starts lower to spare its memory.
+  const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs<Prefs>(PREFS_KEY, { quality: hasHostNetwork() ? 1080 : 720, folderId: null }));
   const [busy, setBusy] = useState<Busy | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ name: string; size: number } | null>(null);
@@ -528,7 +530,21 @@ export function Studio() {
     const ctl = new AbortController();
     setBusy({ label: `Opening the ${SITE_NAMES[link.site]} post`, progress: null, ctl });
     playerRef.current?.pause();
+    const lock = canBackgroundDownload() ? null : await acquireWakeLock();
     try {
+      if (!canBackgroundDownload()) {
+        const got = await downloadSocial(link, nativeNet, {
+          maxHeight: prefs.quality,
+          signal: ctl.signal,
+          onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
+        });
+        if (ctl.signal.aborted) return;
+        setResults(null);
+        await openFile(got.blob, `${got.title}.mp4`, { sourceUrl: link.url });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        haptic('medium');
+        return;
+      }
       const got = await prepareSocialDownload(link, nativeNet, {
         maxHeight: prefs.quality,
         signal: ctl.signal,
@@ -556,6 +572,7 @@ export function Studio() {
       console.error(err);
       setError(err instanceof SocialError ? err.message : `Couldn’t download from ${SITE_NAMES[link.site]}. Check your connection and try again.`);
     } finally {
+      void lock?.release();
       setBusy((b) => (b?.ctl === ctl && !b.nativeJobId ? null : b));
     }
   };
@@ -586,7 +603,26 @@ export function Studio() {
     setError(null);
     setBusy({ label: 'Connecting to YouTube', progress: null, ctl });
     playerRef.current?.pause();
+    const lock = canBackgroundDownload() ? null : await acquireWakeLock();
     try {
+      if (!canBackgroundDownload()) {
+        const got = await downloadYouTube(id, {
+          kind: want,
+          maxHeight: prefs.quality,
+          signal: ctl.signal,
+          onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
+        });
+        let blob: Blob;
+        if (got.video && got.audio) {
+          setBusy({ label: 'Joining picture and sound', progress: null, ctl });
+          blob = await muxStreams(got.video, got.audio, ctl.signal);
+        } else blob = (got.video ?? got.audio)!;
+        if (ctl.signal.aborted) return;
+        const ext = got.video ? 'mp4' : blob.type.includes('webm') ? 'webm' : 'm4a';
+        await openFile(blob, `${got.title || title}.${ext}`, { youtubeId: id, quality: got.video ? prefs.quality : undefined, keepTimes: true });
+        haptic('medium');
+        return;
+      }
       const got = await prepareYouTubeDownload(id, {
         kind: want,
         maxHeight: prefs.quality,
@@ -616,6 +652,7 @@ export function Studio() {
       console.error(err);
       setError((err as Error)?.message || 'Downloading failed.');
     } finally {
+      void lock?.release();
       setBusy((b) => (b?.ctl === ctl && !b.nativeJobId ? null : b));
     }
   };
@@ -940,7 +977,9 @@ export function Studio() {
               </button>
               <p className="note">
                 {native
-                  ? 'The download continues if you leave ReelForge or lock the screen. When it is ready, open Clip studio to make your clip. Only download videos you own or have permission to use.'
+                  ? canBackgroundDownload()
+                    ? 'The download continues if you leave ReelForge or lock the screen. When it is ready, open Clip studio to make your clip. Only download videos you own or have permission to use.'
+                    : 'The whole video is downloaded to this device once; then you can save as many clips from it as you like. Only clip videos you own or have permission to use.'
                   : 'Downloading from YouTube works in the Android app. In a browser you can still watch and mark the times.'}
               </p>
             </>
@@ -1059,7 +1098,7 @@ export function Studio() {
           <b>Make a clip</b>
           <span>
             {native
-              ? 'Search YouTube, paste a YouTube, TikTok or Instagram link, or tap the folder button to clip a video or song from this phone.'
+              ? 'Search YouTube, paste a YouTube, TikTok or Instagram link, or tap the folder button to clip a video or song from this device.'
               : 'Paste a YouTube link to watch it, or tap the folder button to clip a video or song from this device.'}
           </span>
           <button className="secondary-btn" onClick={fromDevice}>
