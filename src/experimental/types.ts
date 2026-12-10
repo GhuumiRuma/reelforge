@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { LibrarySettings } from '../lib/cloudLibrary';
 
 /** A feature ReelForge Experimental is trying, as its Experimental features sheet lists it. */
 export interface ExperimentalFeature {
@@ -15,4 +16,11 @@ export interface ExperimentalFeature {
 export interface Experimental {
   /** The home screen header's button for the Experimental features sheet; null outside the experimental build. */
   HomeButton: ComponentType | null;
+  /** Streamlined cloud library connect on the Connect cloud library sheet; null outside the experimental build. */
+  LibraryConnect: {
+    /** Settings for a pasted or scanned setup code, a library address or a library name. */
+    resolve(text: string, signal?: AbortSignal): Promise<LibrarySettings>;
+    /** Fills the setup field from Stream Studio's QR code; renders nothing where the camera can't read QR codes. */
+    ScanButton: ComponentType<{ disabled?: boolean; onScan: (code: string) => void }>;
+  } | null;
 }

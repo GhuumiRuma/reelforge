@@ -52,7 +52,7 @@ const stop = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 };
 
-function validateSettings(raw: LibrarySettings): LibrarySettings {
+export function validateSettings(raw: LibrarySettings): LibrarySettings {
   if (typeof raw?.tenantId !== 'string' || typeof raw.clientId !== 'string' || typeof raw.serviceAddress !== 'string') {
     throw new CloudStorageError('Paste the complete StreamStudio cloud library setup code.');
   }

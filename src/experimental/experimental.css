@@ -19,3 +19,17 @@
   flex-direction: column;
   gap: 2px;
 }
+
+.exp-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.exp-scan-video {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  background: var(--stage);
+  border-radius: calc(12px * var(--rs));
+}

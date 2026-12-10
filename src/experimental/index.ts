@@ -3,6 +3,11 @@
  * build includes anything from this folder (see README.md here); every other build gets ./off.ts instead.
  */
 import { ExperimentalButton } from './ExperimentalSheet';
+import { LibraryScanButton } from './LibraryScanButton';
+import { resolveLibrarySetup } from './libraryConnect';
 import type { Experimental } from './types';
 
-export const experimental: Experimental = { HomeButton: ExperimentalButton };
+export const experimental: Experimental = {
+  HomeButton: ExperimentalButton,
+  LibraryConnect: { resolve: resolveLibrarySetup, ScanButton: LibraryScanButton },
+};

@@ -5,4 +5,4 @@
  */
 import type { Experimental } from './types';
 
-export const experimental: Experimental = { HomeButton: null };
+export const experimental: Experimental = { HomeButton: null, LibraryConnect: null };
