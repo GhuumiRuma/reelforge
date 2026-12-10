@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -35,7 +36,8 @@ public final class ReelForgeHttpPlugin extends Plugin {
                 connection.setReadTimeout(60_000);
                 connection.setInstanceFollowRedirects(false);
                 if (requestHeaders != null) {
-                    for (String key : requestHeaders.keys()) {
+                    for (Iterator<String> keys = requestHeaders.keys(); keys.hasNext();) {
+                        String key = keys.next();
                         if (!"cookie".equalsIgnoreCase(key)) connection.setRequestProperty(key, requestHeaders.getString(key));
                     }
                 }
