@@ -37,7 +37,16 @@ interface NativeLibraryPlugin {
   storageInfo(): Promise<{ available: number }>;
 }
 
+interface NativeHttpPlugin {
+  getLimited(options: {
+    url: string;
+    headers: Record<string, string>;
+    maxBytes: number;
+  }): Promise<{ status: number; headers: Record<string, string>; url: string; data: string; tooLarge: boolean }>;
+}
+
 const libraryPlugin = registerPlugin<NativeLibraryPlugin>('ReelForgeLibrary');
+const httpPlugin = registerPlugin<NativeHttpPlugin>('ReelForgeHttp');
 
 /** Reports whether Capacitor is running on a native platform rather than in the web build. */
 export const isNative = (): boolean => Capacitor.isNativePlatform();
@@ -120,6 +129,21 @@ export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit):
         : new TextEncoder().encode(typeof data === 'object' ? JSON.stringify(data) : String(data ?? ''));
   const nullBody = res.status === 204 || res.status === 304 || method === 'HEAD';
   const response = new Response(nullBody ? null : bytes, { status: res.status, headers: res.headers });
+  Object.defineProperty(response, 'url', { value: res.url || url });
+  return response;
+}
+
+/** A cookie-free native GET that bounds the response body while the platform reads it. */
+export async function nativeFetchLimited(input: RequestInfo | URL, init: RequestInit | undefined, maxBytes: number): Promise<Response> {
+  const { url, method, headers } = await describe(input, init);
+  if (method !== 'GET' || !Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes > 4096) {
+    throw new TypeError('A bounded native GET requires a response limit from 0 to 4096 bytes.');
+  }
+  if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const res = await httpPlugin.getLimited({ url, headers, maxBytes });
+  if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const nullBody = res.tooLarge || res.status === 204 || res.status === 304;
+  const response = new Response(nullBody ? null : res.data, { status: res.status, headers: res.headers });
   Object.defineProperty(response, 'url', { value: res.url || url });
   return response;
 }

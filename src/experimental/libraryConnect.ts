@@ -41,10 +41,12 @@ export function libraryAddress(text: string): URL {
 }
 
 async function readSmall(response: Response): Promise<string | null> {
-  if (Number(response.headers.get('content-length')) > MAX_REPLY) return null;
+  if (Number(response.headers.get('content-length')) > MAX_REPLY) {
+    void response.body?.cancel().catch(() => {});
+    return null;
+  }
   if (!response.body) {
-    const text = await response.text();
-    return new TextEncoder().encode(text).length > MAX_REPLY ? null : text;
+    return '';
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -82,7 +84,9 @@ export async function resolveLibrarySetup(text: string, signal?: AbortSignal): P
   let response: Response;
   try {
     const url = new URL(LIBRARY_SETUP_PATH, address);
-    response = isNativeApp() ? await (await import('../lib/native')).nativeFetch(url, init) : await fetch(url, init);
+    response = isNativeApp()
+      ? await (await import('../lib/native')).nativeFetchLimited(url, init, MAX_REPLY)
+      : await fetch(url, init);
   } catch (error) {
     stop(signal);
     throw unreachable(error);

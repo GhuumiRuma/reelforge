@@ -63,6 +63,26 @@ describe('resolveLibrarySetup', () => {
       await expect(resolveLibrarySetup(broker)).rejects.toThrow(/didn't answer like a library/);
     }
   });
+
+  it('cancels a browser response whose declared size exceeds the limit', async () => {
+    const cancel = vi.fn(async () => undefined);
+    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('x')); },
+      cancel,
+    }), { headers: { 'content-length': '4097' } }));
+    await expect(resolveLibrarySetup(broker)).rejects.toThrow(/didn't answer like a library/);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a streamed browser response as soon as it crosses the limit', async () => {
+    const cancel = vi.fn(async () => undefined);
+    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('x'.repeat(4097))); },
+      cancel,
+    })));
+    await expect(resolveLibrarySetup(broker)).rejects.toThrow(/didn't answer like a library/);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
 });
 
 it('recognizes only a whole Stream Studio setup code in a scanned QR', () => {

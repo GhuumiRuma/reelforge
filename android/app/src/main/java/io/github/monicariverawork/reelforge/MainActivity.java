@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ReelForgeDownloadPlugin.class);
         registerPlugin(ReelForgeIdentityPlugin.class);
         registerPlugin(ReelForgeLibraryPlugin.class);
+        registerPlugin(ReelForgeHttpPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

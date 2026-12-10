@@ -5,6 +5,7 @@ import {
   NATIVE_MAX_RANGE_BYTES,
   nativeLibraryDirectoryForMode,
   nativeFetch,
+  nativeFetchLimited,
   nativeFileInfo,
   nativeDocumentsPermission,
   nativeLibraryFreeBytes,
@@ -37,6 +38,8 @@ const fake = vi.hoisted(() => ({
   permissionRequests: 0,
   available: 10 * 1024 * 1024,
   requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string; disableRedirects?: boolean }[],
+  limitedRequests: [] as { url: string; headers: Record<string, string>; maxBytes: number }[],
+  limitedReply: null as null | { status: number; headers: Record<string, string>; url: string; data: string; tooLarge: boolean },
   reply: null as null | { status: number; headers: Record<string, string>; data: unknown },
 }));
 
@@ -44,6 +47,10 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@capacitor/core')>()),
   Capacitor: { isNativePlatform: () => true },
   registerPlugin: () => ({
+    getLimited: async (o: { url: string; headers: Record<string, string>; maxBytes: number }) => {
+      fake.limitedRequests.push(o);
+      return fake.limitedReply ?? { status: 200, headers: {}, url: o.url, data: '', tooLarge: false };
+    },
     indexFile: async ({ path }: { path: string }) => {
       fake.indexedPaths.push(path);
     },
@@ -298,6 +305,8 @@ describe('checking for a file already saved on the phone', () => {
 describe('fetching through the phone’s own networking', () => {
   beforeEach(() => {
     fake.reply = null;
+    fake.limitedRequests.length = 0;
+    fake.limitedReply = null;
   });
 
   it('sends the User-Agent and Referer a WebView Request drops, and leaves cookies to the phone’s cookie jar', async () => {
@@ -325,6 +334,23 @@ describe('fetching through the phone’s own networking', () => {
     expect(fake.requests.at(-1)?.disableRedirects).toBe(true);
     await nativeFetch('https://www.youtube.com/sw.js_data');
     expect(fake.requests.at(-1)?.disableRedirects).toBe(false);
+  });
+
+  it('uses the cookie-free bounded native request and discards an oversized body', async () => {
+    fake.limitedReply = {
+      status: 200, headers: { 'content-type': 'application/json' }, url: 'https://library.example.test/library/connection',
+      data: '', tooLarge: true,
+    };
+    const response = await nativeFetchLimited('https://library.example.test/library/connection', {
+      method: 'GET', credentials: 'omit', headers: { Accept: 'application/json' },
+    }, 4096);
+
+    expect(await response.text()).toBe('');
+    expect(fake.limitedRequests).toEqual([{
+      url: 'https://library.example.test/library/connection',
+      headers: { accept: 'application/json' },
+      maxBytes: 4096,
+    }]);
   });
 
   // CapacitorHttp sends text, not base64, for anything labelled JSON (parsed when it can be) and for error bodies.
