@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseLibrarySetup } from '../lib/cloudLibrary';
 import { isLibrarySetupCode, LIBRARY_SETUP_PATH, libraryAddress, resolveLibrarySetup } from './libraryConnect';
 
 const ids = { tenantId: '11111111-1111-4111-8111-111111111111', clientId: '22222222-2222-4222-8222-222222222222' };
@@ -12,16 +13,12 @@ beforeEach(() => { fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('libraryAddress', () => {
-  it('turns a library name, bare host or any URL on the broker into its root', () => {
-    for (const typed of ['studio', 'studio-broker', ' studio-broker.azurewebsites.net ', `${broker}library/assets?x=1#y`]) {
-      expect(libraryAddress(typed).toString()).toBe(broker);
-    }
-  });
-
-  it('refuses plain HTTP, credentials and non-addresses', () => {
-    expect(() => libraryAddress('http://studio-broker.azurewebsites.net')).toThrow(/https/);
-    expect(() => libraryAddress('https://me:pw@studio-broker.azurewebsites.net')).toThrow(/library address/);
-    expect(() => libraryAddress('two words')).toThrow(/library address/);
+  it('takes a trimmed HTTPS address and nothing after the name', () => {
+    expect(libraryAddress(` ${broker.slice(0, -1)} `).toString()).toBe(broker);
+    expect(() => libraryAddress('http://studio-broker.azurewebsites.net')).toThrow(/https:\/\//);
+    expect(() => libraryAddress(`${broker}?x=1`)).toThrow(/nothing after the name/);
+    expect(() => libraryAddress('https://me:pw@studio-broker.azurewebsites.net')).toThrow(/nothing after the name/);
+    expect(() => libraryAddress('studio-broker.azurewebsites.net')).toThrow(/library address/);
   });
 });
 
@@ -32,38 +29,39 @@ describe('resolveLibrarySetup', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('looks a library address up anonymously and signs in only to that address', async () => {
-    reply({ clientId: ids.clientId, version: 1, serviceAddress: broker.slice(0, -1), tenantId: ids.tenantId });
-    await expect(resolveLibrarySetup('studio')).resolves.toEqual({ ...ids, serviceAddress: broker });
+  it('asks the library anonymously and gives the same settings as its setup code', async () => {
+    reply({ clientId: ids.clientId, extra: 'later field', version: 1, tenantId: ids.tenantId });
+    const typed = ` ${broker.slice(0, -1)} `;
+    await expect(resolveLibrarySetup(typed)).resolves.toEqual(parseLibrarySetup(code({ version: 1, ...ids, serviceAddress: broker.slice(0, -1) })));
     const [url, init] = fetchMock.mock.calls[0];
     expect(String(url)).toBe(`${broker}${LIBRARY_SETUP_PATH}`);
+    expect(LIBRARY_SETUP_PATH).toBe('library/connection');
     expect(init).toMatchObject({ method: 'GET', credentials: 'omit', redirect: 'error' });
     expect(new Headers(init?.headers).has('Authorization')).toBe(false);
   });
 
-  it('accepts a reply carrying the setup code itself, or details without an address', async () => {
-    reply({ setupCode: code({ version: 1, ...ids, serviceAddress: broker }) });
-    await expect(resolveLibrarySetup(broker)).resolves.toEqual({ ...ids, serviceAddress: broker });
-    reply(ids);
-    await expect(resolveLibrarySetup(broker)).resolves.toEqual({ ...ids, serviceAddress: broker });
-  });
-
-  it('points to the full setup code when the broker has no address-only endpoint yet', async () => {
+  it('asks for the update or the whole code when the library has no address-only endpoint yet', async () => {
     reply('', 404);
-    await expect(resolveLibrarySetup('studio')).rejects.toMatchObject({ code: 'not-found', message: expect.stringMatching(/Copy setup code.*-Update/) });
-    fetchMock.mockRejectedValueOnce(new TypeError('offline'));
-    await expect(resolveLibrarySetup('studio')).rejects.toMatchObject({ code: 'network', message: expect.stringContaining('Copy setup code') });
+    await expect(resolveLibrarySetup(broker)).rejects.toMatchObject({ code: 'not-found', message: expect.stringMatching(/latest update.*-Update.*whole setup code/) });
+    reply({ version: 2, ...ids });
+    await expect(resolveLibrarySetup(broker)).rejects.toThrow(/latest update/);
   });
 
-  it('refuses a reply that names another library, a newer version or no valid IDs', async () => {
-    reply({ ...ids, serviceAddress: 'https://elsewhere-broker.azurewebsites.net' });
-    await expect(resolveLibrarySetup('studio')).rejects.toThrow(/different library/);
-    reply({ version: 2, ...ids });
-    await expect(resolveLibrarySetup('studio')).rejects.toThrow(/newer setup version/);
-    reply({ tenantId: 'nope', clientId: ids.clientId });
-    await expect(resolveLibrarySetup('studio')).rejects.toThrow(/valid Directory and App IDs/);
-    reply('<html>');
-    await expect(resolveLibrarySetup('studio')).rejects.toThrow(/did not return Stream Studio library setup/);
+  it("explains a library it couldn't reach", async () => {
+    reply('', 500);
+    await expect(resolveLibrarySetup(broker)).rejects.toThrow(/Couldn't reach the library/);
+    reply('', 302);
+    await expect(resolveLibrarySetup(broker)).rejects.toThrow(/Couldn't reach the library/);
+    fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+    await expect(resolveLibrarySetup(broker)).rejects.toMatchObject({ code: 'network', message: expect.stringContaining("Couldn't reach the library") });
+  });
+
+  it("refuses a reply that doesn't answer like a library", async () => {
+    for (const body of [{ version: 1, tenantId: 'nope', clientId: ids.clientId }, { version: 1, tenantId: ids.tenantId }, '<html>',
+      JSON.stringify({ version: 1, ...ids, padding: 'x'.repeat(4096) })]) {
+      reply(body);
+      await expect(resolveLibrarySetup(broker)).rejects.toThrow(/didn't answer like a library/);
+    }
   });
 });
 

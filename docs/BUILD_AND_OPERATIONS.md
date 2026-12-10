@@ -110,16 +110,16 @@ package IDs to work around a missing registration.
 
 **Quicker connect (Experimental).** ReelForge Experimental's connect sheet also takes Stream Studio's **Use this
 library in ReelForge** QR code (it holds the raw setup code text; scanning uses
-the WebView's `BarcodeDetector` and is hidden where that is missing) and a bare
-library address, host or name (`name` becomes
-`https://name-broker.azurewebsites.net/`). For an address, ReelForge sends an
-anonymous `GET library/setup` (no cookies, no Authorization, no redirects) and
-accepts either the setup JSON (`tenantId`, `clientId`, optional `version: 1`
-and `serviceAddress`, read by name) or `{ "setupCode": "streamstudio-cloud-v1:..." }`.
-A reply naming a different library origin is refused. Only brokers set up or
-updated with `-Update` have this endpoint; on 404, 405 or any failure the sheet
-asks for the full setup code, which always works. The endpoint path is
-`LIBRARY_SETUP_PATH` in `src/experimental/libraryConnect.ts`.
+the WebView's `BarcodeDetector` and is hidden where that is missing) and the
+library address alone (trimmed, `https://`, nothing after the name). For an
+address, ReelForge sends an anonymous `GET {serviceAddress}/library/connection`
+(no cookies, no Authorization, no redirects), reads at most 4 KB of
+`{"version":1,"tenantId":"<guid>","clientId":"<guid>"}` and ignores unknown
+fields. The connection is the typed address plus those IDs, the same as that
+library's setup code. Only brokers set up or updated with `-Update` have the
+endpoint: a 404 or another version asks for that update or the whole setup
+code, which always works. The path is `LIBRARY_SETUP_PATH` in
+`src/experimental/libraryConnect.ts`.
 
 The existing broker must include the companion StreamStudio Reels changes.
 ReelForge sends `X-StreamStudio-Library-Capabilities: reels`, lists

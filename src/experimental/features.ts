@@ -9,6 +9,6 @@ export const FEATURES: readonly ExperimentalFeature[] = [
     id: 'library-quick-connect',
     name: 'Quicker cloud library connect',
     description:
-      "In Settings → Cloud storage, scan the QR code from Stream Studio's Use this library in ReelForge card, or type just the library address or name instead of pasting the setup code. Address-only connect needs a library set up or updated with Stream Studio's latest setup script.",
+      "In Settings → Cloud storage, scan the QR code from Stream Studio's Use this library in ReelForge card, or type just the library address instead of pasting the setup code. Address-only connect needs a library set up or updated with Stream Studio's latest setup script.",
   },
 ];
