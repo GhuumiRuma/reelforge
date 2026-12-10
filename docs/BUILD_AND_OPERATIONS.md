@@ -101,9 +101,25 @@ as the broker. Operators must add the native redirect URIs
 `io.github.monicariverawork.reelforge://oauth2redirect` and
 `io.github.monicariverawork.reelforge.experimental://oauth2redirect` to that
 registration's mobile/desktop authentication configuration, retaining
-StreamStudio's existing desktop redirect. No client secret, Azure Storage token
+StreamStudio's existing desktop redirect. Stream Studio's
+`build/azure-cloud-library.ps1` registers both for new libraries; run it with
+`-Name <name> -Update` to add them to an existing library (that also redeploys
+the broker). No client secret, Azure Storage token
 or Microsoft Graph permission is used for broker access. Do not change the app
 package IDs to work around a missing registration.
+
+**Quicker connect (Experimental).** ReelForge Experimental's connect sheet also takes Stream Studio's **Use this
+library in ReelForge** QR code (it holds the raw setup code text; scanning uses
+the WebView's `BarcodeDetector` and is hidden where that is missing) and the
+library address alone (trimmed, `https://`, nothing after the name). For an
+address, ReelForge sends an anonymous `GET {serviceAddress}/library/connection`
+(no cookies, no Authorization, no redirects), reads at most 4 KB of
+`{"version":1,"tenantId":"<guid>","clientId":"<guid>"}` and ignores unknown
+fields. The connection is the typed address plus those IDs, the same as that
+library's setup code. Only brokers set up or updated with `-Update` have the
+endpoint: a 404 or another version asks for that update or the whole setup
+code, which always works. The path is `LIBRARY_SETUP_PATH` in
+`src/experimental/libraryConnect.ts`.
 
 The existing broker must include the companion StreamStudio Reels changes.
 ReelForge sends `X-StreamStudio-Library-Capabilities: reels`, lists

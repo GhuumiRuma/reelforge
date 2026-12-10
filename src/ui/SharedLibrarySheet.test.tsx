@@ -12,7 +12,9 @@ const settings = {
 const connection: LibraryConnection = { ...settings, provider: 'streamstudio-library', remembered: false };
 const harness = vi.hoisted(() => ({
   state: [] as unknown[], cursor: 0, supported: true, connection: null as LibraryConnection | null,
+  quick: null as null | { resolve: (text: string, signal?: AbortSignal) => Promise<unknown>; ScanButton: () => null },
 }));
+vi.mock('@experimental', () => ({ experimental: { get LibraryConnect() { return harness.quick; } } }));
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useState: (initial: unknown) => {
@@ -42,7 +44,7 @@ vi.mock('../state/store', () => ({ toast: vi.fn() }));
 vi.mock('./common', () => ({ Sheet: () => null, Toggle: () => null, Progress: () => null }));
 
 interface Props {
-  children?: ReactNode; disabled?: boolean;
+  children?: ReactNode; disabled?: boolean; value?: string; onScan: (code: string) => void;
   onClick: () => void; onChange: (value: unknown) => void; onSubmit: (event: { preventDefault: () => void }) => void;
 }
 const text = (node: ReactNode): string => {
@@ -73,6 +75,7 @@ beforeEach(() => {
   harness.state = [];
   harness.supported = true;
   harness.connection = null;
+  harness.quick = null;
   vi.mocked(connectLibrary).mockResolvedValue(connection);
 });
 
@@ -104,6 +107,18 @@ it('shows invalid setup without opening Microsoft sign-in', async () => {
   render().find('form').onSubmit({ preventDefault: () => {} });
   await vi.waitFor(() => expect(render().text).toContain('valid Directory and App IDs'));
   expect(connectLibrary).not.toHaveBeenCalled();
+});
+it('lets Experimental resolve a library address and offer QR scanning', async () => {
+  const ScanButton = () => null;
+  harness.quick = { resolve: vi.fn(async () => settings), ScanButton };
+  const view = render();
+  expect(view.text).toContain('Setup code or library address');
+  view.find(ScanButton as never).onScan('streamstudio-cloud-v1:scanned');
+  expect(render().find('textarea').value).toBe('streamstudio-cloud-v1:scanned');
+  render().find('textarea').onChange({ target: { value: 'studio' } });
+  render().find('form').onSubmit({ preventDefault: () => {} });
+  await vi.waitFor(() => expect(connectLibrary).toHaveBeenCalledWith(settings, false, expect.any(AbortSignal)));
+  expect(harness.quick.resolve).toHaveBeenCalledWith('studio', expect.any(AbortSignal));
 });
 it('uploads a selected video as a Reel only after an explicit tap', async () => {
   harness.connection = connection;

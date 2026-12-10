@@ -1,5 +1,6 @@
 import { CloudUpload, FolderOpen, Link, Unplug } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { experimental } from '@experimental';
 import { supportsMicrosoftStorage } from '../lib/azureIdentity';
 import {
   connectLibrary, disconnectLibrary, parseLibrarySetup, readLibraryConnection,
@@ -17,6 +18,7 @@ const aborted = (error: unknown) => (error as { name?: string })?.name === 'Abor
 
 /** Setup-code-first connection to the same catalog as StreamStudio, with direct Azure kept separate. */
 export function StorageAccountSheet({ onClose, onBrowse }: Props) {
+  const quick = experimental.LibraryConnect;
   const [legacy, setLegacy] = useState(false);
   const [connection, setConnection] = useState<LibraryConnection | null>(readLibraryConnection);
   const [setup, setSetup] = useState('');
@@ -65,7 +67,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
   const connect = (event: React.FormEvent) => {
     event.preventDefault();
     void run('Opening Microsoft sign-in...', async (signal) => {
-      const settings = saved && !different ? saved : parseLibrarySetup(setup);
+      const settings = saved && !different ? saved : quick ? await quick.resolve(setup, signal) : parseLibrarySetup(setup);
       const next = await connectLibrary(settings, remember, signal);
       if (alive.current) { setConnection(next); setSetup(''); setSaved(readLibrarySettings()); setDifferent(false); }
       toast(remember && !next.remembered ? 'Connected for this session. Android could not keep the sign-in.' : 'Shared cloud library connected', 'success');
@@ -121,17 +123,23 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
           if (alive.current) { setConnection(null); setResults([]); }
         })}><Unplug size={18} aria-hidden />Disconnect library</button>
       </> : <form className="storage-connect" onSubmit={connect}>
-        <p className="note">Paste the setup code from StreamStudio's cloud library setup, then sign in with the same Microsoft owner account.</p>
+        <p className="note">{quick
+          ? "Paste or scan the setup code from Stream Studio's Cloud library page (Use this library in ReelForge), or enter the library address. Then sign in with the same Microsoft owner account."
+          : "Paste the setup code from StreamStudio's cloud library setup, then sign in with the same Microsoft owner account."}</p>
         {saved && !different ? <div className="storage-reconnect">
           <b>{new URL(saved.serviceAddress).host}</b>
           <small>Use the library you connected before.</small>
           <button className="text-btn accent" type="button" disabled={!!busy} onClick={() => setDifferent(true)}>Use a different setup code</button>
-        </div> : <label className="field">
-          <span className="field-label">Cloud library setup code</span>
-          <textarea className="input" rows={4} required value={setup} disabled={!!busy}
-            autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
-            placeholder="streamstudio-cloud-v1:..." onChange={(event) => { setSetup(event.target.value); setError(null); }} />
-        </label>}
+        </div> : <>
+          <label className="field">
+            <span className="field-label">{quick ? 'Setup code or library address' : 'Cloud library setup code'}</span>
+            <textarea className="input" rows={4} required value={setup} disabled={!!busy}
+              autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
+              placeholder={quick ? 'streamstudio-cloud-v1:... or https://name-broker.azurewebsites.net' : 'streamstudio-cloud-v1:...'}
+              onChange={(event) => { setSetup(event.target.value); setError(null); }} />
+          </label>
+          {quick && <quick.ScanButton disabled={!!busy} onScan={(code) => { setSetup(code); setError(null); }} />}
+        </>}
         <Toggle checked={remember} onChange={setRemember} disabled={!!busy || !supported} label="Stay signed in"
           hint="Android encrypts the sign-in on this phone. Disconnect removes it. Setup details contain no secrets and are remembered for next time." />
         {!supported && <p className="note" role="status">Shared library Microsoft sign-in currently requires the Android app. In this browser, use a direct Azure container SAS connection below.</p>}
