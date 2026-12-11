@@ -5,6 +5,7 @@
  * commands plus editor hit quads without issuing WebGL work or reading a clock.
  */
 import type { AnimType, ImageItem, MainItem, MediaAsset, OverlayItem, Project, TextItem, VideoItem, VisualItem } from '../types';
+import { WATERMARK_OPACITY_MIN, WATERMARK_SIZE_MAX, WATERMARK_SIZE_MIN } from '../types';
 import { readBackgroundRemoval } from '../lib/background';
 import { activeMain, itemEnd, sampleKeyframes, sourceTime } from '../lib/layout';
 import { computeFx } from '../lib/filters';
@@ -28,6 +29,8 @@ export interface FrameProvider {
   video(item: VideoItem, sourceTime: number): FrameSource | null;
   /** Cached image asset/frame for an image item, or null while the asset is loading. */
   image(item: ImageItem): FrameSource | null;
+  /** Creator-supplied watermark image, without timeline item effects or mattes. */
+  watermark?(mediaId: string): FrameSource | null;
 }
 
 /** Frame dimensions and resource accessors required to resolve a project into draw commands. */
@@ -521,6 +524,47 @@ function textLayer(item: TextItem, t: number, ctx: SceneContext, quads: HitQuad[
   return L;
 }
 
+/** Resolves creator branding as the final, fixed overlay in a frame. */
+function watermarkLayer(p: Project, ctx: SceneContext): DrawLayer | null {
+  const mark = p.watermark;
+  if (!mark?.enabled || !mark.mediaId || !ctx.provider.watermark) return null;
+  const asset = ctx.asset(mark.mediaId);
+  if (!asset || asset.kind !== 'image' || asset.width <= 0 || asset.height <= 0) return null;
+  const frame = ctx.provider.watermark(mark.mediaId);
+  if (!frame) return null;
+  const size = clamp(mark.size, WATERMARK_SIZE_MIN, WATERMARK_SIZE_MAX);
+  const scale = Math.min((ctx.W * size) / asset.width, (ctx.H * size) / asset.height);
+  const w = asset.width * scale;
+  const h = asset.height * scale;
+  const inset = Math.min(ctx.W, ctx.H) * 0.035;
+  const cx = mark.position.endsWith('left')
+    ? inset + w / 2
+    : mark.position.endsWith('right')
+      ? ctx.W - inset - w / 2
+      : ctx.W / 2;
+  const cy = mark.position.startsWith('top-')
+    ? inset + h / 2
+    : mark.position.startsWith('bottom-')
+      ? ctx.H - inset - h / 2
+      : ctx.H / 2;
+  return {
+    tex: { key: `watermark:${mark.mediaId}`, source: frame.source, version: frame.version, mip: true },
+    color: [0, 0, 0],
+    cx,
+    cy,
+    w,
+    h,
+    rot: 0,
+    uv: [0, 0, 1, 1],
+    opacity: clamp(mark.opacity, WATERMARK_OPACITY_MIN, 1),
+    blend: 'normal',
+    fx: null,
+    mask: null,
+    chroma: null,
+    cutout: null,
+  };
+}
+
 /**
  * Builds every CPU-side draw command and editor hit quad for timeline time `t`.
  *
@@ -557,6 +601,8 @@ export function buildFrame(p: Project, t: number, ctx: SceneContext): { spec: Fr
     const L = textLayer(it, t, ctx, quads);
     if (L) layers.push(L);
   }
+  const watermark = watermarkLayer(p, ctx);
+  if (watermark) layers.push(watermark);
   ctx.texts.sweep();
   const clear = p.background.mode === 'color' ? hexToRgb(p.background.color) : ([0, 0, 0] as [number, number, number]);
   return {

@@ -81,6 +81,23 @@ describe('main track layout', () => {
   });
 });
 
+describe('project normalization', () => {
+  it('clamps watermark appearance to safe render bounds', () => {
+    const p = newProject('Watermark');
+    p.watermark = {
+      mediaId: 'logo',
+      enabled: true,
+      position: 'bottom-left',
+      size: 4,
+      opacity: -1,
+    };
+
+    normalize(p);
+
+    expect(p.watermark).toMatchObject({ position: 'bottom-left', size: 0.4, opacity: 0.1 });
+  });
+});
+
 describe('splitItem', () => {
   it('splits a sped-up video at the right source time', () => {
     const p = newProject('t');
