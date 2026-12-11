@@ -17,6 +17,7 @@ import { duration, getEngine, now, pause, seek } from '../state/runtime';
 import { useEditor, useTime } from '../state/store';
 import { useTheme } from '../state/theme';
 import { addText, importAndInsert } from './actions';
+import { registerEditorPointerCancel } from './editorPointers';
 import { timelinePalette } from './timelineTheme';
 import type { TimelinePalette } from './timelineTheme';
 
@@ -862,7 +863,19 @@ export function Timeline() {
       seek(now() + dy / s.zoom);
     };
     cv.addEventListener('wheel', onWheel, { passive: false });
+    const unregisterPointerCancel = registerEditorPointerCancel(() => {
+      const g = gRef.current;
+      if (!g) return;
+      gRef.current = null;
+      suppressClick.current = true;
+      clearTimeout(g.timer);
+      cancelAnimationFrame(autoRef.current);
+      autoRef.current = 0;
+      getEngine()?.setPeek(null);
+      requestDraw();
+    });
     return () => {
+      unregisterPointerCancel();
       ro.disconnect();
       unsubT();
       unsubE();
