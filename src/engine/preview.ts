@@ -192,6 +192,7 @@ export class PreviewEngine {
     this.provider = {
       video: (item, st) => this.videoFrame(item, st),
       image: (item) => this.imageFrame(item),
+      watermark: (mediaId) => this.watermarkFrame(mediaId),
     };
     mediaEvents.addEventListener('update', this.onExternal);
     fontEvents.addEventListener('loaded', this.onExternal);
@@ -470,6 +471,12 @@ export class PreviewEngine {
   private imageFrame(item: Parameters<FrameProvider['image']>[0]) {
     const source = peekImage(item.mediaId);
     return source ? this.withMatte(item, { source, version: 1 }, null) : null;
+  }
+
+  /** Returns a decoded custom watermark without applying timeline-item effects. */
+  private watermarkFrame(mediaId: string) {
+    const source = peekImage(mediaId);
+    return source ? { source, version: 1 } : null;
   }
 
   /**

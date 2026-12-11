@@ -30,6 +30,7 @@ import { ExportSheet } from './ExportSheet';
 import { MediaSheet } from './MediaSheet';
 import { SoundbiteSheet } from './SoundbiteSheet';
 import { StickerSheet, TextEditSheet, TextStyleSheet } from './TextSheets';
+import { WatermarkSheet } from './WatermarkSheet';
 
 /** Clears the current sheet and optional item argument through the editor store. */
 const close = () => useEditor.getState().closeSheet();
@@ -98,6 +99,8 @@ export function SheetHost() {
       return <StickerSheet onClose={close} />;
     case 'canvas':
       return <CanvasSheet onClose={close} />;
+    case 'watermark':
+      return <WatermarkSheet onClose={close} />;
     case 'export':
       return <ExportSheet onClose={close} autoStart={arg === 'start'} />;
     case 'text':

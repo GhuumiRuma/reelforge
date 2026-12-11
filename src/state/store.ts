@@ -24,6 +24,7 @@ export type SheetId =
   | 'captions'
   | 'stickers'
   | 'canvas'
+  | 'watermark'
   | 'export'
   | 'speed'
   | 'volume'
@@ -305,7 +306,17 @@ export const useEditor = create<EditorState>()((set, get) => ({
   },
 }));
 
-const ROOT_SHEETS = new Set<SheetId>(['media', 'overlay', 'audio', 'text', 'captions', 'stickers', 'canvas', 'export']);
+const ROOT_SHEETS = new Set<SheetId>([
+  'media',
+  'overlay',
+  'audio',
+  'text',
+  'captions',
+  'stickers',
+  'canvas',
+  'watermark',
+  'export',
+]);
 
 /** Chooses an opening zoom that approximately fits 80% of the current viewport. */
 function initialZoom(p: Project): number {

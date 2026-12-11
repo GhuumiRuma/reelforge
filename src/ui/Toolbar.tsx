@@ -129,6 +129,7 @@ const ROOT_TOOLS: Tool[] = [
   { key: 'filters', label: 'Filters', Icon: Sparkles, run: forMain('filters', (m) => (m.type === 'color' ? 'Filters work on videos and photos' : null)) },
   { key: 'adjust', label: 'Adjust', Icon: SlidersHorizontal, run: forMain('adjust', (m) => (m.type === 'color' ? 'Adjust works on videos and photos' : null)) },
   sheetTool('canvas', 'Canvas', Ratio),
+  sheetTool('watermark', 'Watermark', ImagePlus),
 ];
 
 /** Opens a single-media picker and delegates replacement while preserving clip settings. */

@@ -16,7 +16,7 @@ ReelForge is a complete video editor for creators that installs from the browser
 
 ## Positioning
 
-Everything required to edit stays on the phone: speech-to-text captions, rendering and encoding all run on-device. No account or subscription is required, no upload happens automatically, and the app has no watermark. Media leaves the device through an OS share destination or an explicit upload to a storage account the creator connects. The same account can be browsed and downloaded from, only when the creator opens it.
+Everything required to edit stays on the phone: speech-to-text captions, rendering and encoding all run on-device. No account or subscription is required, no upload happens automatically, and the app adds no watermark of its own. Creators can optionally add a custom image watermark to an individual project. Media leaves the device through an OS share destination or an explicit upload to a storage account the creator connects. The same account can be browsed and downloaded from, only when the creator opens it.
 
 ## Operating Context
 
@@ -41,7 +41,7 @@ Everything required to edit stays on the phone: speech-to-text captions, renderi
 ## Brand Commitments
 
 - Name: ReelForge (confirmed).
-- Free, private, no watermark.
+- Free, private, no forced watermark; creators can opt in to their own image branding.
 - Visual direction (user choice): the category standard, played straight. A dark InShot/CapCut-style mobile editor with one bright accent, pink by default, held to the craft level of InShot and CapCut. Do not swap it for a novel visual world without asking.
 - Themes (user choice): dark is the signature look and a light theme sits beside it, with the same layout and, by default, the same pink accent. The app follows the system setting unless the creator picks Light or Dark under Settings > Appearance on the home screen. Keep both themes at the same craft level, and give any new color a token for each.
 - Appearance options (user choice): under Settings > Appearance on the home screen the creator can also set the Style (Standard, Pure, Warm, Slate, High contrast), the Accent (15 swatches or a custom color) and the Corners (Sharp, Standard, Round), with a live preview and Reset to default. The defaults are System, Standard, pink and Standard corners: with nothing chosen the app looks as it always has and stores nothing. The layout never changes with these options, and every Style and accent is held to the same craft level in both themes.

@@ -1,21 +1,22 @@
 /**
  * Editing commands shared by the toolbar, keyboard shortcuts and sheets.
  */
-import type {
-  Aspect,
-  AudioItem,
-  BackgroundRemoval,
-  ClipMeta,
-  ImageItem,
-  Item,
-  MainItem,
-  MediaAsset,
-  Project,
-  TextItem,
-  TextStyle,
-  VideoItem,
-  Visual,
-  VisualItem,
+import {
+  WATERMARK_DEFAULTS,
+  type Aspect,
+  type AudioItem,
+  type BackgroundRemoval,
+  type ClipMeta,
+  type ImageItem,
+  type Item,
+  type MainItem,
+  type MediaAsset,
+  type Project,
+  type TextItem,
+  type TextStyle,
+  type VideoItem,
+  type Visual,
+  type VisualItem,
 } from '../types';
 import { ClipError, encodeClip, posterFrame } from '../engine/clip';
 import { hasBackgroundRemoval, readBackgroundRemoval, writeBackgroundRemoval } from '../lib/background';
@@ -42,7 +43,7 @@ import {
   type KeyValues,
 } from '../lib/layout';
 import { importClip } from '../lib/library';
-import { captureFrame, getAsset, getBlob, importFiles } from '../lib/media';
+import { captureFrame, getAsset, getBlob, getImage, importFiles, kindOf } from '../lib/media';
 import { openProject } from '../lib/route';
 import { clamp, formatClock, safeFileName, uid } from '../lib/util';
 import { duration, now, pause, seek } from '../state/runtime';
@@ -394,6 +395,48 @@ export interface InsertOptions {
    * `importAndInsert` reads it per picked file; `insertMedia` per asset.
    */
   speeds?: number[];
+}
+
+/** Imports one creator-owned image and attaches it as persistent project branding. */
+export async function importWatermark(file: File): Promise<boolean> {
+  if (kindOf(file.type, file.name) !== 'image') {
+    toast('Choose an image file for your watermark', 'error');
+    return false;
+  }
+  const projectId = ed().project?.id;
+  if (!projectId) return false;
+  ed().setTask({ label: 'Adding watermark…', progress: null });
+  try {
+    const { assets, errors } = await importFiles([file]);
+    if (errors.length) {
+      toast(`Could not add the watermark: ${errors[0]}`, 'error');
+      return false;
+    }
+    const asset = assets[0];
+    if (!asset || asset.kind !== 'image') {
+      toast('Choose an image file for your watermark', 'error');
+      return false;
+    }
+    await getImage(asset.id);
+    if (ed().project?.id !== projectId) return false;
+    ed().apply((d) => {
+      d.watermark = {
+        ...WATERMARK_DEFAULTS,
+        ...(d.watermark ?? {}),
+        mediaId: asset.id,
+        enabled: true,
+      };
+    });
+    haptic('light');
+    toast('Watermark added');
+    return true;
+  } catch (e) {
+    console.error('watermark import failed', e);
+    toast('Could not read that image. Choose a different PNG, JPEG, or WebP file.', 'error');
+    return false;
+  } finally {
+    ed().setTask(null);
+  }
 }
 
 /** Imports picked files and puts visual media on the main track or as overlays; audio becomes music. */

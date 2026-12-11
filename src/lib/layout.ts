@@ -17,7 +17,15 @@ import type {
   TrackKind,
   VideoItem,
 } from '../types';
-import { ASPECTS, isVisual } from '../types';
+import {
+  ASPECTS,
+  WATERMARK_DEFAULTS,
+  WATERMARK_OPACITY_MIN,
+  WATERMARK_POSITIONS,
+  WATERMARK_SIZE_MAX,
+  WATERMARK_SIZE_MIN,
+  isVisual,
+} from '../types';
 import { clamp, easeInOut, even, lerp, uid } from './util';
 
 /** Minimum timeline duration accepted by trims, splits, and imported timed items. */
@@ -90,6 +98,21 @@ export function compactLanes(items: Item[]): void {
  * It lays out the magnetic main track and normalizes free-track bounds/lanes in place.
  */
 export function normalize(p: Project): void {
+  const wm = p.watermark;
+  if (wm) {
+    if (typeof wm.mediaId !== 'string' || !wm.mediaId) {
+      delete p.watermark;
+    } else {
+      wm.enabled = wm.enabled !== false;
+      if (!(WATERMARK_POSITIONS as readonly string[]).includes(wm.position)) wm.position = WATERMARK_DEFAULTS.position;
+      wm.size = clamp(Number.isFinite(wm.size) ? wm.size : WATERMARK_DEFAULTS.size, WATERMARK_SIZE_MIN, WATERMARK_SIZE_MAX);
+      wm.opacity = clamp(
+        Number.isFinite(wm.opacity) ? wm.opacity : WATERMARK_DEFAULTS.opacity,
+        WATERMARK_OPACITY_MIN,
+        1,
+      );
+    }
+  }
   layoutMain(p.main);
   for (const k of FREE_TRACKS) {
     for (const it of p[k]) {
