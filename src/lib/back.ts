@@ -14,6 +14,7 @@ import { useEffect, useRef } from 'react';
 interface Entry {
   id: number;
   close: () => void;
+  surface: boolean;
   /** whether its history entry exists yet (pushes wait for pending programmatic backs) */
   pushed: boolean;
 }
@@ -59,12 +60,13 @@ if (typeof window !== 'undefined') {
  * This function requires a browser `history` implementation.
  *
  * @param close Callback invoked if a user pop targets this entry.
+ * @param surface Whether this entry represents a sheet or dialog for Escape handling.
  * @returns An idempotent cleanup function suitable for component unmounts.
  */
-export function pushBack(close: () => void): () => void {
+export function pushBack(close: () => void, surface = true): () => void {
   const id = ++seq;
   // history.back() is asynchronous; pushing before it lands would make it pop the new entry.
-  const e: Entry = { id, close, pushed: ignore === 0 };
+  const e: Entry = { id, close, surface, pushed: ignore === 0 };
   stack.push(e);
   if (e.pushed) history.pushState({ rfBack: id }, '');
   return () => {
@@ -91,8 +93,9 @@ export function pushBack(close: () => void): () => void {
  * is re-armed behind a fresh history entry. The callback is read through a ref so a changed render
  * value is used without unregistering the history entry. Inactive changes and unmounts release the
  * entry only when the component did not already consume it.
+ * Non-surface entries still receive native Back but do not participate in Escape handling.
  */
-export function useBack(active: boolean, onBack: () => void | boolean | Promise<void | boolean>) {
+export function useBack(active: boolean, onBack: () => void | boolean | Promise<void | boolean>, surface = true) {
   const ref = useRef(onBack);
   ref.current = onBack;
   useEffect(() => {
@@ -109,19 +112,19 @@ export function useBack(active: boolean, onBack: () => void | boolean | Promise<
         else if (result instanceof Promise) void result.then(closed => {
           if (closed === false && activeEffect) arm();
         });
-      });
+      }, surface);
     };
     arm();
     return () => {
       activeEffect = false;
       if (!popped) release();
     };
-  }, [active]);
+  }, [active, surface]);
 }
 
 /** Returns the number of currently registered sheet/dialog back targets. */
 export function backDepth(): number {
-  return stack.length;
+  return stack.filter((entry) => entry.surface).length;
 }
 
 /**
