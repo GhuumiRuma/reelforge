@@ -35,6 +35,15 @@ export function checkClipRange(startText: string, endText: string, duration: num
   return { ok: true, start, end };
 }
 
+/** Selects a range for a section download, using origin to identify an existing section file. */
+export function youtubeSectionRange(
+  wanted: { start: number; end: number } | null,
+  duration: number,
+  origin?: number,
+): { start: number; end: number } | null {
+  return wanted && (origin !== undefined || (duration > 0 && wanted.end - wanted.start < duration * 0.8)) ? wanted : null;
+}
+
 // ---------------------------------------------------------------------------
 // Crop
 

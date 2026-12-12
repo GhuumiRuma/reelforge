@@ -48,6 +48,7 @@ import {
   parseYouTubeStart,
   resizeCrop,
   timeStamp,
+  youtubeSectionRange,
   type CropAspect,
   type CropRect,
 } from '../lib/clip';
@@ -608,7 +609,7 @@ export function Studio() {
     const origin = source.type === 'file' ? (source.origin ?? 0) : 0;
     const wanted = check?.ok ? { start: check.start + origin, end: check.end + origin } : null;
     // Only a part of a long video is worth the extra requests; the whole video downloads in the background.
-    const section = wanted && source.duration > 0 && wanted.end - wanted.start < source.duration * 0.8 ? wanted : null;
+    const section = youtubeSectionRange(wanted, source.duration, source.type === 'file' ? source.origin : undefined);
     const lock = section || !canBackgroundDownload() ? await acquireWakeLock() : null;
     try {
       if (section) {
