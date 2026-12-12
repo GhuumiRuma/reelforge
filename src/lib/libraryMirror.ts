@@ -78,6 +78,10 @@ export interface LibrarySyncResult {
   mirrored: boolean;
   records: number;
   permissionRequired?: boolean;
+  /** Records that could not be restored this time; the recovery copy is left untouched so a later sync retries them. */
+  skipped?: number;
+  /** Why the recovery copy could not be refreshed, when restoring still succeeded. */
+  warning?: string;
 }
 
 let syncing: Promise<LibrarySyncResult> | null = null;
@@ -112,6 +116,25 @@ function progress(options: LibrarySyncOptions, phase: LibrarySyncProgress['phase
 }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
+const RETRY_DELAYS_MS = [150, 600];
+
+/** Retries a flaky Documents read (Android can briefly refuse to open a file another process is scanning). */
+async function retried<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (isAbort(error) || attempt >= RETRY_DELAYS_MS.length) throw error;
+      check(signal);
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+/** Keeps a message readable in a toast by shortening the long storage paths Android puts in errors. */
+const friendlyError = (error: unknown): string =>
+  errorText(error).replace(/(?:file:\/\/)?\/storage\/[^\s'",]+\/(Documents\/ReelForge\/[^\s'",]*)/g, '$1').replace(/Documents\/ReelForge\/Library\/[^\s'",]*\//g, 'Documents/ReelForge/…/');
 const recordKey = (record: LocalLibraryRecord | LibrarySnapshotRecord) => libraryRecordKey(record.kind, record.id);
 const kindOrder: Record<LibrarySnapshotRecord['kind'], number> = { folder: 0, media: 1, clip: 2, project: 3 };
 
@@ -149,19 +172,29 @@ async function readManifestGroup(
 
   const manifests: LibrarySnapshotManifest[] = [];
   const seen = new Set<string>();
+  let failure: unknown = null;
   for (let index = 0; index < paths.length; index++) {
     check(options.signal);
     const path = paths[index]!;
-    const text = await nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES);
-    if (text === null) continue;
-    progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
-    const manifest = await parseLibraryManifest(text);
-    const duplicate = `${manifest.writer}:${manifest.recordsHash}`;
-    if (!seen.has(duplicate)) {
-      seen.add(duplicate);
-      manifests.push(manifest);
+    try {
+      const text = await retried(() => nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES), options.signal);
+      if (text === null) continue;
+      const manifest = await parseLibraryManifest(text);
+      const duplicate = `${manifest.writer}:${manifest.recordsHash}`;
+      if (!seen.has(duplicate)) {
+        seen.add(duplicate);
+        manifests.push(manifest);
+      }
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      // One unreadable or damaged head must not hide the others; they are merged by record version.
+      console.warn(`Skipping an unreadable recovery manifest: ${path}`, error);
+      failure ??= error;
     }
+    progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
   }
+  // Nothing readable but something present: stop rather than let a later publish overwrite recoverable data.
+  if (!manifests.length && failure) throw failure;
   return manifests.length ? mergeSnapshotRecords(manifests) : null;
 }
 
@@ -197,7 +230,7 @@ async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOption
   try {
     for (const chunk of ref.chunks) {
       check(options.signal);
-      const bytes = await nativeReadRange(chunk.path, 0, chunk.size);
+      const bytes = await retried(() => nativeReadRange(chunk.path, 0, chunk.size), options.signal);
       if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
         throw new Error(`The recovery chunk ${chunk.path} failed its integrity check.`);
       }
@@ -657,17 +690,33 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   }
 
   let restored = 0;
+  let skipped = 0;
+  let firstSkip: unknown = null;
   if (recovery) {
     const local = new Map((await listLocalLibraryRecords()).map((record) => [recordKey(record), record]));
     for (const record of recovery.records) {
       check(options.signal);
       const current = local.get(recordKey(record));
       if (current && compareLibraryVersions(record.version, current.version) <= 0) continue;
-      if (await mergeSnapshotRecord(record, options)) restored++;
+      try {
+        if (await mergeSnapshotRecord(record, options)) restored++;
+      } catch (error) {
+        if (isAbort(error)) throw error;
+        // A damaged file costs only its own record; everything else is still restored.
+        console.warn(`Could not restore ${record.kind} ${record.id}`, error);
+        skipped++;
+        firstSkip ??= error;
+      }
     }
     for (const [key, value] of Object.entries(recovery.settings)) {
       if ((await appStore.getSetting(key)) === null) await appStore.setSetting(key, value);
     }
+  }
+
+  if (skipped > 0) {
+    // Publishing now would drop the unrestored records from the manifest and eventually delete their chunks.
+    const records = (await listLocalLibraryRecords()).length;
+    return { restored, mirrored: false, records, skipped, warning: friendlyError(firstSkip) };
   }
 
   const revision = libraryRevision();
@@ -681,7 +730,14 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   }
   if (records.length === 0 && recovery === null) return { restored, mirrored: false, records: 0 };
 
-  const published = await publishSnapshot(records, recovery?.records ?? [], options);
+  let published: Awaited<ReturnType<typeof publishSnapshot>>;
+  try {
+    published = await publishSnapshot(records, recovery?.records ?? [], options);
+  } catch (error) {
+    if (isAbort(error) || restored === 0) throw error;
+    console.error('Could not refresh the recovery copy after restoring from it.', error);
+    return { restored, mirrored: false, records: records.length, warning: friendlyError(error) };
+  }
   remember(MIRRORED_REVISION_KEY, revision ?? 'untracked');
   const latest = await readRecoveryManifests(options);
   remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);
@@ -710,11 +766,14 @@ export function startNativeLibraryMirror(): void {
     void syncNativeLibrary({
       onProgress: (progress) => window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: progress })),
     })
-      .then(() => window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null })))
+      .then((result) => {
+        window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null }));
+        if (result.warning) window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_ERROR_EVENT, { detail: result.warning }));
+      })
       .catch((error) => {
         console.error('Could not synchronize the ReelForge recovery library.', error);
         window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null }));
-        window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_ERROR_EVENT, { detail: errorText(error) }));
+        window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_ERROR_EVENT, { detail: friendlyError(error) }));
       })
       .finally(() => {
         mirrorSyncing = false;

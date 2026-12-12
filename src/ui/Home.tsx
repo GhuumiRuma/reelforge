@@ -123,6 +123,7 @@ export function Home() {
       .then((result) => {
         if (!live) return;
         setRecoveryPermission(!!result.permissionRequired);
+        if (result.skipped) toast(`${result.skipped} recovery item${result.skipped === 1 ? ' was' : 's were'} damaged and skipped. The rest were kept safe.`, 'error');
         if (result.restored === 0) return;
         toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
         refresh();

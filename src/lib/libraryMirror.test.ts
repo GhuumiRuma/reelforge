@@ -605,8 +605,24 @@ describe('the chunked native recovery mirror', () => {
     );
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
 
-    await expect(syncNativeLibrary()).rejects.toThrow('integrity check');
+    const writes = fake.writes.length;
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: false, skipped: 1, warning: expect.stringContaining('integrity check') });
     expect(fake.merged).toEqual([]);
+    expect(fake.writes.length).toBe(writes);
+  });
+
+  it('ignores one damaged head and still restores from the others', async () => {
+    const project = { id: 'good', name: 'Good', createdAt: 1, updatedAt: 2, version: 1, aspect: '9:16', fps: 30, background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [] } as Project;
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: 'good', deleted: false, version: { clock: 5, actor: 'old' }, value: project }],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    fake.texts.set('ReelForge/Library/io.github.monicariverawork.reelforge/heads/broken.json', '{not json');
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1 });
+    expect(fake.merged.map((record) => record.id)).toEqual(['good']);
   });
 
   it('resumes legacy migration by charging only missing unique chunks', async () => {

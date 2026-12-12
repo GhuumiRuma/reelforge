@@ -59,8 +59,8 @@ import { probe } from '../lib/media';
 import { anyFetch, nativeNet } from '../lib/native';
 import { downloadSocial, parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
 import { goHome } from '../lib/route';
-import { clamp, formatBytes, formatClock, formatDuration, parseTime, safeFileName, uid } from '../lib/util';
-import { canUseYouTubeApi, downloadYouTube, prepareYouTubeDownload, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
+import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/util';
+import { canUseYouTubeApi, downloadYouTube, downloadYouTubeSection, type DownloadedSection, prepareYouTubeDownload, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
 import { toast } from '../state/store';
 import { prettyName } from './actions';
 import { BackgroundRemovalControls } from './BackgroundRemovalControls';
@@ -71,7 +71,6 @@ import { promptDialog } from './dialog';
 const PREFS_KEY = 'rf-studio';
 const QUALITIES = [360, 720, 1080] as const;
 /** First guess for the clip length, in seconds. */
-const SUGGESTED_LENGTH = 10;
 
 interface Prefs {
   quality: number;
@@ -96,6 +95,8 @@ type Source =
       quality?: number;
       /** the TikTok or Instagram post it came from */
       sourceUrl?: string;
+      /** seconds of the original video that this file's zero corresponds to, for a section download */
+      origin?: number;
     };
 
 interface Busy {
@@ -118,7 +119,7 @@ export function Studio() {
   const [results, setResults] = useState<YtVideo[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
-  const [times, setTimes] = useState({ start: formatClock(0), end: formatClock(SUGGESTED_LENGTH) });
+  const [times, setTimes] = useState({ start: '', end: '' });
   const [kind, setKind] = useState<'video' | 'audio'>('video');
   const [aspect, setAspect] = useState<CropAspect>('original');
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
@@ -171,10 +172,10 @@ export function Studio() {
   const effectiveKind = isFile && !canRedownload ? (!source.hasVideo ? 'audio' : !source.hasAudio ? 'video' : kind) : kind;
   const fixed = aspectRatio(aspect);
 
-  /** Resets crop, removal, name, feedback, and the suggested ten-second range for a source. */
+  /** Resets crop, removal, name, feedback, and the time fields (empty means the whole video) for a source. */
   const resetFor = (dur: number, start = 0) => {
     const s = clamp(start, 0, Math.max(0, dur - 0.1));
-    setTimes({ start: formatClock(s), end: formatClock(dur > 0 ? Math.min(dur, s + SUGGESTED_LENGTH) : s + SUGGESTED_LENGTH) });
+    setTimes({ start: start > 0 ? formatFullClock(s) : '', end: '' });
     setAspect('original');
     setCrop(FULL_CROP);
     setBackgroundRemoval({ ...DEFAULT_BACKGROUND_REMOVAL });
@@ -215,7 +216,7 @@ export function Studio() {
   const openFile = async (
     blob: Blob,
     title: string,
-    { recorded, keepTimes, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; keepTimes?: boolean; recorded?: { cutout: boolean } } = {},
+    { recorded, keepTimes, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean } } = {},
   ) => {
     try {
       const type = blob.type || (/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(title) ? 'audio/mpeg' : 'video/mp4');
@@ -242,7 +243,7 @@ export function Studio() {
       if (asset.kind === 'audio') setKind('audio');
       if (recorded) {
         setKind('video');
-        setTimes({ start: formatClock(0), end: formatClock(asset.duration) });
+        setTimes({ start: '', end: '' });
         if (recorded.cutout) setBackgroundRemoval({ ...DEFAULT_BACKGROUND_REMOVAL, mode: 'subject' });
       }
       return true;
@@ -309,8 +310,8 @@ export function Studio() {
         });
         if (opened) {
           setTimes({
-            start: formatClock(Math.max(0, metadata.start)),
-            end: formatClock(Math.max(metadata.start + 0.1, metadata.end)),
+            start: formatFullClock(Math.max(0, metadata.start)),
+            end: formatFullClock(Math.max(metadata.start + 0.1, metadata.end)),
           });
         }
       } else if (metadata.source === 'social') {
@@ -603,8 +604,46 @@ export function Studio() {
     setError(null);
     setBusy({ label: 'Connecting to YouTube', progress: null, ctl });
     playerRef.current?.pause();
-    const lock = canBackgroundDownload() ? null : await acquireWakeLock();
+    // Times typed on a section file are relative to that file; the downloader needs the original video's times.
+    const origin = source.type === 'file' ? (source.origin ?? 0) : 0;
+    const wanted = check?.ok ? { start: check.start + origin, end: check.end + origin } : null;
+    // Only a part of a long video is worth the extra requests; the whole video downloads in the background.
+    const section = wanted && source.duration > 0 && wanted.end - wanted.start < source.duration * 0.8 ? wanted : null;
+    const lock = section || !canBackgroundDownload() ? await acquireWakeLock() : null;
     try {
+      if (section) {
+        const opts = {
+          kind: want,
+          maxHeight: prefs.quality,
+          signal: ctl.signal,
+          onProgress: (p: number, label: string) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
+        };
+        let got: DownloadedSection | null = null;
+        try {
+          got = await downloadYouTubeSection(id, opts, section.start, section.end);
+        } catch (err) {
+          if (ctl.signal.aborted) return;
+          console.warn('Section download unavailable; downloading the whole video', err);
+        }
+        if (got) {
+          setBusy({ label: 'Preparing the section', progress: null, ctl });
+          const blob = await muxStreams(got.video, got.audio, ctl.signal, got.origin);
+          if (ctl.signal.aborted) return;
+          const ext = got.video ? 'mp4' : 'm4a';
+          const opened = await openFile(blob, `${got.title || title}.${ext}`, {
+            youtubeId: id,
+            quality: got.video ? prefs.quality : undefined,
+            origin: got.origin,
+            keepTimes: true,
+          });
+          if (opened) {
+            setTimes({ start: formatFullClock(section.start - got.origin), end: formatFullClock(section.end - got.origin) });
+            haptic('medium');
+          }
+          return;
+        }
+        setBusy({ label: 'Connecting to YouTube', progress: null, ctl });
+      }
       if (!canBackgroundDownload()) {
         const got = await downloadYouTube(id, {
           kind: want,
@@ -629,8 +668,8 @@ export function Studio() {
         signal: ctl.signal,
         onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
       });
-      const start = parseTime(times.start) ?? 0;
-      const end = parseTime(times.end) ?? Math.min(duration, start + SUGGESTED_LENGTH);
+      const start = wanted?.start ?? 0;
+      const end = wanted?.end ?? duration;
       await handoffToAndroid(
         {
           title: got.title || title,
@@ -660,7 +699,7 @@ export function Studio() {
   /** Copies the player's current time into one of the text range fields. */
   const markNow = (field: 'start' | 'end') => {
     const t = playerRef.current?.time() ?? 0;
-    setTimes((s) => ({ ...s, [field]: formatClock(Math.round(t * 10) / 10) }));
+    setTimes((s) => ({ ...s, [field]: formatFullClock(Math.round(t * 10) / 10) }));
     haptic('light');
   };
 
@@ -738,8 +777,8 @@ export function Studio() {
           youtubeId: source.youtubeId,
           sourceUrl: source.sourceUrl,
           backgroundRemoval: hasBackgroundRemoval(backgroundRemoval) ? { ...backgroundRemoval } : undefined,
-          start: check.start,
-          end: check.end,
+          start: check.start + (source.type === 'file' ? (source.origin ?? 0) : 0),
+          end: check.end + (source.type === 'file' ? (source.origin ?? 0) : 0),
           createdAt: Date.now(),
         },
         blob: res.file,
@@ -868,14 +907,15 @@ export function Studio() {
                     inputMode="decimal"
                     autoComplete="off"
                     spellCheck={false}
-                    aria-label={field === 'start' ? 'Start time' : 'End time'}
+                    aria-label={field === 'start' ? 'Start time, hours minutes seconds' : 'End time, hours minutes seconds'}
                     aria-invalid={fieldError?.field === field || undefined}
                     value={times[field]}
                     disabled={!!busy}
                     onChange={(e) => setTimes((s) => ({ ...s, [field]: e.target.value }))}
+                    placeholder="hh:mm:ss"
                     onBlur={(e) => {
                       const v = parseTime(e.target.value);
-                      if (v !== null) setTimes((s) => ({ ...s, [field]: formatClock(duration ? Math.min(v, duration) : v) }));
+                      if (v !== null) setTimes((s) => ({ ...s, [field]: formatFullClock(duration ? Math.min(v, duration) : v) }));
                     }}
                   />
                   <button className="chip" disabled={!!busy} onClick={() => markNow(field)}>
@@ -896,7 +936,7 @@ export function Studio() {
                   Clip length <b>{formatClock(check.end - check.start)}</b>. Tap <b>Now</b> to use the player’s position.
                 </>
               ) : (
-                'Play the video and tap Now to mark the start and end, or type times like 42.5 or 1:02.5.'
+                'hh:mm:ss is hours, minutes, seconds. Leave start empty to begin at the start and end empty to go to the end. Tap Now to mark the player’s position, or type like 1:02.5.'
               )}
             </p>
           )}
@@ -979,7 +1019,7 @@ export function Studio() {
                 {native
                   ? canBackgroundDownload()
                     ? 'The download continues if you leave ReelForge or lock the screen. When it is ready, open Clip studio to make your clip. Only download videos you own or have permission to use.'
-                    : 'The whole video is downloaded to this device once; then you can save as many clips from it as you like. Only clip videos you own or have permission to use.'
+                    : 'Only the part between your start and end times is downloaded when you set them; with both empty the whole video is downloaded once. Only clip videos you own or have permission to use.'
                   : 'Downloading from YouTube works in the Android app. In a browser you can still watch and mark the times.'}
               </p>
             </>

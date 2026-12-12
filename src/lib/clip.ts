@@ -21,9 +21,10 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /** Checks typed start and end times against a source `duration` seconds long. */
 export function checkClipRange(startText: string, endText: string, duration: number): RangeCheck {
-  const s = parseTime(startText);
+  // Empty fields mean "from the beginning" and "to the end".
+  const s = startText.trim() === '' ? 0 : parseTime(startText);
   if (s === null) return { ok: false, field: 'start', error: 'Type a start time like 42.5, or 102.5 for 1:02.5.' };
-  const e = parseTime(endText);
+  const e = endText.trim() === '' ? duration : parseTime(endText);
   if (e === null) return { ok: false, field: 'end', error: 'Type an end time like 51, or 102.5 for 1:02.5.' };
   const start = round2(s);
   if (start >= duration) return { ok: false, field: 'start', error: `Start must be before the video ends at ${formatClock(duration)}.` };
