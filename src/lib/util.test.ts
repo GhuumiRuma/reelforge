@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatClock, formatDuration, formatTime, numberedName, parseTime, safeFileName, splitExtension } from './util';
+import { formatClock, formatFullClock, formatDuration, formatTime, numberedName, parseTime, safeFileName, splitExtension } from './util';
 
 describe('splitExtension', () => {
   it('splits off the last short alphanumeric extension', () => {
@@ -138,5 +138,14 @@ describe('parseTime', () => {
 
   it('reads back what formatClock shows', () => {
     for (const s of [0, 0.1, 9.95, 42.5, 59.99, 62, 754.25, 4500]) expect(parseTime(formatClock(s))).toBeCloseTo(s, 6);
+  });
+});
+
+describe('formatFullClock', () => {
+  it('always shows hours, minutes and seconds, and reads back through parseTime', () => {
+    expect(formatFullClock(0)).toBe('00:00:00');
+    expect(formatFullClock(62.5)).toBe('00:01:02.5');
+    expect(formatFullClock(3725.25)).toBe('01:02:05.25');
+    expect(parseTime(formatFullClock(3725.25))).toBe(3725.25);
   });
 });

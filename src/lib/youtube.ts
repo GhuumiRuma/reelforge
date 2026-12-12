@@ -190,6 +190,9 @@ export interface PreparedYouTubeStream {
   url: string;
   mime: string;
   bytes?: number;
+  /** Byte ranges of the initialization segment and segment index, which make a section downloadable. */
+  init?: { start: number; end: number };
+  index?: { start: number; end: number };
 }
 
 /** Fully resolved YouTube streams and metadata, ready for either WebView or system downloading. */
@@ -234,6 +237,9 @@ function pickFormats(adaptive: FormatT[], muxed: FormatT[], o: DownloadOptions):
   return m ? { video: m, audio: null, muxed: true } : null;
 }
 
+/** Segment-index byte ranges, present only on adaptive (fragmented) formats. */
+const ranges = (f: FormatT) => (f.init_range && f.index_range ? { init: f.init_range, index: f.index_range } : {});
+
 /**
  * Why a stream won't download, or null when it will. YouTube can send the first bytes of a stream it
  * won't let you finish, so the end is checked too.
@@ -260,9 +266,16 @@ async function refusal(url: string, length: number | undefined, signal?: AbortSi
  * Network failures are retried per range; cancellation and a server refusal are propagated.
  * The blob remains on the device and receives a stripped MIME type suitable for import/probing.
  */
-async function fetchStream(url: string, total: number | undefined, mime: string, o: DownloadOptions, step: (got: number) => void): Promise<Blob> {
+async function fetchStream(
+  url: string,
+  total: number | undefined,
+  mime: string,
+  o: DownloadOptions,
+  step: (got: number) => void,
+  from = 0,
+): Promise<Blob> {
   const parts: Blob[] = [];
-  let got = 0;
+  let got = from;
   for (;;) {
     if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     const end = total ? Math.min(total, got + CHUNK) - 1 : got + CHUNK - 1;
@@ -280,10 +293,10 @@ async function fetchStream(url: string, total: number | undefined, mime: string,
     if (!buf.byteLength) break;
     parts.push(new Blob([buf]));
     got += buf.byteLength;
-    step(got);
+    step(got - from);
     if (total ? got >= total : buf.byteLength < CHUNK) break;
   }
-  if (!got) throw new YouTubeError('YouTube sent an empty file.');
+  if (got === from) throw new YouTubeError('YouTube sent an empty file.');
   return new Blob(parts, { type: mime.split(';')[0] });
 }
 
@@ -341,11 +354,11 @@ async function prepareYouTube<T>(
         {
           video:
             vUrl && pick.video
-              ? { url: vUrl, mime: pick.video.mime_type.split(';')[0], bytes: pick.video.content_length }
+              ? { url: vUrl, mime: pick.video.mime_type.split(';')[0], bytes: pick.video.content_length, ...ranges(pick.video) }
               : null,
           audio:
             aUrl && pick.audio
-              ? { url: aUrl, mime: pick.audio.mime_type.split(';')[0], bytes: pick.audio.content_length }
+              ? { url: aUrl, mime: pick.audio.mime_type.split(';')[0], bytes: pick.audio.content_length, ...ranges(pick.audio) }
               : null,
           title: info.basic_info.title ?? 'YouTube video',
           channel: info.basic_info.author ?? '',
@@ -432,4 +445,110 @@ export async function youTubeDetails(id: string): Promise<YtVideo | null> {
     console.warn('Could not read video details', e);
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Downloading only a section
+
+/** One media segment of a fragmented MP4, located by absolute byte offset. */
+export interface SidxSegment {
+  offset: number;
+  size: number;
+  /** seconds from the start of the stream */
+  time: number;
+  duration: number;
+}
+
+/**
+ * Reads a fragmented MP4's `sidx` box. `anchor` is the absolute byte just past the box; segment
+ * offsets in the box are relative to it.
+ */
+export function parseSidx(buffer: ArrayBuffer, anchor: number): SidxSegment[] {
+  const view = new DataView(buffer);
+  const bad = () => new YouTubeError('This stream can’t be downloaded in sections.');
+  if (view.byteLength < 32 || view.getUint32(4) !== 0x73696478) throw bad();
+  const version = view.getUint8(8);
+  const timescale = view.getUint32(16);
+  if (!timescale) throw bad();
+  let at = 20;
+  let time: number;
+  let offset: number;
+  if (version === 0) {
+    time = view.getUint32(at);
+    offset = anchor + view.getUint32(at + 4);
+    at += 8;
+  } else {
+    time = Number(view.getBigUint64(at));
+    offset = anchor + Number(view.getBigUint64(at + 8));
+    at += 16;
+  }
+  const count = view.getUint16(at + 2);
+  at += 4;
+  if (at + count * 12 > view.byteLength) throw bad();
+  const segments: SidxSegment[] = [];
+  for (let i = 0; i < count; i++, at += 12) {
+    const word = view.getUint32(at);
+    if (word >>> 31) throw bad();
+    const size = word & 0x7fffffff;
+    const length = view.getUint32(at + 4);
+    segments.push({ offset, size, time: time / timescale, duration: length / timescale });
+    offset += size;
+    time += length;
+  }
+  return segments;
+}
+
+/** Segments that overlap [start, end], or null when none do or they are not contiguous. */
+export function sectionSegments(segments: SidxSegment[], start: number, end: number): SidxSegment[] | null {
+  const hit = segments.filter((seg) => seg.time + seg.duration > start && seg.time < end);
+  if (!hit.length) return null;
+  for (let i = 1; i < hit.length; i++) if (hit[i]!.offset !== hit[i - 1]!.offset + hit[i - 1]!.size) return null;
+  return hit;
+}
+
+/** The picture and/or sound of one section, as playable fragmented MP4 files that begin at `origin`. */
+export interface DownloadedSection extends Downloaded {
+  /** Source time, in seconds, at which the downloaded files begin. */
+  origin: number;
+}
+
+/**
+ * Downloads only the segments of a YouTube video that cover `start`–`end`. Fragmented MP4 streams
+ * carry an index of their segments, so the rest of the file is never requested. Throws a
+ * YouTubeError when the chosen streams have no index; callers then fall back to a full download.
+ */
+export function downloadYouTubeSection(id: string, o: DownloadOptions, start: number, end: number): Promise<DownloadedSection> {
+  return prepareYouTube(id, o, async (prepared, label) => {
+    const streams = [prepared.video, prepared.audio];
+    const plans: ({ stream: PreparedYouTubeStream; init: Blob; hit: SidxSegment[] } | null)[] = [];
+    for (const stream of streams) {
+      if (!stream) {
+        plans.push(null);
+        continue;
+      }
+      if (!stream.init || !stream.index) throw new YouTubeError('This stream can’t be downloaded in sections.');
+      const index = await fetchStream(stream.url, stream.index.end + 1, stream.mime, o, () => undefined, stream.index.start);
+      const hit = sectionSegments(parseSidx(await index.arrayBuffer(), stream.index.end + 1), start, end);
+      if (!hit) throw new YouTubeError('This stream can’t be downloaded in sections.');
+      const init = await fetchStream(stream.url, stream.init.end + 1, stream.mime, o, () => undefined, stream.init.start);
+      plans.push({ stream, init, hit });
+    }
+    const spans = plans.map((plan) => (plan ? plan.hit.reduce((total, seg) => total + seg.size, 0) : 0));
+    const total = spans[0]! + spans[1]!;
+    let base = 0;
+    const fetched: (Blob | null)[] = [];
+    for (let i = 0; i < plans.length; i++) {
+      const plan = plans[i];
+      if (!plan) {
+        fetched.push(null);
+        continue;
+      }
+      const from = plan.hit[0]!.offset;
+      const media = await fetchStream(plan.stream.url, from + spans[i]!, plan.stream.mime, o, (got) => o.onProgress?.(total ? Math.min(1, (base + got) / total) : 0, label), from);
+      base += spans[i]!;
+      fetched.push(new Blob([plan.init, media], { type: plan.stream.mime }));
+    }
+    const origin = Math.min(...plans.filter((plan) => plan).map((plan) => plan!.hit[0]!.time));
+    return { video: fetched[0] ?? null, audio: fetched[1] ?? null, title: prepared.title, channel: prepared.channel, duration: prepared.duration, origin };
+  });
 }

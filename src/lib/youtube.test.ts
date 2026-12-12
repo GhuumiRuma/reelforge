@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadYouTube, prepareYouTubeDownload } from './youtube';
+import { downloadYouTube, parseSidx, prepareYouTubeDownload, sectionSegments } from './youtube';
 
 const SIZE = 3000;
 
@@ -115,5 +115,42 @@ describe('downloading from YouTube', () => {
     for (const client of ['VISIONOS', 'YTKIDS', 'IOS', 'MWEB'])
       yt.answers[client] = { playability_status: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you’re not a bot' } };
     await expect(downloadYouTube('abcdefghijk', options)).rejects.toThrow('YouTube thinks this phone might be a bot');
+  });
+});
+
+describe('section downloads', () => {
+  /** A version-0 sidx box with 1000 ticks/second and the given [size, ticks] references. */
+  const sidx = (refs: [number, number][], firstOffset = 0) => {
+    const view = new DataView(new ArrayBuffer(32 + refs.length * 12));
+    view.setUint32(0, view.byteLength);
+    view.setUint32(4, 0x73696478);
+    view.setUint32(16, 1000);
+    view.setUint32(24, firstOffset);
+    view.setUint16(30, refs.length);
+    refs.forEach(([size, ticks], i) => {
+      view.setUint32(32 + i * 12, size);
+      view.setUint32(36 + i * 12, ticks);
+    });
+    return view.buffer;
+  };
+
+  it('locates segments by byte offset and time', () => {
+    const segments = parseSidx(sidx([[100, 5000], [200, 5000], [300, 4000]]), 1000);
+    expect(segments).toEqual([
+      { offset: 1000, size: 100, time: 0, duration: 5 },
+      { offset: 1100, size: 200, time: 5, duration: 5 },
+      { offset: 1300, size: 300, time: 10, duration: 4 },
+    ]);
+  });
+
+  it('picks only the segments that overlap the requested range', () => {
+    const segments = parseSidx(sidx([[100, 5000], [200, 5000], [300, 4000]]), 0);
+    expect(sectionSegments(segments, 6, 9)?.map((seg) => seg.time)).toEqual([5]);
+    expect(sectionSegments(segments, 4, 11)?.map((seg) => seg.time)).toEqual([0, 5, 10]);
+    expect(sectionSegments(segments, 20, 30)).toBeNull();
+  });
+
+  it('rejects data that is not a segment index', () => {
+    expect(() => parseSidx(new ArrayBuffer(40), 0)).toThrow('sections');
   });
 });

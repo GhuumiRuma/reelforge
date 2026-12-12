@@ -20,11 +20,13 @@ describe('checkClipRange', () => {
   it('accepts seconds and clock times', () => {
     expect(checkClipRange('42.5', '1:02.5', 120)).toEqual({ ok: true, start: 42.5, end: 62.5 });
     expect(checkClipRange('0', '102.5', 120)).toEqual({ ok: true, start: 0, end: 62.5 });
+    expect(checkClipRange('', '', 120)).toEqual({ ok: true, start: 0, end: 120 });
+    expect(checkClipRange(' ', '1:00', 120)).toEqual({ ok: true, start: 0, end: 60 });
   });
 
   it('points at the field to fix', () => {
     expect(checkClipRange('abc', '5', 60)).toMatchObject({ ok: false, field: 'start' });
-    expect(checkClipRange('5', '', 60)).toMatchObject({ ok: false, field: 'end' });
+    expect(checkClipRange('5', 'x', 60)).toMatchObject({ ok: false, field: 'end' });
     expect(checkClipRange('60', '61', 60)).toMatchObject({ ok: false, field: 'start' });
     expect(checkClipRange('10', '5', 60)).toMatchObject({ ok: false, field: 'end' });
     expect(checkClipRange('10', '10.05', 60)).toMatchObject({ ok: false, field: 'end' });
