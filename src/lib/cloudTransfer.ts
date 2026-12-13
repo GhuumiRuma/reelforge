@@ -29,6 +29,8 @@ export interface TransferProgress {
 export interface TransferOptions {
   signal?: AbortSignal;
   onProgress?: (progress: TransferProgress) => void;
+  /** Called after each device save, including saves before a later failure or cancellation. */
+  onSaved?: (file: CloudFile) => void;
 }
 
 export interface DeviceDownload {
@@ -128,13 +130,14 @@ export async function downloadToDevice(
 ): Promise<DeviceDownload> {
   const names = saveNames(files);
   const native = isNativeApp();
-  const { kept, missing } = await fetchEach(connection, files, options, async (blob, _file, index) => {
+  const { kept, missing } = await fetchEach(connection, files, options, async (blob, file, index) => {
     if (native) {
       const { nativeSave } = await import('./native');
       await nativeSave(blob, `${NATIVE_FOLDER}/${await freeNativeName(names[index])}`, { signal: options.signal });
     } else {
       downloadBlob(blob, names[index]);
     }
+    options.onSaved?.(file);
   });
   return { saved: kept.length, missing, folder: native ? `Documents/ReelForge/${NATIVE_FOLDER}` : null };
 }

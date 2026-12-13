@@ -97,15 +97,32 @@ describe('filtering and sorting', () => {
   it('keeps only files modified within the chosen local days, plus folders', () => {
     const input = [
       folder('exports'),
-      file('a.mp4', { modified: new Date(2026, 7, 3, 9).getTime() }),
-      file('b.mp4', { modified: new Date(2026, 7, 4, 23, 59).getTime() }),
-      file('c.mp4', { modified: new Date(2026, 7, 5, 0, 1).getTime() }),
-      file('d.mp4', { modified: null }),
+      file('a.jpg', { modified: new Date(2026, 7, 3, 9).getTime() }),
+      file('b.jpg', { modified: new Date(2026, 7, 4, 23, 59).getTime() }),
+      file('c.jpg', { modified: new Date(2026, 7, 5, 0, 1).getTime() }),
+      file('d.jpg', { modified: null }),
     ];
     const names = (range: { from: string; to: string }) =>
       filterEntries(input, { query: '', kind: 'all', range }).map((e) => e.name);
-    expect(names({ from: '2026-08-03', to: '2026-08-03' })).toEqual(['exports', 'a.mp4']);
-    expect(names(spanDays('2026-08-04', '2026-08-03'))).toEqual(['exports', 'a.mp4', 'b.mp4']);
+    expect(names({ from: '2026-08-03', to: '2026-08-03' })).toEqual(['exports', 'a.jpg']);
+    expect(names(spanDays('2026-08-04', '2026-08-03'))).toEqual(['exports', 'a.jpg', 'b.jpg']);
+  });
+
+  it('filters videos by filming day, not upload day, without shifting the named date across time zones', () => {
+    const filmed = file('Clip-2026-12-10-223120.mp4', { modified: new Date(2026, 11, 12).getTime() });
+    const wrapped = file('20261212120000-abc123-Recording-2026-12-10-000001.mov');
+    const input = [
+      filmed, wrapped, file('Clip-2026-12-11-000001.mp4'),
+      file('unknown.mp4', { modified: new Date(2026, 11, 10).getTime() }),
+      file('Clip-2026-02-30-120000.mp4'), file('Clip-2026-12-10-223120.jpg'),
+    ];
+    expect(filterEntries(input, {
+      query: '', kind: 'video', range: { from: '2026-12-10', to: '2026-12-10' },
+    })).toEqual([filmed, wrapped]);
+    expect(filterEntries(input, {
+      query: '', kind: 'video', range: { from: '2026-12-12', to: '2026-12-12' },
+    })).toEqual([]);
+    expect(filterEntries(input, { query: '', kind: 'video' })).toHaveLength(5);
   });
 
   it('puts folders first and sorts names the way people count', () => {

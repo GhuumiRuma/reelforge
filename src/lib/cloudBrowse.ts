@@ -112,7 +112,19 @@ export function rangeLabel(range: DayRange): string {
   return `${start} – ${to.toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
 }
 
-/** Keeps entries whose name contains the query and, for files, that match the type chip and fall in the chosen days (by modified date). Folders ignore the chip and dates. */
+/** Timestamped camera names keep their filming day even if the video was uploaded later. */
+function fileDay(file: CloudFile): string | null {
+  if (fileKind(file.name, file.contentType) !== 'video') {
+    return file.modified !== null && Number.isFinite(file.modified) ? dayKey(new Date(file.modified)) : null;
+  }
+  const match = /^(?:clip|recording|video)[-_](\d{4}-\d{2}-\d{2})(?:[-_]|\.|$)/i.exec(displayName(file.name));
+  if (!match) return null;
+  const day = match[1];
+  const date = new Date(`${day}T12:00`);
+  return Number.isFinite(date.getTime()) && dayKey(date) === day ? day : null;
+}
+
+/** Matches name, type and dates. Video dates come from camera names, never upload times; folders ignore type and dates. */
 export function filterEntries(
   entries: CloudEntry[],
   filter: { query: string; kind: KindFilter; range?: DayRange | null },
@@ -122,9 +134,8 @@ export function filterEntries(
   return entries.filter((entry) => {
     if (query && !labelOf(entry).toLowerCase().includes(query)) return false;
     if (range && entry.kind === 'file') {
-      if (entry.modified === null) return false;
-      const day = dayKey(new Date(entry.modified));
-      if (day < range.from || day > range.to) return false;
+      const day = fileDay(entry);
+      if (day === null || day < range.from || day > range.to) return false;
     }
     if (entry.kind === 'folder' || filter.kind === 'all') return true;
     return fileKind(entry.name, entry.contentType) === filter.kind;
