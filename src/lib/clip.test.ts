@@ -16,6 +16,7 @@ import {
   uniqueName,
   youtubeAbsoluteRange,
   youtubeBackgroundRange,
+  youtubeOpenedRange,
   youtubeSectionRange,
 } from './clip';
 
@@ -47,6 +48,13 @@ describe('youtubeAbsoluteRange', () => {
     expect(youtubeAbsoluteRange(checkClipRange('', '', 10), 60)).toEqual({ start: 60, end: 70 });
     expect(youtubeAbsoluteRange(checkClipRange('bad', '10', 20), 60)).toBeNull();
     expect(youtubeAbsoluteRange(null)).toBeNull();
+  });
+});
+
+describe('youtubeOpenedRange', () => {
+  it('keeps full downloads on the original absolute section range', () => {
+    expect(youtubeOpenedRange({ start: 65, end: 70 })).toEqual({ start: '00:01:05', end: '00:01:10' });
+    expect(youtubeOpenedRange(null)).toBeNull();
   });
 });
 

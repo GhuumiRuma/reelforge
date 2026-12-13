@@ -157,6 +157,7 @@ export function Home() {
       setRecoveryPermission(false);
       const result = await syncNativeLibrary({ onProgress: setRecovery });
       setRecoveryPermission(!!result.permissionRequired);
+      if (result.skipped) toast(`${result.skipped} recovery item${result.skipped === 1 ? ' was' : 's were'} damaged and skipped. The rest were kept safe.`, 'error');
       if (result.restored > 0) {
         toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
         refresh();

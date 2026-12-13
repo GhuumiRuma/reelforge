@@ -50,6 +50,7 @@ import {
   timeStamp,
   youtubeAbsoluteRange,
   youtubeBackgroundRange,
+  youtubeOpenedRange,
   youtubeSectionRange,
   type CropAspect,
   type CropRect,
@@ -663,7 +664,8 @@ export function Studio() {
         const ext = got.video ? 'mp4' : blob.type.includes('webm') ? 'webm' : 'm4a';
         const opened = await openFile(blob, `${got.title || title}.${ext}`, { youtubeId: id, quality: got.video ? prefs.quality : undefined, keepTimes: true });
         if (opened) {
-          if (wanted) setTimes({ start: formatFullClock(wanted.start), end: formatFullClock(wanted.end) });
+          const openedRange = youtubeOpenedRange(wanted);
+          if (openedRange) setTimes(openedRange);
           haptic('medium');
         }
         return;

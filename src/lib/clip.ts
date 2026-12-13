@@ -6,7 +6,7 @@
  * performing network or media I/O.
  */
 import type { ClipMeta } from '../types';
-import { clamp, formatClock, parseTime } from './util';
+import { clamp, formatClock, formatFullClock, parseTime } from './util';
 
 /** Shortest clip that can be saved, in seconds. */
 export const MIN_CLIP = 0.1;
@@ -38,6 +38,11 @@ export function checkClipRange(startText: string, endText: string, duration: num
 /** Converts validated section-relative times to original-video times. */
 export function youtubeAbsoluteRange(check: RangeCheck | null, origin = 0): { start: number; end: number } | null {
   return check?.ok ? { start: check.start + origin, end: check.end + origin } : null;
+}
+
+/** Formats an absolute range for a newly opened full-video download. */
+export function youtubeOpenedRange(wanted: { start: number; end: number } | null): { start: string; end: string } | null {
+  return wanted ? { start: formatFullClock(wanted.start), end: formatFullClock(wanted.end) } : null;
 }
 
 /** Selects a range for a section download, using origin to identify an existing section file. */
