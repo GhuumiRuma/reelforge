@@ -45,11 +45,23 @@ interface NativeHttpPlugin {
   }): Promise<{ status: number; headers: Record<string, string>; url: string; data: string; tooLarge: boolean }>;
 }
 
+interface NativeSystemPlugin {
+  openAppSettings(): Promise<void>;
+  background(): Promise<void>;
+}
+
 const libraryPlugin = registerPlugin<NativeLibraryPlugin>('ReelForgeLibrary');
 const httpPlugin = registerPlugin<NativeHttpPlugin>('ReelForgeHttp');
+const systemPlugin = registerPlugin<NativeSystemPlugin>('ReelForgeSystem');
 
 /** Reports whether Capacitor is running on a native platform rather than in the web build. */
 export const isNative = (): boolean => Capacitor.isNativePlatform();
+
+/** Opens Android's app-info page for this installed variant. */
+export const openNativeAppSettings = (): Promise<void> => systemPlugin.openAppSettings();
+
+/** Leaves the app running in the background when Back is pressed on Home. */
+export const backgroundNativeApp = (): Promise<void> => systemPlugin.background();
 
 /**
  * Colors the status and navigation bar icons for the app's theme: light icons over the dark app,
