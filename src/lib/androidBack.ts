@@ -1,4 +1,4 @@
-import { backDepth, backRewinding } from './back';
+import { backTargetDepth, backRewinding } from './back';
 import { backgroundNativeApp } from './native';
 import { goHome, parseRoute } from './route';
 import { pause } from '../state/runtime';
@@ -22,7 +22,7 @@ function waitForNavigation() {
 /** Dispatches Android Back to the same history-backed surfaces as browser Back. */
 export function androidBack() {
   if (navigationPending || backRewinding()) return;
-  if (backDepth() > 0) {
+  if (backTargetDepth() > 0) {
     waitForNavigation();
     history.back();
     return;

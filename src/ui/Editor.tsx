@@ -4,6 +4,7 @@
  * teardown, browser back handling, shortcuts, and save flushing in one lifecycle.
  */
 import { ChevronDown, ChevronLeft, Download, LoaderCircle, Maximize2, Minimize2, Pause, Play, Redo2, Undo2 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { useEffect, useMemo, useState } from 'react';
 import { backDepth, settled, useBack } from '../lib/back';
 import { getProject, projectMediaIds } from '../lib/db';
@@ -16,6 +17,7 @@ import { flushSave, useEditor, useTime } from '../state/store';
 import { deleteSelected, duplicateSelected, importAndInsert, splitAtPlayhead, takePendingImport } from './actions';
 import { loadPrefs } from './common';
 import { promptDialog } from './dialog';
+import { useEditorBack } from './editorBack';
 import { Preview } from './Preview';
 import { SheetHost } from './sheets';
 import { EXPORT_DEFAULTS, EXPORT_PREFS_KEY, resolutionLabel } from './sheets/ExportSheet';
@@ -30,6 +32,7 @@ import { Toolbar } from './Toolbar';
 export function Editor({ id }: { id: string }) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading');
   const [focus, setFocus] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -74,7 +77,12 @@ export function Editor({ id }: { id: string }) {
     };
   }, [id]);
 
-  useBack(focus, () => setFocus(false));
+  const leaveEditor = () => {
+    setLeaving(true);
+    void leave();
+  };
+  useEditorBack(status === 'ready' && !leaving && Capacitor.getPlatform() === 'android', leaveEditor);
+  useBack(focus && !leaving, () => setFocus(false));
   useShortcuts(status === 'ready');
 
   if (status === 'loading') {
@@ -108,7 +116,7 @@ export function Editor({ id }: { id: string }) {
 
   return (
     <div className={`editor${focus ? ' focus' : ''}`}>
-      <TopBar />
+      <TopBar onLeave={leaveEditor} />
       <Preview focus={focus} />
       <Transport focus={focus} onToggleFocus={toggleFocus} />
       <Timeline />
@@ -132,7 +140,7 @@ async function leave() {
 // ---------------------------------------------------------------------------
 
 /** Project naming, export-setting access, and save entry points for the editor route. */
-function TopBar() {
+function TopBar({ onLeave }: { onLeave: () => void }) {
   const name = useEditor((s) => s.project?.name ?? '');
   const sheet = useEditor((s) => s.sheet);
   // Re-read after the export sheet closes, where the setting is changed.
@@ -153,7 +161,7 @@ function TopBar() {
 
   return (
     <header className="topbar">
-      <button className="icon-btn" aria-label="Back to projects" onClick={() => void leave()}>
+      <button className="icon-btn" aria-label="Back to projects" onClick={onLeave}>
         <ChevronLeft size={26} />
       </button>
       <button className="title" aria-label={`Project name: ${name}. Tap to rename`} onClick={() => void rename()}>

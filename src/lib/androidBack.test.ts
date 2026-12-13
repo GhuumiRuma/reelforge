@@ -53,6 +53,20 @@ it('does not navigate while a programmatic rewind is pending', async () => {
   window.dispatchEvent(new Event('popstate'));
 });
 
+it('dispatches Back to a non-surface editor guard without treating it as Escape depth', async () => {
+  const { pushBack, backDepth } = await import('./back');
+  const { androidBack } = await import('./androidBack');
+  const undo = vi.fn();
+  location.hash = '#/p/project';
+  pushBack(undo, false);
+  expect(backDepth()).toBe(0);
+  androidBack();
+  expect(history.back).toHaveBeenCalledOnce();
+  window.dispatchEvent(new Event('popstate'));
+  expect(undo).toHaveBeenCalledOnce();
+  expect(mocks.goHome).not.toHaveBeenCalled();
+});
+
 it('saves and pauses before returning from the editor', async () => {
   const { androidBack } = await import('./androidBack');
   location.hash = '#/p/project';

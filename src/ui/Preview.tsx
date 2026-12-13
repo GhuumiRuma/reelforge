@@ -17,6 +17,7 @@ import { clamp } from '../lib/util';
 import { now, pause, setEngine, togglePlay } from '../state/runtime';
 import { useEditor, useTime } from '../state/store';
 import { currentPose, deleteSelected, importAndInsert, writePose } from './actions';
+import { registerEditorPointerCancel } from './editorPointers';
 
 /** Stand-in while the editor is closing (the store clears before the engine is disposed). */
 const EMPTY: Project = newProject('');
@@ -371,6 +372,13 @@ export function Preview({ focus }: { focus: boolean }) {
     }
     showGuides(false, false);
   };
+
+  useEffect(() => registerEditorPointerCancel(() => {
+    if (!gRef.current) return;
+    gRef.current = null;
+    suppressClick.current = true;
+    showGuides(false, false);
+  }), []);
 
   /**
    * Captures primary pointers and starts a pending touch/mouse gesture. Button
