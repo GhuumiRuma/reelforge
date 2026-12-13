@@ -10,12 +10,13 @@ interface Props {
   onClose: () => void;
 }
 
-/** Month calendar dialog for choosing a span of days: tap the first day, then the last, then Apply. */
+/** Choose one filming day, or opt into an inclusive date range. */
 export function CalendarSheet({ value, onChange, onClose }: Props) {
   const today = new Date();
   const initial = value ? new Date(`${value.to}T00:00`) : today;
   const [month, setMonth] = useState(() => new Date(initial.getFullYear(), initial.getMonth(), 1));
   const [draft, setDraft] = useState<DayRange | null>(value);
+  const [mode, setMode] = useState<'day' | 'range'>(value && value.from !== value.to ? 'range' : 'day');
   /** after the first tap the next tap ends the span */
   const [ending, setEnding] = useState(false);
 
@@ -29,12 +30,12 @@ export function CalendarSheet({ value, onChange, onClose }: Props) {
   const todayKey = dayKey(today);
 
   const pick = (key: string) => {
-    if (ending && draft) {
+    if (mode === 'range' && ending && draft) {
       setDraft(spanDays(draft.from, key));
       setEnding(false);
     } else {
       setDraft({ from: key, to: key });
-      setEnding(true);
+      setEnding(mode === 'range');
     }
   };
   const finish = (range: DayRange | null) => {
@@ -43,11 +44,28 @@ export function CalendarSheet({ value, onChange, onClose }: Props) {
   };
 
   return (
-    <Sheet title="Pick dates" onClose={onClose} tall closeIcon="x">
+    <Sheet title="Filter by date" onClose={onClose} tall closeIcon="x">
       <div className="cal">
+        <div className="chips" role="group" aria-label="Date filter mode">
+          <button className="chip" aria-pressed={mode === 'day'} onClick={() => {
+            setMode('day');
+            setEnding(false);
+            if (draft) setDraft({ from: draft.from, to: draft.from });
+          }}>
+            On this date
+          </button>
+          <button className="chip" aria-pressed={mode === 'range'} onClick={() => {
+            setMode('range');
+            setEnding(false);
+          }}>
+            Date range
+          </button>
+        </div>
         <p className="cal-hint" aria-live="polite">
-          {ending ? 'Now tap the last day, or Apply for just this day.' : 'Tap the first day, then the last day.'}
+          {mode === 'day' ? 'Tap the day, then Apply.' :
+            ending ? 'Now tap the last day, or Apply for just this day.' : 'Tap the first day, then the last day.'}
         </p>
+        <p className="cal-hint">Videos use the filming date in names like Clip-2026-12-10-223120. Videos without a filming date are excluded. Other files use their cloud date.</p>
         <div className="cal-head">
           <button className="icon-btn" aria-label="Previous month" onClick={() => shift(-1)}>
             <ChevronLeft size={18} />

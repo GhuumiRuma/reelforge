@@ -138,6 +138,26 @@ describe('downloading to the device', () => {
     expect(download).toHaveBeenCalledTimes(1);
   });
 
+  it('reports only completed saves, even when a later file fails', async () => {
+    const files = [file('a.mp4'), file('gone.mp4'), file('failed.mp4')];
+    const onSaved = vi.fn();
+    download.mockImplementation(async (_connection, path) => {
+      if (path.endsWith('gone.mp4')) throw gone();
+      if (path.endsWith('failed.mp4')) throw new Error('Offline');
+      return new Blob(['video']);
+    });
+    await expect(downloadToDevice(connection, files, { onSaved })).rejects.toThrow('Offline');
+    expect(onSaved.mock.calls).toEqual([[files[0]]]);
+  });
+
+  it('does not report a download when saving to the device fails', async () => {
+    vi.mocked(isNativeApp).mockReturnValue(true);
+    save.mockRejectedValueOnce(new Error('Device full'));
+    const onSaved = vi.fn();
+    await expect(downloadToDevice(connection, [file('a.mp4')], { onSaved })).rejects.toThrow('Device full');
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
   it('reports progress at the start and end of each file, not for every chunk', async () => {
     const seen: TransferProgress[] = [];
     download.mockImplementation(async (_c, name, opts) => {

@@ -45,6 +45,7 @@ import {
   type SortKey,
 } from '../lib/cloudBrowse';
 import type { CloudEntry, CloudFile } from '../lib/cloudStorage';
+import { cloudActivityKey, readCloudActivity, recordCloudActivity, type CloudActivity } from '../lib/cloudActivity';
 import {
   canBrowse, listCloudFiles, readBrowseConnection, restoreBrowseConnection,
   signedCloudUrl, connectionLabel, type CloudConnection,
@@ -126,6 +127,7 @@ export function CloudExplorer() {
   const [range, setRange] = useState<DayRange | null>(null);
   const [picking, setPicking] = useState(false);
   const [entries, setEntries] = useState<CloudEntry[]>([]);
+  const [activity, setActivity] = useState<Record<string, CloudActivity>>({});
   const [next, setNext] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [loadingMore, setLoadingMore] = useState(false);
@@ -145,6 +147,19 @@ export function CloudExplorer() {
   const mounted = useRef(false);
 
   const canList = conn !== null && canBrowse(conn);
+
+  useEffect(() => {
+    const saved: Record<string, CloudActivity> = {};
+    try {
+      if (conn) for (const entry of entries) {
+        if (entry.kind === 'file') saved[entry.path] = readCloudActivity(cloudActivityKey(conn, entry));
+      }
+    } catch (error) {
+      console.error('Could not read local cloud activity', error);
+      toast('Could not read downloaded/project history on this device.', 'error');
+    }
+    setActivity(saved);
+  }, [conn, entries]);
 
   useEffect(() => {
     mounted.current = true;
@@ -300,11 +315,21 @@ export function CloudExplorer() {
     if (mounted.current) setTransfer(null);
   };
 
+  const remember = (connection: CloudConnection, file: CloudFile, action: keyof CloudActivity) => {
+    try {
+      const saved = recordCloudActivity(cloudActivityKey(connection, file), action);
+      if (mounted.current) setActivity((current) => ({ ...current, [file.path]: saved }));
+    } catch (error) {
+      console.error('Could not save local cloud activity', error);
+      toast('The action succeeded, but its history could not be saved on this device.', 'error');
+    }
+  };
+
   const download = async (files: CloudFile[]) => {
     if (!conn || transferAbort.current || files.length === 0) return;
     const options = track('download', files.length);
     try {
-      const result = await downloadToDevice(conn, files, options);
+      const result = await downloadToDevice(conn, files, { ...options, onSaved: (file) => remember(conn, file, 'downloadedAt') });
       toast(downloadSummary(result), result.saved > 0 ? 'success' : 'info');
       if (result.saved > 0) {
         haptic('medium');
@@ -347,7 +372,12 @@ export function CloudExplorer() {
       setDetail(null);
       setConnecting(false);
       await afterClosing();
-      if (!(await startProject(fetched, { replace: true })) && mounted.current) setLeaving(false);
+      if (await startProject(fetched, { replace: true })) {
+        const missingPaths = new Set(missing.map((file) => file.path));
+        for (const file of usable) {
+          if (!missingPaths.has(file.path)) remember(conn, file, 'projectCreatedAt');
+        }
+      } else if (mounted.current) setLeaving(false);
     } catch (error) {
       toast(stopText(error, latest.current, 'Fetching'), isAbort(error) ? 'info' : 'error');
     } finally {
@@ -482,6 +512,7 @@ export function CloudExplorer() {
         selected={entry.kind === 'file' && selected.has(entry.path)}
         anySelected={summary.count > 0}
         note={scope === 'all' && entry.kind === 'file' ? relativeFolder(entry.path, prefix) : ''}
+        activity={activity[entry.path]}
         onFolder={go}
         onFile={openFile}
         onToggle={toggle}
@@ -496,6 +527,15 @@ export function CloudExplorer() {
           {visibleFiles.length > 0 && (
             <button className="text-btn" onClick={allSelected ? clearSelection : selectAll}>
               {allSelected ? 'Clear' : 'Select all'}
+            </button>
+          )}
+          <button className="chip" aria-pressed={range !== null} aria-haspopup="dialog" onClick={() => setPicking(true)}>
+            <CalendarDays size={14} aria-hidden />{' '}
+            {range ? `${range.from === range.to ? 'On' : 'Dates'} ${rangeLabel(range)}` : 'On this date'}
+          </button>
+          {range && (
+            <button className="icon-btn" aria-label="Clear date filter" onClick={() => setRange(null)}>
+              <X size={14} aria-hidden />
             </button>
           )}
           <label className="cx-sort">
@@ -516,7 +556,7 @@ export function CloudExplorer() {
             <p>
               {next
                 ? 'Only the files loaded so far were searched. Load more to keep looking.'
-                : 'Try a different word, or show every type of file.'}
+                : 'Try a different word or date, or clear the filters.'}
             </p>
             <div className="cx-empty-actions">
               <button className="secondary-btn" onClick={clearFilters}>
@@ -623,15 +663,6 @@ export function CloudExplorer() {
                 {k.label}
               </button>
             ))}
-            <button className="chip" aria-pressed={range !== null} aria-haspopup="dialog" onClick={() => setPicking(true)}>
-              <CalendarDays size={14} aria-hidden />{' '}
-              {range ? rangeLabel(range) : 'Pick dates'}
-            </button>
-            {range && (
-              <button className="chip" aria-label="Clear date filter" onClick={() => setRange(null)}>
-                <X size={14} aria-hidden />
-              </button>
-            )}
             <button className="chip" aria-pressed={scope === 'all'} onClick={toggleScope}>
               Include subfolders
             </button>
@@ -729,13 +760,14 @@ interface ItemProps {
   anySelected: boolean;
   /** the subfolder a file sits in, shown in the flat "include subfolders" view */
   note: string;
+  activity?: CloudActivity;
   onFolder: (path: string) => void;
   onFile: (file: CloudFile) => void;
   onToggle: (path: string) => void;
 }
 
 /** One folder, or one file with its select circle. Memoised so progress updates don't redraw a long listing. */
-const Item = memo(function Item({ entry, conn, view, selected, anySelected, note, onFolder, onFile, onToggle }: ItemProps) {
+const Item = memo(function Item({ entry, conn, view, selected, anySelected, note, activity, onFolder, onFile, onToggle }: ItemProps) {
   if (entry.kind === 'folder') {
     return (
       <li className="cx-item cx-folder">
@@ -766,6 +798,12 @@ const Item = memo(function Item({ entry, conn, view, selected, anySelected, note
         <span className="cx-name">
           <b>{name}</b>
           <small>{meta}</small>
+          {(activity?.downloadedAt !== undefined || activity?.projectCreatedAt !== undefined) && (
+            <small>{[
+              activity.downloadedAt !== undefined ? 'Downloaded' : '',
+              activity.projectCreatedAt !== undefined ? 'Project created' : '',
+            ].filter(Boolean).join(' · ')}</small>
+          )}
         </span>
       </button>
     </li>
