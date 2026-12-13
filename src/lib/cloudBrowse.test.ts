@@ -15,6 +15,7 @@ import {
   selectedFiles,
   selectionSummary,
   sortEntries,
+  spanDays,
   toggleSelected,
 } from './cloudBrowse';
 
@@ -93,14 +94,18 @@ describe('filtering and sorting', () => {
     expect(filterEntries(entries, { query: 'exp', kind: 'video' }).map((e) => e.name)).toEqual(['exports']);
   });
 
-  it('keeps only files modified on the chosen local day, plus folders', () => {
+  it('keeps only files modified within the chosen local days, plus folders', () => {
     const input = [
       folder('exports'),
       file('a.mp4', { modified: new Date(2026, 7, 3, 9).getTime() }),
-      file('b.mp4', { modified: new Date(2026, 7, 4, 9).getTime() }),
-      file('c.mp4', { modified: null }),
+      file('b.mp4', { modified: new Date(2026, 7, 4, 23, 59).getTime() }),
+      file('c.mp4', { modified: new Date(2026, 7, 5, 0, 1).getTime() }),
+      file('d.mp4', { modified: null }),
     ];
-    expect(filterEntries(input, { query: '', kind: 'all', day: '2026-08-03' }).map((e) => e.name)).toEqual(['exports', 'a.mp4']);
+    const names = (range: { from: string; to: string }) =>
+      filterEntries(input, { query: '', kind: 'all', range }).map((e) => e.name);
+    expect(names({ from: '2026-08-03', to: '2026-08-03' })).toEqual(['exports', 'a.mp4']);
+    expect(names(spanDays('2026-08-04', '2026-08-03'))).toEqual(['exports', 'a.mp4', 'b.mp4']);
   });
 
   it('puts folders first and sorts names the way people count', () => {

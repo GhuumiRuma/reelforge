@@ -1,20 +1,23 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import { dayKey } from '../lib/cloudBrowse';
+import { dayKey, spanDays, type DayRange } from '../lib/cloudBrowse';
 import { Sheet } from './common';
 
 interface Props {
-  /** selected day as YYYY-MM-DD, or null for no day filter */
-  value: string | null;
-  onChange: (day: string | null) => void;
+  /** the chosen days, or null for no date filter */
+  value: DayRange | null;
+  onChange: (range: DayRange | null) => void;
   onClose: () => void;
 }
 
-/** Month calendar dialog for choosing a single day. Picking a day applies it and closes. */
+/** Month calendar dialog for choosing a span of days: tap the first day, then the last, then Apply. */
 export function CalendarSheet({ value, onChange, onClose }: Props) {
   const today = new Date();
-  const initial = value ? new Date(`${value}T00:00`) : today;
+  const initial = value ? new Date(`${value.to}T00:00`) : today;
   const [month, setMonth] = useState(() => new Date(initial.getFullYear(), initial.getMonth(), 1));
+  const [draft, setDraft] = useState<DayRange | null>(value);
+  /** after the first tap the next tap ends the span */
+  const [ending, setEnding] = useState(false);
 
   const first = month.getDay();
   const count = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
@@ -25,9 +28,26 @@ export function CalendarSheet({ value, onChange, onClose }: Props) {
   );
   const todayKey = dayKey(today);
 
+  const pick = (key: string) => {
+    if (ending && draft) {
+      setDraft(spanDays(draft.from, key));
+      setEnding(false);
+    } else {
+      setDraft({ from: key, to: key });
+      setEnding(true);
+    }
+  };
+  const finish = (range: DayRange | null) => {
+    onChange(range);
+    onClose();
+  };
+
   return (
-    <Sheet title="Pick a day" onClose={onClose} tall closeIcon="x">
+    <Sheet title="Pick dates" onClose={onClose} tall closeIcon="x">
       <div className="cal">
+        <p className="cal-hint" aria-live="polite">
+          {ending ? 'Now tap the last day, or Apply for just this day.' : 'Tap the first day, then the last day.'}
+        </p>
         <div className="cal-head">
           <button className="icon-btn" aria-label="Previous month" onClick={() => shift(-1)}>
             <ChevronLeft size={18} />
@@ -49,33 +69,30 @@ export function CalendarSheet({ value, onChange, onClose }: Props) {
             if (d === null) return <span key={`b${i}`} />;
             const date = new Date(month.getFullYear(), month.getMonth(), d);
             const key = dayKey(date);
+            const edge = draft !== null && (key === draft.from || key === draft.to);
+            const inside = draft !== null && key > draft.from && key < draft.to;
             return (
               <button
                 key={key}
-                className="cal-day"
-                aria-pressed={key === value}
+                className={`cal-day${inside ? ' in-range' : ''}`}
+                aria-pressed={edge || inside}
                 aria-current={key === todayKey ? 'date' : undefined}
                 aria-label={date.toLocaleDateString(undefined, { calendar: 'gregory', dateStyle: 'full' })}
-                onClick={() => {
-                  onChange(key);
-                  onClose();
-                }}
+                onClick={() => pick(key)}
               >
                 {d}
               </button>
             );
           })}
         </div>
-        <button
-          className="secondary-btn"
-          disabled={value === null}
-          onClick={() => {
-            onChange(null);
-            onClose();
-          }}
-        >
-          Clear day
-        </button>
+        <div className="cal-actions">
+          <button className="secondary-btn" disabled={value === null && draft === null} onClick={() => finish(null)}>
+            Clear dates
+          </button>
+          <button className="primary-btn" disabled={draft === null} onClick={() => finish(draft)}>
+            Apply
+          </button>
+        </div>
       </div>
     </Sheet>
   );

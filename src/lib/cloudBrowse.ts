@@ -91,15 +91,41 @@ export function dayKey(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** Keeps entries whose name contains the query and, for files, that match the type chip and the chosen day (by modified date). Folders ignore the chip and day. */
+/** Inclusive span of local days, each YYYY-MM-DD, with `from` never after `to`. One day is `from === to`. */
+export interface DayRange {
+  from: string;
+  to: string;
+}
+
+/** The range between two picked days, whichever order they were tapped in. */
+export function spanDays(a: string, b: string): DayRange {
+  return a <= b ? { from: a, to: b } : { from: b, to: a };
+}
+
+/** What the date chip says: "Aug 3, 2026" for one day, "Aug 3 – Aug 9, 2026" for a span. */
+export function rangeLabel(range: DayRange): string {
+  const from = new Date(`${range.from}T00:00`);
+  const to = new Date(`${range.to}T00:00`);
+  if (range.from === range.to) return from.toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const sameYear = from.getFullYear() === to.getFullYear();
+  const start = from.toLocaleDateString(undefined, sameYear ? { month: 'short', day: 'numeric' } : { dateStyle: 'medium' });
+  return `${start} – ${to.toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
+}
+
+/** Keeps entries whose name contains the query and, for files, that match the type chip and fall in the chosen days (by modified date). Folders ignore the chip and dates. */
 export function filterEntries(
   entries: CloudEntry[],
-  filter: { query: string; kind: KindFilter; day?: string | null },
+  filter: { query: string; kind: KindFilter; range?: DayRange | null },
 ): CloudEntry[] {
   const query = filter.query.trim().toLowerCase();
+  const range = filter.range;
   return entries.filter((entry) => {
     if (query && !labelOf(entry).toLowerCase().includes(query)) return false;
-    if (filter.day && entry.kind === 'file' && (entry.modified === null || dayKey(new Date(entry.modified)) !== filter.day)) return false;
+    if (range && entry.kind === 'file') {
+      if (entry.modified === null) return false;
+      const day = dayKey(new Date(entry.modified));
+      if (day < range.from || day > range.to) return false;
+    }
     if (entry.kind === 'folder' || filter.kind === 'all') return true;
     return fileKind(entry.name, entry.contentType) === filter.kind;
   });
