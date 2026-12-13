@@ -85,11 +85,21 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 
 const labelOf = (entry: CloudEntry) => (entry.kind === 'file' ? displayName(entry.name) : entry.name);
 
-/** Keeps entries whose name contains the query and, for files, that match the type chip. Folders ignore the chip. */
-export function filterEntries(entries: CloudEntry[], filter: { query: string; kind: KindFilter }): CloudEntry[] {
+/** Local calendar day as YYYY-MM-DD. */
+export function dayKey(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** Keeps entries whose name contains the query and, for files, that match the type chip and the chosen day (by modified date). Folders ignore the chip and day. */
+export function filterEntries(
+  entries: CloudEntry[],
+  filter: { query: string; kind: KindFilter; day?: string | null },
+): CloudEntry[] {
   const query = filter.query.trim().toLowerCase();
   return entries.filter((entry) => {
     if (query && !labelOf(entry).toLowerCase().includes(query)) return false;
+    if (filter.day && entry.kind === 'file' && (entry.modified === null || dayKey(new Date(entry.modified)) !== filter.day)) return false;
     if (entry.kind === 'folder' || filter.kind === 'all') return true;
     return fileKind(entry.name, entry.contentType) === filter.kind;
   });

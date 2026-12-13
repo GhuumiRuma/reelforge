@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  CalendarDays,
   Clapperboard,
   Cloud,
   CloudOff,
@@ -52,6 +53,7 @@ import { goHome } from '../lib/route';
 import { ago, formatBytes } from '../lib/util';
 import { toast } from '../state/store';
 import { startProject } from './actions';
+import { CalendarSheet } from './CalendarSheet';
 import { CloudFileSheet } from './CloudFileSheet';
 import { Progress, loadPrefs, savePrefs } from './common';
 import { confirmDialog } from './dialog';
@@ -119,6 +121,8 @@ export function CloudExplorer() {
   const [scope, setScope] = useState<Scope>('folder');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<KindFilter>('all');
+  const [day, setDay] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const [entries, setEntries] = useState<CloudEntry[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -215,6 +219,7 @@ export function CloudExplorer() {
   const clearFilters = () => {
     setQuery('');
     setKind('all');
+    setDay(null);
   };
   const toggleScope = () => {
     setScope((s) => (s === 'all' ? 'folder' : 'all'));
@@ -262,14 +267,14 @@ export function CloudExplorer() {
   };
 
   const visible = useMemo(
-    () => sortEntries(filterEntries(entries, { query, kind }), prefs.sort),
-    [entries, query, kind, prefs.sort],
+    () => sortEntries(filterEntries(entries, { query, kind, day }), prefs.sort),
+    [entries, query, kind, day, prefs.sort],
   );
   const visibleFiles = useMemo(() => visible.filter((e): e is CloudFile => e.kind === 'file'), [visible]);
   const allFiles = useMemo(() => entries.filter((e): e is CloudFile => e.kind === 'file'), [entries]);
   const chosen = useMemo(() => selectedFiles(allFiles, selected), [allFiles, selected]);
   const summary = useMemo(() => selectionSummary(chosen), [chosen]);
-  const filtering = query.trim() !== '' || kind !== 'all';
+  const filtering = query.trim() !== '' || kind !== 'all' || day !== null;
   const allSelected = visibleFiles.length > 0 && visibleFiles.every((f) => selected.has(f.path));
 
   const selectAll = () => setSelected(new Set(visibleFiles.map((f) => f.path)));
@@ -616,6 +621,15 @@ export function CloudExplorer() {
                 {k.label}
               </button>
             ))}
+            <button className="chip" aria-pressed={day !== null} aria-haspopup="dialog" onClick={() => setPicking(true)}>
+              <CalendarDays size={14} aria-hidden />{' '}
+              {day ? new Date(`${day}T00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Pick a day'}
+            </button>
+            {day && (
+              <button className="chip" aria-label="Clear day filter" onClick={() => setDay(null)}>
+                <X size={14} aria-hidden />
+              </button>
+            )}
             <button className="chip" aria-pressed={scope === 'all'} onClick={toggleScope}>
               Include subfolders
             </button>
@@ -699,6 +713,7 @@ export function CloudExplorer() {
           />,
           document.body,
         )}
+      {picking && createPortal(<CalendarSheet value={day} onChange={setDay} onClose={() => setPicking(false)} />, document.body)}
       {connecting && createPortal(<StorageAccountSheet onClose={closeConnection} onBrowse={closeConnection} />, document.body)}
     </main>
   );
