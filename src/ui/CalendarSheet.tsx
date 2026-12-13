@@ -32,12 +32,14 @@ export function CalendarSheet({ value, onChange, onClose }: Props) {
           <button className="icon-btn" aria-label="Previous month" onClick={() => shift(-1)}>
             <ChevronLeft size={18} />
           </button>
-          <b aria-live="polite">{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b>
+          <b aria-live="polite">
+            {month.toLocaleDateString(undefined, { calendar: 'gregory', month: 'long', year: 'numeric' })}
+          </b>
           <button className="icon-btn" aria-label="Next month" onClick={() => shift(1)}>
             <ChevronRight size={18} />
           </button>
         </div>
-        <div className="cal-grid" role="grid">
+        <div className="cal-grid" role="group" aria-label="Days in month">
           {weekdays.map((w, i) => (
             <span key={i} className="cal-dow" aria-hidden>
               {w}
@@ -53,7 +55,7 @@ export function CalendarSheet({ value, onChange, onClose }: Props) {
                 className="cal-day"
                 aria-pressed={key === value}
                 aria-current={key === todayKey ? 'date' : undefined}
-                aria-label={date.toLocaleDateString(undefined, { dateStyle: 'full' })}
+                aria-label={date.toLocaleDateString(undefined, { calendar: 'gregory', dateStyle: 'full' })}
                 onClick={() => {
                   onChange(key);
                   onClose();
