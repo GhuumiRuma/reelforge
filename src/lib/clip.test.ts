@@ -14,17 +14,23 @@ import {
   resizeCrop,
   timeStamp,
   uniqueName,
+  youtubeAbsoluteRange,
+  youtubeBackgroundRange,
+  youtubeOpenedRange,
+  youtubeSectionRange,
 } from './clip';
 
 describe('checkClipRange', () => {
   it('accepts seconds and clock times', () => {
     expect(checkClipRange('42.5', '1:02.5', 120)).toEqual({ ok: true, start: 42.5, end: 62.5 });
     expect(checkClipRange('0', '102.5', 120)).toEqual({ ok: true, start: 0, end: 62.5 });
+    expect(checkClipRange('', '', 120)).toEqual({ ok: true, start: 0, end: 120 });
+    expect(checkClipRange(' ', '1:00', 120)).toEqual({ ok: true, start: 0, end: 60 });
   });
 
   it('points at the field to fix', () => {
     expect(checkClipRange('abc', '5', 60)).toMatchObject({ ok: false, field: 'start' });
-    expect(checkClipRange('5', '', 60)).toMatchObject({ ok: false, field: 'end' });
+    expect(checkClipRange('5', 'x', 60)).toMatchObject({ ok: false, field: 'end' });
     expect(checkClipRange('60', '61', 60)).toMatchObject({ ok: false, field: 'start' });
     expect(checkClipRange('10', '5', 60)).toMatchObject({ ok: false, field: 'end' });
     expect(checkClipRange('10', '10.05', 60)).toMatchObject({ ok: false, field: 'end' });
@@ -33,6 +39,50 @@ describe('checkClipRange', () => {
 
   it('snaps an end just past the source to its end', () => {
     expect(checkClipRange('50', '60.6', 60)).toEqual({ ok: true, start: 50, end: 60 });
+  });
+});
+
+describe('youtubeAbsoluteRange', () => {
+  it('converts a section-relative selection to original video times', () => {
+    expect(youtubeAbsoluteRange(checkClipRange('5', '10', 20), 60)).toEqual({ start: 65, end: 70 });
+    expect(youtubeAbsoluteRange(checkClipRange('', '', 10), 60)).toEqual({ start: 60, end: 70 });
+    expect(youtubeAbsoluteRange(checkClipRange('bad', '10', 20), 60)).toBeNull();
+    expect(youtubeAbsoluteRange(null)).toBeNull();
+  });
+});
+
+describe('youtubeOpenedRange', () => {
+  it('keeps full downloads on the original absolute section range', () => {
+    expect(youtubeOpenedRange({ start: 65, end: 70 })).toEqual({ start: '00:01:05', end: '00:01:10' });
+    expect(youtubeOpenedRange(null)).toBeNull();
+  });
+});
+
+describe('youtubeBackgroundRange', () => {
+  it('uses the prepared duration and typed times when source metadata was unavailable', () => {
+    expect(youtubeBackgroundRange({ start: '', end: '' }, null, 120)).toEqual({ start: 0, end: 120 });
+    expect(youtubeBackgroundRange({ start: '1:00', end: '' }, null, 120)).toEqual({ start: 60, end: 120 });
+    expect(youtubeBackgroundRange({ start: '5', end: '10' }, null, 120)).toEqual({ start: 5, end: 10 });
+  });
+
+  it('retains absolute validated ranges and unvalidated input', () => {
+    expect(youtubeBackgroundRange({ start: '5', end: '10' }, { start: 65, end: 70 }, 10)).toEqual({ start: 65, end: 70 });
+    expect(youtubeBackgroundRange({ start: '5', end: '' }, null, 0)).toEqual({ start: 0, end: 0, times: { start: '5', end: '' } });
+    expect(youtubeBackgroundRange({ start: 'bad', end: '' }, null, 120)).toEqual({ start: 0, end: 120, times: { start: 'bad', end: '' } });
+  });
+});
+
+describe('youtubeSectionRange', () => {
+  it('keeps section files eligible even when the selection covers the local file', () => {
+    expect(youtubeSectionRange({ start: 60, end: 70 }, 10, 60)).toEqual({ start: 60, end: 70 });
+    expect(youtubeSectionRange({ start: 0, end: 10 }, 10, 0)).toEqual({ start: 0, end: 10 });
+    expect(youtubeSectionRange(null, 10, 60)).toBeNull();
+  });
+
+  it('retains the duration threshold for full sources', () => {
+    expect(youtubeSectionRange({ start: 60, end: 70 }, 100)).toEqual({ start: 60, end: 70 });
+    expect(youtubeSectionRange({ start: 0, end: 80 }, 100)).toBeNull();
+    expect(youtubeSectionRange({ start: 0, end: 10 }, 0)).toBeNull();
   });
 });
 

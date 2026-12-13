@@ -1272,7 +1272,8 @@ select.input {
 }
 
 .toast {
-  max-width: 440px;
+  max-width: min(440px, 100%);
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 10px;

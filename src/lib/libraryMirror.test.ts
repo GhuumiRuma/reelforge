@@ -8,6 +8,8 @@ const fake = vi.hoisted(() => ({
   local: [] as LocalLibraryRecord[],
   texts: new Map<string, string>(),
   binary: new Map<string, Uint8Array<ArrayBuffer>>(),
+  unreadable: new Set<string>(),
+  nullReads: new Set<string>(),
   mtimes: new Map<string, number>(),
   nextMtime: 1,
   writes: [] as string[],
@@ -57,7 +59,11 @@ vi.mock('./native', () => ({
       mtime: fake.mtimes.get(path) ?? 0,
     };
   },
-  nativeReadText: async (path: string) => fake.texts.get(path) ?? null,
+  nativeReadText: async (path: string) => {
+    if (fake.unreadable.has(path)) throw new Error(`Could not read ${path}`);
+    if (fake.nullReads.has(path)) return null;
+    return fake.texts.get(path) ?? null;
+  },
   nativeReadRange: async (path: string, offset: number, length: number) => {
     fake.rangeReads++;
     const bytes = fake.binary.get(path);
@@ -139,6 +145,8 @@ describe('the chunked native recovery mirror', () => {
     fake.local = [];
     fake.texts.clear();
     fake.binary.clear();
+    fake.unreadable.clear();
+    fake.nullReads.clear();
     fake.mtimes.clear();
     fake.nextMtime = 1;
     fake.writes.length = 0;
@@ -605,8 +613,129 @@ describe('the chunked native recovery mirror', () => {
     );
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
 
-    await expect(syncNativeLibrary()).rejects.toThrow('integrity check');
+    const writes = fake.writes.length;
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: false, skipped: 1, warning: expect.stringContaining('integrity check') });
     expect(fake.merged).toEqual([]);
+    expect(fake.writes.length).toBe(writes);
+  });
+
+  it('restores readable records but does not publish or clean chunks when a head is unreadable', async () => {
+    const project = { id: 'good', name: 'Good', createdAt: 1, updatedAt: 2, version: 1, aspect: '9:16', fps: 30, background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [] } as Project;
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: 'good', deleted: false, version: { clock: 5, actor: 'old' }, value: project }],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    const brokenHead = 'ReelForge/Library/io.github.monicariverawork.reelforge/heads/broken.json';
+    fake.texts.set(brokenHead, '{not json');
+    fake.unreadable.add(brokenHead);
+    const oldChunk = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks/old.bin';
+    fake.binary.set(oldChunk, new Uint8Array([1]));
+    fake.mtimes.set(oldChunk, 1);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      restored: 1,
+      mirrored: false,
+      warning: expect.stringContaining('Could not read'),
+    });
+    expect(fake.merged.map((record) => record.id)).toEqual(['good']);
+    expect(fake.writes).toEqual([]);
+    expect(fake.binary.has(oldChunk)).toBe(true);
+  });
+
+  it('does not publish an incomplete snapshot when an enumerated head disappears', async () => {
+    const project = { id: 'good', name: 'Good', createdAt: 1, updatedAt: 2, version: 1, aspect: '9:16', fps: 30, background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [] } as Project;
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: 'good', deleted: false, version: { clock: 5, actor: 'old' }, value: project }],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    const disappearedHead = 'ReelForge/Library/io.github.monicariverawork.reelforge/heads/disappeared.json';
+    fake.texts.set(disappearedHead, JSON.stringify(manifest));
+    fake.nullReads.add(disappearedHead);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: false });
+    expect(fake.merged.map((record) => record.id)).toEqual(['good']);
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('does not migrate a legacy backup when every enumerated recovery head is unreadable', async () => {
+    const project = {
+      id: 'legacy',
+      name: 'Legacy project',
+      createdAt: 1,
+      updatedAt: 2,
+      version: 1,
+      aspect: '9:16',
+      fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 },
+      main: [],
+      overlays: [],
+      texts: [],
+      audios: [],
+    };
+    const index = new TextEncoder().encode(JSON.stringify({
+      app: 'reelforge',
+      format: 1,
+      createdAt: 3,
+      build: 'legacy',
+      files: false,
+      settings: {},
+      folders: [],
+      projects: [project],
+      media: [],
+      clips: [],
+    }));
+    const magic = new TextEncoder().encode('RFBACKUP');
+    const format = new Uint8Array(4);
+    new DataView(format.buffer).setUint32(0, 1, true);
+    const length = new Uint8Array(4);
+    new DataView(length.buffer).setUint32(0, index.byteLength, true);
+    const backup = new Uint8Array(magic.length + format.length + index.length + length.length + magic.length);
+    backup.set(magic, 0);
+    backup.set(format, magic.length);
+    backup.set(index, magic.length + format.length);
+    backup.set(length, magic.length + format.length + index.length);
+    backup.set(magic, magic.length + format.length + index.length + length.length);
+    const backupPath = 'ReelForge/Library/ReelForge-library.rfbackup';
+    fake.binary.set(backupPath, backup);
+
+    const unreadableHeads = [
+      'ReelForge/Library/io.github.monicariverawork.reelforge/heads/first.json',
+      'ReelForge/Library/io.github.monicariverawork.reelforge/heads/second.json',
+    ];
+    for (const path of unreadableHeads) {
+      fake.texts.set(path, '{}');
+      fake.unreadable.add(path);
+    }
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: false });
+    expect(fake.merged).toEqual([]);
+    expect(fake.writes).toEqual([]);
+    expect(fake.binary.has(backupPath)).toBe(true);
+    expect(fake.texts.has(NATIVE_LIBRARY_MANIFEST)).toBe(false);
+  });
+
+  it('does not clean chunks when the post-publication manifest read is incomplete', async () => {
+    const project = { id: 'good', name: 'Good', createdAt: 1, updatedAt: 2, version: 1, aspect: '9:16', fps: 30, background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [] } as Project;
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: 'good', deleted: false, version: { clock: 5, actor: 'old' }, value: project }],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    const oldChunk = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks/old.bin';
+    fake.binary.set(oldChunk, new Uint8Array([1]));
+    fake.mtimes.set(oldChunk, 1);
+    const writtenHead = 'ReelForge/Library/io.github.monicariverawork.reelforge/heads/stable-install.json';
+    fake.writeHook = async (path) => {
+      if (path === writtenHead) fake.unreadable.add(writtenHead);
+    };
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    expect(fake.binary.has(oldChunk)).toBe(true);
   });
 
   it('resumes legacy migration by charging only missing unique chunks', async () => {
