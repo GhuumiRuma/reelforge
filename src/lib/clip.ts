@@ -35,6 +35,11 @@ export function checkClipRange(startText: string, endText: string, duration: num
   return { ok: true, start, end };
 }
 
+/** Converts validated section-relative times to original-video times. */
+export function youtubeAbsoluteRange(check: RangeCheck | null, origin = 0): { start: number; end: number } | null {
+  return check?.ok ? { start: check.start + origin, end: check.end + origin } : null;
+}
+
 /** Selects a range for a section download, using origin to identify an existing section file. */
 export function youtubeSectionRange(
   wanted: { start: number; end: number } | null,
@@ -42,6 +47,19 @@ export function youtubeSectionRange(
   origin?: number,
 ): { start: number; end: number } | null {
   return wanted && (origin !== undefined || (duration > 0 && wanted.end - wanted.start < duration * 0.8)) ? wanted : null;
+}
+
+/** Retains unvalidated text until the downloaded file can provide its duration. */
+export function youtubeBackgroundRange(
+  times: { start: string; end: string },
+  wanted: { start: number; end: number } | null,
+  duration: number,
+): { start: number; end: number; times?: { start: string; end: string } } {
+  if (wanted) return wanted;
+  const resolved = duration > 0 ? checkClipRange(times.start, times.end, duration) : null;
+  return resolved?.ok
+    ? { start: resolved.start, end: resolved.end }
+    : { start: 0, end: duration, times };
 }
 
 // ---------------------------------------------------------------------------

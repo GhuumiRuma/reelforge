@@ -14,6 +14,8 @@ import {
   resizeCrop,
   timeStamp,
   uniqueName,
+  youtubeAbsoluteRange,
+  youtubeBackgroundRange,
   youtubeSectionRange,
 } from './clip';
 
@@ -36,6 +38,29 @@ describe('checkClipRange', () => {
 
   it('snaps an end just past the source to its end', () => {
     expect(checkClipRange('50', '60.6', 60)).toEqual({ ok: true, start: 50, end: 60 });
+  });
+});
+
+describe('youtubeAbsoluteRange', () => {
+  it('converts a section-relative selection to original video times', () => {
+    expect(youtubeAbsoluteRange(checkClipRange('5', '10', 20), 60)).toEqual({ start: 65, end: 70 });
+    expect(youtubeAbsoluteRange(checkClipRange('', '', 10), 60)).toEqual({ start: 60, end: 70 });
+    expect(youtubeAbsoluteRange(checkClipRange('bad', '10', 20), 60)).toBeNull();
+    expect(youtubeAbsoluteRange(null)).toBeNull();
+  });
+});
+
+describe('youtubeBackgroundRange', () => {
+  it('uses the prepared duration and typed times when source metadata was unavailable', () => {
+    expect(youtubeBackgroundRange({ start: '', end: '' }, null, 120)).toEqual({ start: 0, end: 120 });
+    expect(youtubeBackgroundRange({ start: '1:00', end: '' }, null, 120)).toEqual({ start: 60, end: 120 });
+    expect(youtubeBackgroundRange({ start: '5', end: '10' }, null, 120)).toEqual({ start: 5, end: 10 });
+  });
+
+  it('retains absolute validated ranges and unvalidated input', () => {
+    expect(youtubeBackgroundRange({ start: '5', end: '10' }, { start: 65, end: 70 }, 10)).toEqual({ start: 65, end: 70 });
+    expect(youtubeBackgroundRange({ start: '5', end: '' }, null, 0)).toEqual({ start: 0, end: 0, times: { start: '5', end: '' } });
+    expect(youtubeBackgroundRange({ start: 'bad', end: '' }, null, 120)).toEqual({ start: 0, end: 120, times: { start: 'bad', end: '' } });
   });
 });
 

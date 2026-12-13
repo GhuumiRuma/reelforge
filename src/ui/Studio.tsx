@@ -48,6 +48,8 @@ import {
   parseYouTubeStart,
   resizeCrop,
   timeStamp,
+  youtubeAbsoluteRange,
+  youtubeBackgroundRange,
   youtubeSectionRange,
   type CropAspect,
   type CropRect,
@@ -167,6 +169,10 @@ export function Studio() {
 
   const duration = source?.duration ?? 0;
   const check = duration > 0 ? checkClipRange(times.start, times.end, duration) : null;
+  const origin = source?.type === 'file' ? (source.origin ?? 0) : 0;
+  const wanted = youtubeAbsoluteRange(check, origin);
+  const section = source ? youtubeSectionRange(wanted, source.duration, source.type === 'file' ? source.origin : undefined) : null;
+  const foregroundDownload = !!section || !canBackgroundDownload();
   const isFile = source?.type === 'file';
   // A download from YouTube can be fetched again with the other part (picture or sound).
   const canRedownload = isFile && !!source.youtubeId;
@@ -310,7 +316,7 @@ export function Studio() {
           keepTimes: true,
         });
         if (opened) {
-          setTimes({
+          setTimes(metadata.times ?? {
             start: formatFullClock(Math.max(0, metadata.start)),
             end: formatFullClock(Math.max(metadata.start + 0.1, metadata.end)),
           });
@@ -605,12 +611,8 @@ export function Studio() {
     setError(null);
     setBusy({ label: 'Connecting to YouTube', progress: null, ctl });
     playerRef.current?.pause();
-    // Times typed on a section file are relative to that file; the downloader needs the original video's times.
-    const origin = source.type === 'file' ? (source.origin ?? 0) : 0;
-    const wanted = check?.ok ? { start: check.start + origin, end: check.end + origin } : null;
     // Only a part of a long video is worth the extra requests; the whole video downloads in the background.
-    const section = youtubeSectionRange(wanted, source.duration, source.type === 'file' ? source.origin : undefined);
-    const lock = section || !canBackgroundDownload() ? await acquireWakeLock() : null;
+    const lock = foregroundDownload ? await acquireWakeLock() : null;
     try {
       if (section) {
         const opts = {
@@ -659,8 +661,11 @@ export function Studio() {
         } else blob = (got.video ?? got.audio)!;
         if (ctl.signal.aborted) return;
         const ext = got.video ? 'mp4' : blob.type.includes('webm') ? 'webm' : 'm4a';
-        await openFile(blob, `${got.title || title}.${ext}`, { youtubeId: id, quality: got.video ? prefs.quality : undefined, keepTimes: true });
-        haptic('medium');
+        const opened = await openFile(blob, `${got.title || title}.${ext}`, { youtubeId: id, quality: got.video ? prefs.quality : undefined, keepTimes: true });
+        if (opened) {
+          if (wanted) setTimes({ start: formatFullClock(wanted.start), end: formatFullClock(wanted.end) });
+          haptic('medium');
+        }
         return;
       }
       const got = await prepareYouTubeDownload(id, {
@@ -669,8 +674,7 @@ export function Studio() {
         signal: ctl.signal,
         onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
       });
-      const start = wanted?.start ?? 0;
-      const end = wanted?.end ?? duration;
+      const range = youtubeBackgroundRange(times, wanted, duration || got.duration);
       await handoffToAndroid(
         {
           title: got.title || title,
@@ -683,7 +687,7 @@ export function Studio() {
               ? [{ key: 'audio', urls: [got.audio.url], mime: got.audio.mime, bytes: got.audio.bytes, range: 'query' as const }]
               : []),
           ],
-          metadata: { source: 'youtube', youtubeId: id, kind: want, quality: prefs.quality, start, end },
+          metadata: { source: 'youtube', youtubeId: id, kind: want, quality: prefs.quality, ...range },
         },
         ctl,
       );
@@ -1018,9 +1022,9 @@ export function Studio() {
               </button>
               <p className="note">
                 {native
-                  ? canBackgroundDownload()
-                    ? 'The download continues if you leave ReelForge or lock the screen. When it is ready, open Clip studio to make your clip. Only download videos you own or have permission to use.'
-                    : 'Only the part between your start and end times is downloaded when you set them; with both empty the whole video is downloaded once. Only clip videos you own or have permission to use.'
+                  ? foregroundDownload
+                    ? 'Keep Clip studio open while downloading. If a section is unavailable, the whole video may be downloaded instead. Only download videos you own or have permission to use.'
+                    : 'The download continues if you leave ReelForge or lock the screen. When it is ready, open Clip studio to make your clip. Only download videos you own or have permission to use.'
                   : 'Downloading from YouTube works in the Android app. In a browser you can still watch and mark the times.'}
               </p>
             </>

@@ -161,7 +161,7 @@ async function readManifestGroup(
   manifestPath: string,
   headsPath: string,
   options: LibrarySyncOptions,
-): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string } | null> {
+): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string; complete: boolean; failure?: unknown } | null> {
   const paths = [manifestPath];
   const heads = (await nativeDirectory(headsPath))
     .filter((entry) => entry.type === 'file' && entry.name.endsWith('.json'))
@@ -178,7 +178,10 @@ async function readManifestGroup(
     const path = paths[index]!;
     try {
       const text = await retried(() => nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES), options.signal);
-      if (text === null) continue;
+      if (text === null) {
+        if (index > 0) failure ??= new Error(`An enumerated recovery head could not be read: ${path}`);
+        continue;
+      }
       const manifest = await parseLibraryManifest(text);
       const duplicate = `${manifest.writer}:${manifest.recordsHash}`;
       if (!seen.has(duplicate)) {
@@ -193,15 +196,25 @@ async function readManifestGroup(
     }
     progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
   }
-  // Nothing readable but something present: stop rather than let a later publish overwrite recoverable data.
-  if (!manifests.length && failure) throw failure;
-  return manifests.length ? mergeSnapshotRecords(manifests) : null;
+  if (!manifests.length && !failure) return null;
+  return {
+    ...(manifests.length ? mergeSnapshotRecords(manifests) : { records: [], settings: {}, token: '' }),
+    complete: failure === null,
+    ...(failure ? { failure } : {}),
+  };
 }
 
-async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string } | null> {
+async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string; complete: boolean; failure?: unknown } | null> {
   const current = await readManifestGroup(NATIVE_LIBRARY_MANIFEST, NATIVE_LIBRARY_HEADS, options);
-  if (current) return current;
-  return readManifestGroup(NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_LEGACY_HEADS, options);
+  if (current && (current.complete || current.records.length > 0)) return current;
+  const legacy = await readManifestGroup(NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_LEGACY_HEADS, options);
+  if (!current) return legacy;
+  if (!legacy) return current;
+  return {
+    ...legacy,
+    complete: false,
+    failure: current.failure ?? legacy.failure,
+  };
 }
 
 async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOptions): Promise<{ blob: Blob; cleanup(): Promise<void> }> {
@@ -677,16 +690,20 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if ((await nativeDocumentsPermission()) !== 'granted') {
     return { restored: 0, mirrored: false, records: 0, permissionRequired: true };
   }
-  const interrupted = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
-  await Promise.all(
-    interrupted
-      .filter((entry) => entry.type === 'file' && (entry.name.startsWith('.') || entry.name.endsWith('.writing')))
-      .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
-  );
-  let recovery = await readRecoveryManifests(options);
-  if (!recovery) {
+  const recoveryRead = await readRecoveryManifests(options);
+  if (recoveryRead?.complete !== false) {
+    const interrupted = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
+    await Promise.all(
+      interrupted
+        .filter((entry) => entry.type === 'file' && (entry.name.startsWith('.') || entry.name.endsWith('.writing')))
+        .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
+    );
+  }
+  let recovery = recoveryRead;
+  const incomplete = recoveryRead?.complete === false;
+  if (!incomplete && (!recovery || (!recovery.records.length && !recovery.token))) {
     const legacy = await migrateLegacyRecovery(options);
-    if (legacy) recovery = mergeSnapshotRecords([legacy]);
+    if (legacy) recovery = { ...mergeSnapshotRecords([legacy]), complete: true };
   }
 
   let restored = 0;
@@ -719,6 +736,17 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     return { restored, mirrored: false, records, skipped, warning: friendlyError(firstSkip) };
   }
 
+  if (incomplete) {
+    // A readable subset can be restored, but publishing it could erase records hidden by unreadable heads.
+    const records = (await listLocalLibraryRecords()).length;
+    return {
+      restored,
+      mirrored: false,
+      records,
+      warning: recoveryRead?.failure ? friendlyError(recoveryRead.failure) : 'Some recovery manifests could not be read.',
+    };
+  }
+
   const revision = libraryRevision();
   const records = (await listLocalLibraryRecords()).sort((a, b) => recordKey(a).localeCompare(recordKey(b)));
   const token = recovery?.token ?? '';
@@ -740,8 +768,10 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   }
   remember(MIRRORED_REVISION_KEY, revision ?? 'untracked');
   const latest = await readRecoveryManifests(options);
-  remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);
-  if (latest) await cleanupOldChunks(latest.records);
+  if (latest?.complete !== false) {
+    remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);
+    if (latest) await cleanupOldChunks(latest.records);
+  }
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
   return { restored, mirrored: true, records: records.length };
 }
