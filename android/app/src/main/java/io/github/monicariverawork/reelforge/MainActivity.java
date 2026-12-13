@@ -17,18 +17,15 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ReelForgeIdentityPlugin.class);
         registerPlugin(ReelForgeLibraryPlugin.class);
         registerPlugin(ReelForgeHttpPlugin.class);
+        registerPlugin(ReelForgeSystemPlugin.class);
         super.onCreate(savedInstanceState);
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                if (bridge != null && bridge.getWebView().canGoBack()) {
-                    bridge.getWebView().goBack();
-                } else {
-                    setEnabled(false);
-                    getOnBackPressedDispatcher().onBackPressed();
-                    setEnabled(true);
+        if (bridge != null) {
+            getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    bridge.triggerWindowJSEvent("reelforgeBack");
                 }
-            }
-        });
+            });
+        }
     }
 }

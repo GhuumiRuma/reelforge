@@ -127,6 +127,16 @@ export function backDepth(): number {
   return stack.filter((entry) => entry.surface).length;
 }
 
+/** Returns all native Back targets, including non-surface editor guards. */
+export function backTargetDepth(): number {
+  return stack.length;
+}
+
+/** Whether a programmatic history rewind is still in flight. */
+export function backRewinding(): boolean {
+  return ignore > 0;
+}
+
 /**
  * Waits until queued programmatic history rewinds have produced their `popstate` events.
  *

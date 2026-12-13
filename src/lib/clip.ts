@@ -6,7 +6,7 @@
  * performing network or media I/O.
  */
 import type { ClipMeta } from '../types';
-import { clamp, formatClock, parseTime } from './util';
+import { clamp, formatClock, formatFullClock, parseTime } from './util';
 
 /** Shortest clip that can be saved, in seconds. */
 export const MIN_CLIP = 0.1;
@@ -21,9 +21,10 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /** Checks typed start and end times against a source `duration` seconds long. */
 export function checkClipRange(startText: string, endText: string, duration: number): RangeCheck {
-  const s = parseTime(startText);
+  // Empty fields mean "from the beginning" and "to the end".
+  const s = startText.trim() === '' ? 0 : parseTime(startText);
   if (s === null) return { ok: false, field: 'start', error: 'Type a start time like 42.5, or 102.5 for 1:02.5.' };
-  const e = parseTime(endText);
+  const e = endText.trim() === '' ? duration : parseTime(endText);
   if (e === null) return { ok: false, field: 'end', error: 'Type an end time like 51, or 102.5 for 1:02.5.' };
   const start = round2(s);
   if (start >= duration) return { ok: false, field: 'start', error: `Start must be before the video ends at ${formatClock(duration)}.` };
@@ -32,6 +33,38 @@ export function checkClipRange(startText: string, endText: string, duration: num
   if (end <= start) return { ok: false, field: 'end', error: 'End must be after the start.' };
   if (end - start < MIN_CLIP - 1e-6) return { ok: false, field: 'end', error: 'Make the clip at least 0.1 seconds long.' };
   return { ok: true, start, end };
+}
+
+/** Converts validated section-relative times to original-video times. */
+export function youtubeAbsoluteRange(check: RangeCheck | null, origin = 0): { start: number; end: number } | null {
+  return check?.ok ? { start: check.start + origin, end: check.end + origin } : null;
+}
+
+/** Formats an absolute range for a newly opened full-video download. */
+export function youtubeOpenedRange(wanted: { start: number; end: number } | null): { start: string; end: string } | null {
+  return wanted ? { start: formatFullClock(wanted.start), end: formatFullClock(wanted.end) } : null;
+}
+
+/** Selects a range for a section download, using origin to identify an existing section file. */
+export function youtubeSectionRange(
+  wanted: { start: number; end: number } | null,
+  duration: number,
+  origin?: number,
+): { start: number; end: number } | null {
+  return wanted && (origin !== undefined || (duration > 0 && wanted.end - wanted.start < duration * 0.8)) ? wanted : null;
+}
+
+/** Retains unvalidated text until the downloaded file can provide its duration. */
+export function youtubeBackgroundRange(
+  times: { start: string; end: string },
+  wanted: { start: number; end: number } | null,
+  duration: number,
+): { start: number; end: number; times?: { start: string; end: string } } {
+  if (wanted) return wanted;
+  const resolved = duration > 0 ? checkClipRange(times.start, times.end, duration) : null;
+  return resolved?.ok
+    ? { start: resolved.start, end: resolved.end }
+    : { start: 0, end: duration, times };
 }
 
 // ---------------------------------------------------------------------------

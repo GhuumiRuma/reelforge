@@ -97,6 +97,41 @@ export type BlendMode = 'normal' | 'screen' | 'multiply' | 'add';
 export type MaskShape = 'none' | 'circle' | 'rounded';
 export type BackgroundRemovalMode = 'off' | 'color' | 'subject';
 
+export const WATERMARK_POSITIONS = [
+  'top-left',
+  'top-center',
+  'top-right',
+  'center-left',
+  'center',
+  'center-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
+] as const;
+
+export type WatermarkPosition = (typeof WATERMARK_POSITIONS)[number];
+
+export interface Watermark {
+  /** Persisted image asset, supplied by the creator rather than by ReelForge. */
+  mediaId: string;
+  enabled: boolean;
+  position: WatermarkPosition;
+  /** Maximum fraction of each output dimension occupied by the image. */
+  size: number;
+  opacity: number;
+}
+
+export const WATERMARK_DEFAULTS = {
+  enabled: true,
+  position: 'bottom-right',
+  size: 0.18,
+  opacity: 0.85,
+} satisfies Omit<Watermark, 'mediaId'>;
+
+export const WATERMARK_SIZE_MIN = 0.06;
+export const WATERMARK_SIZE_MAX = 0.4;
+export const WATERMARK_OPACITY_MIN = 0.1;
+
 export interface BackgroundRemoval {
   mode: BackgroundRemovalMode;
   color: string;
@@ -267,6 +302,8 @@ export interface Project {
   aspect: Aspect;
   fps: number;
   background: { mode: 'blur' | 'color'; color: string; blur: number };
+  /** Optional creator-owned branding composited above the project tracks. */
+  watermark?: Watermark;
   main: MainItem[];
   overlays: OverlayItem[];
   texts: TextItem[];

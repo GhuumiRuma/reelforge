@@ -29,6 +29,7 @@ export type BackgroundDownloadMetadata =
       quality: number;
       start: number;
       end: number;
+      times?: { start: string; end: string };
     }
   | { source: 'social'; sourceUrl: string }
   | { source: 'direct'; sourceUrl: string; fileName: string };

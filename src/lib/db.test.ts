@@ -112,6 +112,41 @@ describe('native recovery record versions', () => {
     expect(media.deleted).toBe(true);
   });
 
+  it('retains media referenced only by a project watermark', async () => {
+    const store = await load();
+    const project = newProject('Branded');
+    project.watermark = {
+      mediaId: 'logo',
+      enabled: true,
+      position: 'bottom-right',
+      size: 0.18,
+      opacity: 0.85,
+    };
+    await store.putMedia(
+      {
+        id: 'logo',
+        name: 'logo.png',
+        kind: 'image',
+        mime: 'image/png',
+        size: 4,
+        duration: 0,
+        width: 100,
+        height: 50,
+        hasAudio: false,
+        canDecodeVideo: false,
+        canDecodeAudio: false,
+        createdAt: 1,
+      },
+      new Blob(['logo'], { type: 'image/png' }),
+    );
+    await store.saveProject(project);
+    expect(store.projectMediaIds(project)).toContain('logo');
+
+    await store.gcMedia();
+
+    expect(await store.getMedia('logo')).toBeDefined();
+  });
+
   it('versions clip metadata together with folder deletion', async () => {
     const store = await load();
     const folder = { id: 'folder', name: 'Cuts', createdAt: 1 };

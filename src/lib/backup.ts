@@ -16,7 +16,17 @@
  * This module has no browser dependencies: it works against a `BackupStore`, which is IndexedDB and
  * localStorage in the app and a plain object in the tests.
  */
-import { ASPECTS, type ClipFolder, type ClipMeta, type MediaAsset, type Project } from '../types';
+import {
+  ASPECTS,
+  WATERMARK_OPACITY_MIN,
+  WATERMARK_POSITIONS,
+  WATERMARK_SIZE_MAX,
+  WATERMARK_SIZE_MIN,
+  type ClipFolder,
+  type ClipMeta,
+  type MediaAsset,
+  type Project,
+} from '../types';
 import { isBackgroundRemoval } from './background';
 import { projectMediaIds, type ClipRecord } from './db';
 
@@ -417,6 +427,23 @@ function isItem(v: unknown): boolean {
   return !USES_MEDIA.includes(v.type) || isId(v.mediaId);
 }
 
+/** Validates the optional image branding attached to a project document. */
+function isWatermark(v: unknown): boolean {
+  return (
+    isObj(v) &&
+    isId(v.mediaId) &&
+    isBool(v.enabled) &&
+    isStr(v.position) &&
+    (WATERMARK_POSITIONS as readonly string[]).includes(v.position) &&
+    isNum(v.size) &&
+    v.size >= WATERMARK_SIZE_MIN &&
+    v.size <= WATERMARK_SIZE_MAX &&
+    isNum(v.opacity) &&
+    v.opacity >= WATERMARK_OPACITY_MIN &&
+    v.opacity <= 1
+  );
+}
+
 /**
  * Validates the project fields needed to store, list, and render restored documents.
  * Deep visual/style fields are restored as data; only schema-critical keys and tracks are checked.
@@ -424,6 +451,7 @@ function isItem(v: unknown): boolean {
 export function isProject(v: unknown): v is Project {
   if (!isObj(v) || !isId(v.id) || !isStr(v.name) || !isNum(v.createdAt) || !isNum(v.updatedAt) || !isNum(v.fps)) return false;
   if (v.version !== 1 || !ASPECTS.some((a) => a.id === v.aspect) || !isObj(v.background)) return false;
+  if (v.watermark !== undefined && !isWatermark(v.watermark)) return false;
   return (['main', 'overlays', 'texts', 'audios'] as const).every((k) => {
     const list = v[k];
     return Array.isArray(list) && list.every(isItem);

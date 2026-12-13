@@ -1,6 +1,6 @@
 # ReelForge
 
-A full video editor for content creators that runs on your phone. Edit, caption and export without an account, automatic uploads, watermark or subscription. Everything, including speech-to-text and video encoding, happens on the device.
+A full video editor for content creators that runs on your phone. Edit, caption and export without an account, automatic uploads, an app-added watermark or subscription. Creators can optionally add their own image watermark to a project. Everything, including speech-to-text and video encoding, happens on the device.
 
 **Open it:** https://ghuumiruma.github.io/reelforge/
 

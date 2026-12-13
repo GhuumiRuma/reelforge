@@ -1,5 +1,6 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect } from 'react';
+import { androidBack } from './lib/androidBack';
 import { backDepth } from './lib/back';
 import { useRoute, type Route } from './lib/route';
 import { useEditor } from './state/store';
@@ -29,7 +30,11 @@ export function App() {
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('reelforgeBack', androidBack);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('reelforgeBack', androidBack);
+    };
   }, []);
   return (
     <>

@@ -73,6 +73,16 @@ describe('Android data origin', () => {
     expect(activity).toContain('registerPlugin(ReelForgeLibraryPlugin.class)');
   });
 
+  it('routes Android Back and opens app settings for the installed package', () => {
+    const activity = read(`${JAVA_DIR}/MainActivity.java`);
+    const system = read(`${JAVA_DIR}/ReelForgeSystemPlugin.java`);
+    expect(activity).toContain('registerPlugin(ReelForgeSystemPlugin.class)');
+    expect(activity).toContain('getOnBackPressedDispatcher().addCallback');
+    expect(activity).toContain('triggerWindowJSEvent("reelforgeBack")');
+    expect(system).toContain('Settings.ACTION_APPLICATION_DETAILS_SETTINGS');
+    expect(system).toContain('getContext().getPackageName()');
+  });
+
   it('supports Documents access on Android 10 while retaining the old-storage prompt only on older Android', () => {
     const manifest = read('android/app/src/main/AndroidManifest.xml');
     expect(manifest).toContain('android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"');

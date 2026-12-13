@@ -51,6 +51,17 @@ export function formatClock(s: number): string {
   return `${mm}:${ss}.${frac % 10 ? String(frac).padStart(2, '0') : frac / 10}`;
 }
 
+/** Like formatClock, but always with hours ("00:01:02.5") to match the hh:mm:ss hint on the time fields. */
+export function formatFullClock(s: number): string {
+  if (!Number.isFinite(s) || s < 0) s = 0;
+  const cs = Math.round(s * 100);
+  const whole = Math.floor(cs / 100);
+  const frac = cs % 100;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const tail = frac ? `.${frac % 10 ? pad(frac) : frac / 10}` : '';
+  return `${pad(Math.floor(whole / 3600))}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}${tail}`;
+}
+
 /**
  * Reads a typed time: seconds ("42.5", "42,5", "42s"), minutes:seconds ("0:42.5", "1:02") or
  * hours:minutes:seconds ("1:02:03"). Phone number pads have no colon, so from 100 up the last two

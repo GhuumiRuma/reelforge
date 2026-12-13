@@ -350,6 +350,7 @@ export async function deleteFolder(id: string): Promise<void> {
  */
 export function projectMediaIds(p: Project): string[] {
   const ids = new Set<string>();
+  if (p.watermark?.mediaId) ids.add(p.watermark.mediaId);
   for (const it of allItems(p)) if ('mediaId' in it) ids.add(it.mediaId);
   return [...ids];
 }

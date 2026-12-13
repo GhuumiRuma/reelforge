@@ -288,6 +288,12 @@ class OfflineFrames implements FrameProvider {
     return this.readyImages.get(item.id) ?? (peekImage(item.mediaId) ? { source: peekImage(item.mediaId)!, version: 1 } : null);
   }
 
+  /** Supplies a preloaded creator watermark as a static image source. */
+  watermark(mediaId: string): FrameSource | null {
+    const source = peekImage(mediaId);
+    return source ? { source, version: 1 } : null;
+  }
+
   /**
    * Lazily creates an exact-frame decoder for an item id, preferring WebCodecs
    * when asset metadata says it is available and falling back to a video element.
@@ -389,16 +395,29 @@ class OfflineFrames implements FrameProvider {
 
 /**
  * Loads all audio/video/image/text resources needed by the cloned project in
- * parallel where possible. Font and image failures are intentionally tolerated
- * because the renderer can use a later fallback/empty frame, while core asset
- * loading still propagates.
+ * parallel where possible. Timeline image/font failures can fall back to an empty
+ * frame or default font, while an enabled creator watermark must load or export
+ * fails with an actionable replacement/disable message.
  */
 async function preloadResources(p: Project) {
   const ids = new Set<string>();
   for (const it of [...p.main, ...p.overlays, ...p.audios]) if ('mediaId' in it) ids.add(it.mediaId);
+  const watermarkId = p.watermark?.enabled ? p.watermark.mediaId : null;
+  if (watermarkId) ids.add(watermarkId);
   await loadAssets([...ids]);
-  const images = [...p.main, ...p.overlays].filter((i) => i.type === 'image');
-  await Promise.all(images.map((i) => (i.type === 'image' ? getImage(i.mediaId).catch(() => null) : null)));
+  const images = new Set(
+    [...p.main, ...p.overlays].filter((item) => item.type === 'image').map((item) => item.mediaId),
+  );
+  if (watermarkId) images.add(watermarkId);
+  await Promise.all(
+    [...images].map((id) =>
+      getImage(id).catch((error) => {
+        if (id !== watermarkId) return null;
+        console.error('watermark decode failed', error);
+        throw new Error('Could not load your watermark image. Replace it, or turn the watermark off, then export again.');
+      }),
+    ),
+  );
   await Promise.all(p.texts.map((t) => ensureFont(t.style.font, t.style.weight, t.style.italic).catch(() => undefined)));
 }
 
