@@ -2755,6 +2755,15 @@ select.input {
   width: 100%;
 }
 
+.clip-image {
+  display: block;
+  width: 100%;
+  max-height: 55dvh;
+  object-fit: contain;
+  border-radius: calc(10px * var(--rs));
+  background: #000;
+}
+
 /* ------------------------------------------------------------------ clip studio */
 
 .studio {
@@ -2779,6 +2788,37 @@ select.input {
   flex: 1;
   font-size: 17px;
   font-weight: 700;
+}
+
+.home-tabs {
+  margin: 0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));
+  padding: 2px calc(16px + var(--sar)) 2px calc(16px + var(--sal));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.home-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.home-tabs .seg {
+  min-width: 360px;
+}
+
+.home-tabs .seg button {
+  min-width: 68px;
+}
+
+.folder-overview {
+  margin: 0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));
+  padding: 2px calc(16px + var(--sar)) 2px calc(16px + var(--sal));
+}
+
+.folder-choice small {
+  min-width: 18px;
+  color: var(--dim);
+  font-size: 11px;
+  text-align: center;
 }
 
 .camera-monitor {
@@ -2829,6 +2869,14 @@ select.input {
   place-items: center;
   overflow: hidden;
   touch-action: none;
+}
+
+.studio-image {
+  display: block;
+  width: 100%;
+  height: clamp(200px, 40dvh, 420px);
+  object-fit: contain;
+  background: #000;
 }
 
 .file-frame {

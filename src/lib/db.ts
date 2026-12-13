@@ -326,12 +326,21 @@ export async function putFolder(f: ClipFolder): Promise<void> {
   markLibraryChanged();
 }
 
-/** Deletes a folder; its clips stay in the library, unfiled. */
+/** Deletes a folder; its projects and clips stay in the library, unfiled. */
 export async function deleteFolder(id: string): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['folders', 'clips', 'libraryChanges'], 'readwrite');
+  const tx = d.transaction(['folders', 'projects', 'clips', 'libraryChanges'], 'readwrite');
   await tx.objectStore('folders').delete(id);
   await tx.objectStore('libraryChanges').put(changeOf('folder', id, true));
+  let project = await tx.objectStore('projects').openCursor();
+  while (project) {
+    if (project.value.folderId === id) {
+      const next = { ...project.value, folderId: null };
+      await project.update(next);
+      await tx.objectStore('libraryChanges').put(changeOf('project', next.id, false));
+    }
+    project = await project.continue();
+  }
   let cur = await tx.objectStore('clips').openCursor();
   while (cur) {
     if (cur.value.meta.folderId === id) {

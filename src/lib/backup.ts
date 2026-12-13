@@ -396,7 +396,7 @@ export function isClipMeta(v: unknown): v is ClipMeta {
     isObj(v) &&
     isId(v.id) &&
     isStr(v.name) &&
-    (v.kind === 'video' || v.kind === 'audio') &&
+    (v.kind === 'video' || v.kind === 'audio' || v.kind === 'gif' || v.kind === 'image') &&
     isStr(v.mime) &&
     isStr(v.fileName) &&
     isNum(v.size) &&
@@ -451,6 +451,7 @@ function isWatermark(v: unknown): boolean {
 export function isProject(v: unknown): v is Project {
   if (!isObj(v) || !isId(v.id) || !isStr(v.name) || !isNum(v.createdAt) || !isNum(v.updatedAt) || !isNum(v.fps)) return false;
   if (v.version !== 1 || !ASPECTS.some((a) => a.id === v.aspect) || !isObj(v.background)) return false;
+  if (v.folderId !== undefined && v.folderId !== null && !isId(v.folderId)) return false;
   if (v.watermark !== undefined && !isWatermark(v.watermark)) return false;
   return (['main', 'overlays', 'texts', 'audios'] as const).every((k) => {
     const list = v[k];
@@ -644,14 +645,15 @@ export async function restoreBackup(opened: OpenedBackup, store: BackupStore, op
   onProgress?.(0.99, 'Restoring projects…');
   for (const p of index.projects) {
     check();
-    const existing = await store.getProject(p.id);
+    const restored = p.folderId && !folderIds.has(p.folderId) ? { ...p, folderId: null } : p;
+    const existing = await store.getProject(restored.id);
     if (!existing) {
-      await store.saveProject(p);
+      await store.saveProject(restored);
       summary.projects.added++;
-      if (!(await hasAllMedia(p))) summary.incomplete++;
-    } else if (p.updatedAt > existing.updatedAt && (await hasAllMedia(p))) {
+      if (!(await hasAllMedia(restored))) summary.incomplete++;
+    } else if (restored.updatedAt > existing.updatedAt && (await hasAllMedia(restored))) {
       // A newer copy replaces the older one, but never with one that would be missing its files.
-      await store.saveProject(p);
+      await store.saveProject(restored);
       summary.projects.updated++;
     } else {
       summary.projects.kept++;

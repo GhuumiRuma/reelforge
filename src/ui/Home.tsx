@@ -3,12 +3,12 @@
  * app-install/backup notices, while route changes and pending-import handoff move
  * selected work into the editor or clip studio.
  */
-import { Clapperboard, Cloud, Copy, EllipsisVertical, Film, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, Video, X } from 'lucide-react';
+import { Clapperboard, Cloud, Copy, EllipsisVertical, Film, FolderInput, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, Video, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
-import type { Project } from '../types';
+import type { ClipFolder, LibraryAssetKind, Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
-import { deleteProject, listProjects, saveProject, storageInfo } from '../lib/db';
+import { deleteProject, listFolders, listProjects, saveProject, storageInfo } from '../lib/db';
 import { canEncodeVideo, pickFiles } from '../lib/device';
 import { hasHostNetwork } from '../lib/hostNetwork';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../lib/libraryMirror';
@@ -27,6 +27,7 @@ import { BackgroundDownloadNotice } from './BackgroundDownloadNotice';
 import { ClipsLibrary } from './Clips';
 import { Progress, Segmented } from './common';
 import { confirmDialog, menuDialog, promptDialog } from './dialog';
+import { chooseLibraryFolder, createLibraryFolder, FolderOverview, manageLibraryFolder } from './folders';
 import { SettingsButton } from './SettingsButton';
 
 const INSTALL_HINT_KEY = 'rf-install-hint';
@@ -35,12 +36,15 @@ const TAB_KEY = 'rf-home-tab';
 // Only ReelForge Experimental has one (see src/experimental).
 const { HomeButton: ExperimentalButton } = experimental;
 
-type Tab = 'projects' | 'clips';
+type Tab = 'projects' | 'clips' | 'sounds' | 'images' | 'gifs';
+const TABS: Tab[] = ['projects', 'clips', 'sounds', 'images', 'gifs'];
+const ASSET_TABS: Partial<Record<Tab, LibraryAssetKind>> = { clips: 'video', sounds: 'audio', images: 'image', gifs: 'gif' };
 
 /** Restores the Home tab for the browser session, falling back when storage is blocked. */
 function initialTab(): Tab {
   try {
-    return sessionStorage.getItem(TAB_KEY) === 'clips' ? 'clips' : 'projects';
+    const saved = sessionStorage.getItem(TAB_KEY) as Tab | null;
+    return saved && TABS.includes(saved) ? saved : 'projects';
   } catch {
     return 'projects';
   }
@@ -54,7 +58,9 @@ function initialTab(): Tab {
 export function Home() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
+  const [folders, setFolders] = useState<ClipFolder[]>([]);
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [projectFolder, setProjectFolder] = useState('all');
   const [backupOpen, setBackupOpen] = useState(false);
   const [remind, setRemind] = useState(false);
   const [recovery, setRecovery] = useState<LibrarySyncProgress | null>(null);
@@ -66,6 +72,7 @@ export function Home() {
   /** Persists a tab choice only for this browser session and updates the rendered pane. */
   const pickTab = (t: Tab) => {
     setTab(t);
+    refresh();
     try {
       sessionStorage.setItem(TAB_KEY, t);
     } catch {
@@ -75,12 +82,19 @@ export function Home() {
 
   /** Reloads the independent IndexedDB project list and device storage estimate. */
   const refresh = () => {
-    void listProjects()
-      .then(setProjects)
+    void Promise.all([listProjects(), listFolders()])
+      .then(([nextProjects, nextFolders]) => {
+        setProjects(nextProjects);
+        setFolders(nextFolders);
+        setProjectFolder((current) =>
+          current === 'all' || current === 'unfiled' || nextFolders.some((folder) => folder.id === current) ? current : 'all',
+        );
+      })
       .catch((e) => {
         console.error(e);
         setProjects([]);
-        toast('Could not read saved projects', 'error');
+        setFolders([]);
+        toast('Could not read the project library', 'error');
       });
     void storageInfo().then((s) => setStorage(s.quota ? s : null));
   };
@@ -189,6 +203,44 @@ export function Home() {
     });
   };
 
+  const addProjectFolder = async () => {
+    try {
+      const created = await createLibraryFolder(folders);
+      if (!created) return;
+      setFolders((current) => [...current.filter((folder) => folder.id !== created.id), created].sort((a, b) => a.name.localeCompare(b.name)));
+      setProjectFolder(created.id);
+      toast(`Created ${created.name}`, 'success');
+    } catch (error) {
+      console.error(error);
+      toast('Could not create the folder. Please try again.', 'error');
+    }
+  };
+
+  const projectFolderMenu = async (folder: ClipFolder) => {
+    try {
+      const changed = await manageLibraryFolder(folder);
+      if (!changed) return;
+      refresh();
+      if (changed === 'deleted') setProjectFolder('all');
+    } catch (error) {
+      console.error(error);
+      toast('Could not update the folder. Please try again.', 'error');
+    }
+  };
+
+  const visibleProjects =
+    projects?.filter((project) => {
+      const id = project.folderId ?? null;
+      return projectFolder === 'all' || (projectFolder === 'unfiled' ? !id : id === projectFolder);
+    }) ?? [];
+  const projectCounts = new Map<string, number>();
+  projectCounts.set('all', projects?.length ?? 0);
+  for (const project of projects ?? []) {
+    const id = project.folderId ?? 'unfiled';
+    projectCounts.set(id, (projectCounts.get(id) ?? 0) + 1);
+  }
+  const assetKind = ASSET_TABS[tab];
+
   return (
     <main className="home">
       <header className="home-head">
@@ -275,35 +327,54 @@ export function Home() {
         </button>
       </div>
 
-      <Segmented
-        label="Show"
-        value={tab}
-        onChange={pickTab}
-        options={[
-          { value: 'projects', label: 'Projects' },
-          { value: 'clips', label: 'Clips' },
-        ]}
-      />
+      <div className="home-tabs">
+        <Segmented
+          label="Show"
+          value={tab}
+          onChange={pickTab}
+          options={[
+            { value: 'projects', label: 'Projects' },
+            { value: 'clips', label: 'Clips' },
+            { value: 'sounds', label: 'Sounds' },
+            { value: 'images', label: 'Images' },
+            { value: 'gifs', label: 'GIFs' },
+          ]}
+        />
+      </div>
 
-      {tab === 'clips' && <ClipsLibrary refreshVersion={restores} />}
+      {assetKind && <ClipsLibrary key={tab} kind={assetKind} refreshVersion={restores} />}
 
-      {tab === 'projects' && projects && projects.length > 0 && (
+      {tab === 'projects' && projects && (
         <>
-          <h2>Projects</h2>
-          <ul className="projects" role="list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {projects.map((p) => (
-              <ProjectRow key={p.id} project={p} all={projects} onChanged={refresh} />
-            ))}
-          </ul>
+          <FolderOverview
+            folders={folders}
+            selected={projectFolder}
+            counts={projectCounts}
+            onSelect={setProjectFolder}
+            onCreate={() => void addProjectFolder()}
+            onMenu={(folder) => void projectFolderMenu(folder)}
+          />
+          {visibleProjects.length > 0 ? (
+            <>
+              <h2>{projectFolder === 'all' ? 'Projects' : projectFolder === 'unfiled' ? 'Projects without a folder' : folders.find((folder) => folder.id === projectFolder)?.name}</h2>
+              <ul className="projects" role="list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {visibleProjects.map((project) => (
+                  <ProjectRow key={project.id} project={project} all={projects} folders={folders} onChanged={refresh} />
+                ))}
+              </ul>
+            </>
+          ) : (
+            <div className="empty">
+              <Film size={32} aria-hidden />
+              <b>{projects.length === 0 ? 'No projects yet' : 'No projects in this folder'}</b>
+              <span>
+                {projects.length === 0
+                  ? 'Tap New project to pick clips from your phone, or the camera button to film something new. Everything is saved on this device as you edit.'
+                  : 'Move a project here from its options, or choose All to see the rest of your projects.'}
+              </span>
+            </div>
+          )}
         </>
-      )}
-
-      {tab === 'projects' && projects && projects.length === 0 && (
-        <div className="empty">
-          <Film size={32} aria-hidden />
-          <b>No projects yet</b>
-          <span>Tap New project to pick clips from your phone, or the camera button to film something new. Everything is saved on this device as you edit.</span>
-        </div>
       )}
 
       {storage && (
@@ -312,7 +383,7 @@ export function Home() {
             {formatBytes(storage.usage)} used of {formatBytes(storage.quota)} available on this device
           </span>
           <Progress value={storage.usage / storage.quota} label="Storage used" />
-          <span>Projects and clips stay on this device unless you choose to share or upload them.</span>
+          <span>Projects and library assets stay on this device unless you choose to share or upload them.</span>
         </div>
       )}
 
@@ -440,23 +511,32 @@ function InstallNotice() {
 
 // ---------------------------------------------------------------------------
 
-/** Project open row plus rename, duplicate, and destructive menu operations. */
-function ProjectRow({ project: p, all, onChanged }: { project: Project; all: Project[]; onChanged: () => void }) {
+/** Project open row plus folder, rename, duplicate, and destructive menu operations. */
+function ProjectRow({ project: p, all, folders, onChanged }: { project: Project; all: Project[]; folders: ClipFolder[]; onChanged: () => void }) {
   const dur = projectDuration(p);
   const meta = `${dur > 0 ? formatDuration(dur) : 'Empty'} · edited ${ago(p.updatedAt)}`;
+  const folderName = folders.find((folder) => folder.id === p.folderId)?.name;
 
   /** Resolves the project menu, then persists its storage operation and refreshes Home. */
   const menu = async () => {
     const choice = await menuDialog({
       title: p.name,
       items: [
+        { id: 'move', label: 'Move to folder', icon: <FolderInput size={20} /> },
         { id: 'rename', label: 'Rename', icon: <Pencil size={20} />, keyboard: true },
         { id: 'duplicate', label: 'Duplicate', icon: <Copy size={20} /> },
         { id: 'delete', label: 'Delete', icon: <Trash size={20} />, danger: true },
       ],
     });
     try {
-      if (choice === 'rename') {
+      if (choice === 'move') {
+        const next = await chooseLibraryFolder({ title: `Move "${p.name}"`, currentId: p.folderId, folders });
+        if (!next) return;
+        if (next.folderId === (p.folderId ?? null)) return;
+        await saveProject({ ...p, folderId: next.folderId, updatedAt: Date.now() });
+        onChanged();
+        toast(next.folderId ? `Moved to ${next.folders.find((folder) => folder.id === next.folderId)?.name ?? 'folder'}` : 'Removed from folder');
+      } else if (choice === 'rename') {
         const name = (await promptDialog({ title: 'Rename project', value: p.name, confirm: 'Rename' }))?.trim();
         if (!name || name === p.name) return;
         await saveProject({ ...p, name, updatedAt: Date.now() });
@@ -492,6 +572,7 @@ function ProjectRow({ project: p, all, onChanged }: { project: Project; all: Pro
         <span className="meta">
           <b>{p.name || 'Untitled'}</b>
           <small>{meta}</small>
+          {folderName && <small>{folderName}</small>}
         </span>
       </button>
       <button className="icon-btn" aria-label={`More options for ${p.name}`} onClick={() => void menu()}>

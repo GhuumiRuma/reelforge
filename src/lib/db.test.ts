@@ -147,9 +147,11 @@ describe('native recovery record versions', () => {
     expect(await store.getMedia('logo')).toBeDefined();
   });
 
-  it('versions clip metadata together with folder deletion', async () => {
+  it('unfiles and versions projects and clips together with folder deletion', async () => {
     const store = await load();
     const folder = { id: 'folder', name: 'Cuts', createdAt: 1 };
+    const project = newProject('Filed project');
+    project.folderId = folder.id;
     const clip: ClipRecord = {
       meta: {
         id: 'clip',
@@ -170,15 +172,20 @@ describe('native recovery record versions', () => {
       poster: null,
     };
     await store.putFolder(folder);
+    await store.saveProject(project);
     await store.putClip(clip);
     await store.deleteFolder(folder.id);
 
     const records = await store.listLocalLibraryRecords();
     const folderRecord = records.find((record) => record.kind === 'folder')!;
+    const projectRecord = records.find((record) => record.kind === 'project')!;
     const clipRecord = records.find((record) => record.kind === 'clip')!;
     expect(folderRecord.deleted).toBe(true);
+    expect(projectRecord.deleted).toBe(false);
     expect(clipRecord.deleted).toBe(false);
+    expect((await store.getProject(project.id))?.folderId).toBeNull();
     expect((await store.getClip('clip'))?.meta.folderId).toBeNull();
+    expect(projectRecord.version.clock).toBeGreaterThan(folderRecord.version.clock);
     expect(clipRecord.version.clock).toBeGreaterThan(folderRecord.version.clock);
   });
 });

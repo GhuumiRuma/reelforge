@@ -49,6 +49,7 @@ import { clamp, formatClock, safeFileName, uid } from '../lib/util';
 import { duration, now, pause, seek } from '../state/runtime';
 import { selectedItem, toast, useEditor, type ApplyOptions } from '../state/store';
 import { promptDialog } from './dialog';
+import { chooseLibraryFolder } from './folders';
 
 /** Reads the latest editor store outside React without capturing a render's snapshot. */
 const ed = () => useEditor.getState();
@@ -102,7 +103,17 @@ export interface StartProjectOptions {
  */
 export async function startProject(files: File[], opts: StartProjectOptions = {}): Promise<boolean> {
   const taken = (await listProjects().catch(() => [])).map((p) => p.name);
+  let folder;
+  try {
+    folder = await chooseLibraryFolder({ title: 'Add project to folder', currentId: null });
+  } catch (error) {
+    console.error('Could not choose a project folder', error);
+    toast('Could not read folders. Please try again.', 'error');
+    return false;
+  }
+  if (!folder) return false;
   const p = newProject(uniqueName(opts.name ?? defaultProjectName(), taken));
+  p.folderId = folder.folderId;
   try {
     await saveProject(p);
   } catch {
@@ -777,6 +788,7 @@ interface LibraryJob {
   start: number;
   end: number;
   name: string;
+  folderId: string | null;
   /** what it was cut from, shown in the library */
   source: string;
   backgroundRemoval?: BackgroundRemoval;
@@ -806,7 +818,7 @@ async function saveToLibrary(blob: Blob, job: LibraryJob) {
         duration: res.duration,
         width: res.width,
         height: res.height,
-        folderId: null,
+        folderId: job.folderId,
         source: job.source,
         backgroundRemoval: job.backgroundRemoval ? { ...job.backgroundRemoval } : undefined,
         start: job.start,
@@ -845,6 +857,8 @@ export async function saveSelectedAsClip() {
     // First await, straight from the tap, so the iOS keyboard can open.
     const answer = await promptDialog({ title: 'Save clip', value: safeFileName(suggestion, 'Clip'), placeholder: 'Clip name', confirm: 'Save' });
     if (answer === null) return;
+    const folder = await chooseLibraryFolder({ title: 'Add saved asset to folder', currentId: null });
+    if (!folder) return;
     const blob = await getBlob(item.mediaId);
     if (!blob) {
       toast('This clip’s file is missing', 'error');
@@ -858,10 +872,11 @@ export async function saveSelectedAsClip() {
         start,
         end,
         name: safeFileName(answer, 'Clip'),
+        folderId: folder.folderId,
         source: prettyName(asset.name),
         backgroundRemoval: hasBackgroundRemoval(removal) ? removal : undefined,
       });
-      toast(item.speed === 1 ? 'Saved to your clips' : 'Saved to your clips at normal speed', 'success');
+      toast(item.speed === 1 ? 'Saved to your library' : 'Saved to your library at normal speed', 'success');
       haptic('medium');
     } catch (err) {
       console.error('Saving the clip failed', err);

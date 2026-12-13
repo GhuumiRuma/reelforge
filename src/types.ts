@@ -298,6 +298,8 @@ export interface Project {
   name: string;
   createdAt: number;
   updatedAt: number;
+  /** Missing on projects saved before library folders supported projects. */
+  folderId?: string | null;
   version: 1;
   aspect: Aspect;
   fps: number;
@@ -323,11 +325,13 @@ export function isTimedMedia(item: Item): item is VideoItem | AudioItem {
   return item.type === 'video' || item.type === 'audio';
 }
 
-/** A clip saved to the clip library (the file itself is stored next to it). */
+export type LibraryAssetKind = 'video' | 'audio' | 'gif' | 'image';
+
+/** A reusable asset saved to the local library (the file itself is stored next to it). */
 export interface ClipMeta {
   id: string;
   name: string;
-  kind: 'video' | 'audio';
+  kind: LibraryAssetKind;
   mime: string;
   /** file name with extension, used when sharing or saving */
   fileName: string;

@@ -180,7 +180,7 @@ function MyClips({ onClose }: { onClose: () => void }) {
   if (!clips.length) return null;
   return (
     <>
-      <h3 className="section-title">My clips</h3>
+      <h3 className="section-title">My sounds</h3>
       <div className="sfx-grid list">
         {clips.map((c) => (
           <div key={c.id} className="sfx">

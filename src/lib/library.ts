@@ -13,7 +13,8 @@ import { safeFileName } from './util';
  * the `File` payload.
  */
 function recordFile(rec: ClipRecord): File {
-  const ext = rec.meta.fileName.split('.').pop() ?? (rec.meta.kind === 'audio' ? 'm4a' : 'mp4');
+  const fallback = rec.meta.kind === 'audio' ? 'm4a' : rec.meta.kind === 'gif' ? 'gif' : rec.meta.kind === 'image' ? 'jpg' : 'mp4';
+  const ext = rec.meta.fileName.split('.').pop() ?? fallback;
   return new File([rec.blob], `${safeFileName(rec.meta.name, 'Clip')}.${ext}`, { type: rec.meta.mime });
 }
 

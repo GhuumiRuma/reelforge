@@ -105,6 +105,7 @@ export function newProject(name: string, aspect: Aspect = '9:16'): Project {
     name,
     createdAt: now,
     updatedAt: now,
+    folderId: null,
     version: 1,
     aspect,
     fps: 30,
