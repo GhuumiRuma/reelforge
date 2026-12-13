@@ -4558,3 +4558,44 @@ html[data-kb] .cam-bottom {
     }
   }
 }
+
+.cal {
+  display: grid;
+  gap: 12px;
+  padding: 4px 0 8px;
+}
+
+.cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+
+.cal-dow {
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.cal-day {
+  min-height: 40px;
+  border-radius: calc(10px * var(--rs));
+  background: var(--raised);
+  border: 1.5px solid transparent;
+  font-weight: 600;
+}
+
+.cal-day[aria-current='date'] {
+  border-color: var(--text-dim, currentColor);
+}
+
+.cal-day[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}

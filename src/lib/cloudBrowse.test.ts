@@ -93,6 +93,16 @@ describe('filtering and sorting', () => {
     expect(filterEntries(entries, { query: 'exp', kind: 'video' }).map((e) => e.name)).toEqual(['exports']);
   });
 
+  it('keeps only files modified on the chosen local day, plus folders', () => {
+    const input = [
+      folder('exports'),
+      file('a.mp4', { modified: new Date(2026, 7, 3, 9).getTime() }),
+      file('b.mp4', { modified: new Date(2026, 7, 4, 9).getTime() }),
+      file('c.mp4', { modified: null }),
+    ];
+    expect(filterEntries(input, { query: '', kind: 'all', day: '2026-08-03' }).map((e) => e.name)).toEqual(['exports', 'a.mp4']);
+  });
+
   it('puts folders first and sorts names the way people count', () => {
     const sorted = sortEntries([file('clip10.mp4'), folder('b'), file('clip2.mp4'), folder('a')], 'name');
     expect(sorted.map((e) => e.name)).toEqual(['a', 'b', 'clip2.mp4', 'clip10.mp4']);
