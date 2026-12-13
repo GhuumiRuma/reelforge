@@ -88,7 +88,7 @@ interface ClipRow {
   poster: Blob | null;
 }
 
-/** Video clips saved in the clip library (newest first). Tap one to add the whole clip. */
+/** Reusable visual library assets, newest first. Tap one to add the whole file. */
 function MyClips({ target, onClose }: { target: 'main' | 'overlay'; onClose: () => void }) {
   const [rows, setRows] = useState<ClipRow[]>([]);
 
@@ -98,10 +98,7 @@ function MyClips({ target, onClose }: { target: 'main' | 'overlay'; onClose: () 
       .then((all) => {
         if (!alive) return;
         const posters = new Map(all.map((r) => [r.meta.id, r.poster]));
-        const metas = filterClips(
-          all.map((r) => r.meta),
-          { folder: 'all', kind: 'video', query: '' },
-        );
+        const metas = filterClips(all.map((r) => r.meta), { folder: 'all', kind: 'all', query: '' }).filter((meta) => meta.kind !== 'audio');
         setRows(metas.map((meta) => ({ meta, poster: posters.get(meta.id) ?? null })));
       })
       .catch(() => undefined);
@@ -113,7 +110,7 @@ function MyClips({ target, onClose }: { target: 'main' | 'overlay'; onClose: () 
   if (!rows.length) return null;
   return (
     <>
-      <h3 className="section-title">My clips</h3>
+      <h3 className="section-title">My media</h3>
       <div className="media-grid">
         {rows.map((r) => (
           <ClipThumb
@@ -146,7 +143,7 @@ function ClipThumb({ row, onPick }: { row: ClipRow; onPick: () => void }) {
       <span className="media-thumb" aria-hidden>
         <Film size={22} />
         {url && <img src={url} alt="" />}
-        <small>{formatDuration(row.meta.duration)}</small>
+        {row.meta.kind !== 'image' && <small>{formatDuration(row.meta.duration)}</small>}
       </span>
       <span className="media-name">{row.meta.name}</span>
     </button>

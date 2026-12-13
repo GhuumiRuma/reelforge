@@ -3,21 +3,29 @@
  * are loaded only for preview/share actions; changes to folders or records trigger
  * a full lightweight list refresh.
  */
-import { Clapperboard, Download, EllipsisVertical, Film, FolderInput, FolderPlus, Music, Pencil, Play, Search, Share2, Trash, X } from 'lucide-react';
+import { Clapperboard, Download, EllipsisVertical, Film, FolderInput, Image as ImageIcon, Music, Pencil, Play, Search, Share2, Trash } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { ClipFolder, ClipMeta } from '../types';
+import type { ClipFolder, ClipMeta, LibraryAssetKind } from '../types';
 import { hasBackgroundRemoval } from '../lib/background';
-import { filterClips, uniqueName, type KindFilter } from '../lib/clip';
-import { deleteClip, deleteFolder, getClip, listClips, listFolders, putFolder, requestPersistence, saveProject, updateClipMeta } from '../lib/db';
+import { filterClips } from '../lib/clip';
+import { deleteClip, getClip, listClips, listFolders, requestPersistence, saveProject, updateClipMeta } from '../lib/db';
 import { newProject } from '../lib/defaults';
 import { shareFile } from '../lib/device';
 import { clipFile } from '../lib/library';
 import { openProject } from '../lib/route';
-import { downloadBlob, formatBytes, formatDuration, uid } from '../lib/util';
+import { downloadBlob, formatBytes, formatDuration } from '../lib/util';
 import { toast } from '../state/store';
 import { setPendingImport } from './actions';
-import { Segmented, Sheet } from './common';
+import { Sheet } from './common';
 import { confirmDialog, menuDialog, promptDialog } from './dialog';
+import { chooseLibraryFolder, createLibraryFolder, FolderOverview, manageLibraryFolder } from './folders';
+
+const LIBRARY_LABELS: Record<LibraryAssetKind, { plural: string; singular: string; search: string }> = {
+  video: { plural: 'clips', singular: 'clip', search: 'clips' },
+  audio: { plural: 'sounds', singular: 'sound', search: 'sounds' },
+  gif: { plural: 'GIFs', singular: 'GIF', search: 'GIFs' },
+  image: { plural: 'images', singular: 'image', search: 'images' },
+};
 
 interface Row {
   meta: ClipMeta;
@@ -43,14 +51,14 @@ async function saveClipToDevice(id: string) {
   if (file) downloadBlob(file, file.name);
 }
 
-/** The clip library: folders, filters and every saved clip. */
-export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }) {
+/** One typed library tab with shared folders, search and reusable-asset actions. */
+export function ClipsLibrary({ kind, refreshVersion = 0 }: { kind: LibraryAssetKind; refreshVersion?: number }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [folders, setFolders] = useState<ClipFolder[]>([]);
   const [folder, setFolder] = useState<string>('all');
-  const [kind, setKind] = useState<KindFilter>('all');
   const [query, setQuery] = useState('');
   const [playing, setPlaying] = useState<ClipMeta | null>(null);
+  const labels = LIBRARY_LABELS[kind];
 
   /** Reloads clip/folder metadata and recovers by showing an empty list on failure. */
   const refresh = () => {
@@ -63,96 +71,71 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
       .catch((e) => {
         console.error(e);
         setRows([]);
-        toast('Could not read saved clips', 'error');
+        toast('Could not read library assets', 'error');
       });
   };
   useEffect(refresh, [refreshVersion]);
 
+  const allOfKind = useMemo(() => rows?.filter((row) => row.meta.kind === kind) ?? [], [rows, kind]);
   const shown = useMemo(() => filterClips(rows?.map((r) => r.meta) ?? [], { folder, kind, query }), [rows, folder, kind, query]);
   const posters = useMemo(() => new Map(rows?.map((r) => [r.meta.id, r.poster]) ?? []), [rows]);
+  const counts = useMemo(() => {
+    const out = new Map<string, number>([['all', allOfKind.length]]);
+    for (const row of allOfKind) {
+      const id = row.meta.folderId ?? 'unfiled';
+      out.set(id, (out.get(id) ?? 0) + 1);
+    }
+    return out;
+  }, [allOfKind]);
   /** Resolves a metadata folder ID to its current display name, if still present. */
   const folderName = (id: string | null) => folders.find((f) => f.id === id)?.name;
 
-  /** Prompts for and persists a uniquely named folder, returning it for follow-up selection. */
-  const newFolder = async (): Promise<ClipFolder | null> => {
-    const name = (await promptDialog({ title: 'New folder', placeholder: 'Folder name', confirm: 'Create' }))?.trim();
-    if (!name) return null;
-    const f: ClipFolder = {
-      id: uid('f_'),
-      name: uniqueName(
-        name,
-        folders.map((x) => x.name),
-      ),
-      createdAt: Date.now(),
-    };
-    await putFolder(f);
-    return f;
-  };
-
   /** Creates a folder and immediately selects it in the filter chips. */
   const addFolder = async () => {
-    const f = await newFolder();
-    if (!f) return;
-    refresh();
-    setFolder(f.id);
+    try {
+      const created = await createLibraryFolder(folders);
+      if (!created) return;
+      setFolders((current) => [...current.filter((item) => item.id !== created.id), created].sort((a, b) => a.name.localeCompare(b.name)));
+      setFolder(created.id);
+      toast(`Created ${created.name}`, 'success');
+    } catch (error) {
+      console.error(error);
+      toast('Could not create the folder. Please try again.', 'error');
+    }
   };
 
-  /** Renames or deletes a folder; deletion deliberately leaves its clips unfiled. */
+  /** Renames or deletes a shared folder and refreshes every affected list. */
   const folderMenu = async (f: ClipFolder) => {
-    const choice = await menuDialog({
-      title: f.name,
-      items: [
-        { id: 'rename', label: 'Rename folder', icon: <Pencil size={20} />, keyboard: true },
-        { id: 'delete', label: 'Delete folder', icon: <Trash size={20} />, danger: true },
-      ],
-    });
-    if (choice === 'rename') {
-      const name = (await promptDialog({ title: 'Rename folder', value: f.name, confirm: 'Rename' }))?.trim();
-      if (!name || name === f.name) return;
-      await putFolder({ ...f, name });
+    try {
+      const changed = await manageLibraryFolder(f);
+      if (!changed) return;
+      if (changed === 'deleted') setFolder('all');
       refresh();
-    } else if (choice === 'delete') {
-      const ok = await confirmDialog({
-        title: 'Delete folder?',
-        message: `The clips in "${f.name}" stay in your library, without a folder.`,
-        confirm: 'Delete',
-        danger: true,
-      });
-      if (!ok) return;
-      await deleteFolder(f.id);
-      setFolder('all');
-      refresh();
+    } catch (error) {
+      console.error(error);
+      toast('Could not update the folder. Please try again.', 'error');
     }
   };
 
   /** Lets a clip move to a folder, become unfiled, or create/select a new folder. */
   const moveTo = async (c: ClipMeta) => {
-    const choice = await menuDialog({
-      title: `Move "${c.name}"`,
-      items: [
-        ...folders.map((f) => ({ id: f.id, label: f.id === c.folderId ? `${f.name} (current)` : f.name, icon: <FolderInput size={20} /> })),
-        { id: '__none', label: c.folderId ? 'Remove from folder' : 'No folder (current)', icon: <X size={20} /> },
-        { id: '__new', label: 'New folder…', icon: <FolderPlus size={20} />, keyboard: true },
-      ],
-    });
+    const choice = await chooseLibraryFolder({ title: `Move "${c.name}"`, currentId: c.folderId, folders });
     if (!choice) return;
-    let target: string | null = choice === '__none' ? null : choice;
-    if (choice === '__new') {
-      const f = await newFolder();
-      if (!f) return;
-      target = f.id;
-    }
+    const target = choice.folderId;
     if (target === c.folderId) return;
     await updateClipMeta(c.id, { folderId: target });
     refresh();
-    toast(target ? `Moved to ${folderName(target) ?? 'folder'}` : 'Removed from folder');
+    toast(target ? `Moved to ${choice.folders.find((item) => item.id === target)?.name ?? 'folder'}` : 'Removed from folder');
   };
 
   /** Creates a fresh project and hands this blob/effect metadata to Editor's importer. */
   const useInProject = async (c: ClipMeta) => {
     const file = await clipFile(c.id);
     if (!file) return;
+    const folderChoice = await chooseLibraryFolder({ title: 'Add project to folder', currentId: c.folderId, folders });
+    if (!folderChoice) return;
     const p = newProject(c.name);
+    p.folderId = folderChoice.folderId;
     try {
       await saveProject(p);
     } catch {
@@ -169,7 +152,7 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
     const choice = await menuDialog({
       title: c.name,
       items: [
-        { id: 'play', label: 'Play', icon: <Play size={20} /> },
+        { id: 'play', label: c.kind === 'image' ? 'View' : 'Play', icon: <Play size={20} /> },
         { id: 'share', label: 'Share', icon: <Share2 size={20} /> },
         { id: 'save', label: 'Save to device', icon: <Download size={20} /> },
         { id: 'rename', label: 'Rename', icon: <Pencil size={20} />, keyboard: true },
@@ -183,7 +166,7 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
       else if (choice === 'share') await shareClip(c.id);
       else if (choice === 'save') await saveClipToDevice(c.id);
       else if (choice === 'rename') {
-        const name = (await promptDialog({ title: 'Rename clip', value: c.name, confirm: 'Rename' }))?.trim();
+        const name = (await promptDialog({ title: `Rename ${labels.singular}`, value: c.name, confirm: 'Rename' }))?.trim();
         if (!name || name === c.name) return;
         await updateClipMeta(c.id, { name });
         refresh();
@@ -191,7 +174,7 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
       else if (choice === 'project') await useInProject(c);
       else if (choice === 'delete') {
         const ok = await confirmDialog({
-          title: 'Delete clip?',
+          title: `Delete ${labels.singular}?`,
           message: `"${c.name}" will be removed from this device.`,
           confirm: 'Delete',
           danger: true,
@@ -199,7 +182,7 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
         if (!ok) return;
         await deleteClip(c.id);
         refresh();
-        toast('Clip deleted');
+        toast(`${labels.singular === 'GIF' ? 'GIF' : labels.singular[0].toUpperCase() + labels.singular.slice(1)} deleted`);
       }
     } catch (e) {
       console.error(e);
@@ -209,55 +192,15 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
 
   if (!rows) return null;
 
-  if (rows.length === 0 && folders.length === 0) {
-    return (
-      <div className="empty">
-        <Film size={32} aria-hidden />
-        <b>No clips yet</b>
-        <span>Open the clip studio to cut video and audio clips. They’re saved here on this device.</span>
-      </div>
-    );
-  }
-
   return (
     <div className="clips">
-      <div className="chips" role="group" aria-label="Folder">
-        <button className="chip" aria-pressed={folder === 'all'} onClick={() => setFolder('all')}>
-          All
-        </button>
-        <button className="chip" aria-pressed={folder === 'unfiled'} onClick={() => setFolder('unfiled')}>
-          No folder
-        </button>
-        {folders.map((f) => (
-          <button
-            key={f.id}
-            className="chip"
-            aria-pressed={folder === f.id}
-            onClick={() => (folder === f.id ? void folderMenu(f) : setFolder(f.id))}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              void folderMenu(f);
-            }}
-          >
-            {f.name}
-            {folder === f.id && <EllipsisVertical size={14} aria-label="Folder options" />}
-          </button>
-        ))}
-        <button className="chip" aria-label="New folder" onClick={() => void addFolder()}>
-          <FolderPlus size={16} aria-hidden />
-          Folder
-        </button>
-      </div>
-
-      <Segmented
-        label="Clip type"
-        value={kind}
-        onChange={setKind}
-        options={[
-          { value: 'all', label: 'All' },
-          { value: 'video', label: 'Video' },
-          { value: 'audio', label: 'Audio' },
-        ]}
+      <FolderOverview
+        folders={folders}
+        selected={folder}
+        counts={counts}
+        onSelect={setFolder}
+        onCreate={() => void addFolder()}
+        onMenu={(item) => void folderMenu(item)}
       />
 
       <label className="clips-search">
@@ -265,15 +208,23 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
         <input
           className="input"
           type="search"
-          placeholder="Search clips"
-          aria-label="Search clips"
+          placeholder={`Search ${labels.search}`}
+          aria-label={`Search ${labels.search}`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
 
       {shown.length === 0 ? (
-        <p className="note">{query ? 'No clips match your search.' : 'No clips here yet.'}</p>
+        <div className="empty">
+          {kind === 'audio' ? <Music size={32} aria-hidden /> : kind === 'image' ? <ImageIcon size={32} aria-hidden /> : <Film size={32} aria-hidden />}
+          <b>{query ? `No ${labels.plural} match your search` : allOfKind.length === 0 ? `No ${labels.plural} yet` : `No ${labels.plural} in this folder`}</b>
+          <span>
+            {allOfKind.length === 0
+              ? 'Open Clip studio to capture an asset from a video, sound, image or GIF file. It will appear in the matching tab here.'
+              : 'Choose another folder, or move an item here from its options.'}
+          </span>
+        </div>
       ) : (
         <ul className="projects" role="list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {shown.map((c) => (
@@ -282,9 +233,7 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
                 <Poster blob={posters.get(c.id) ?? null} kind={c.kind} />
                 <span className="meta">
                   <b>{c.name}</b>
-                  <small>
-                    {[formatDuration(c.duration), c.kind === 'audio' ? 'Audio' : `${c.width}×${c.height}`, formatBytes(c.size)].join(' · ')}
-                  </small>
+                  <small>{libraryMeta(c)}</small>
                   {(folder === 'all' && c.folderId && folderName(c.folderId)) || c.source ? (
                     <small>{[folder === 'all' ? folderName(c.folderId) : null, c.source].filter(Boolean).join(' · ')}</small>
                   ) : null}
@@ -305,7 +254,7 @@ export function ClipsLibrary({ refreshVersion = 0 }: { refreshVersion?: number }
 }
 
 /** Owns and revokes the short-lived object URL for a clip-list poster. */
-function Poster({ blob, kind }: { blob: Blob | null; kind: 'video' | 'audio' }) {
+function Poster({ blob, kind }: { blob: Blob | null; kind: LibraryAssetKind }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!blob) return;
@@ -315,7 +264,7 @@ function Poster({ blob, kind }: { blob: Blob | null; kind: 'video' | 'audio' }) 
   }, [blob]);
   return (
     <span className="cover" aria-hidden>
-      {url ? <img src={url} alt="" /> : kind === 'audio' ? <Music size={22} /> : <Film size={22} />}
+      {url ? <img src={url} alt="" /> : kind === 'audio' ? <Music size={22} /> : kind === 'image' ? <ImageIcon size={22} /> : <Film size={22} />}
     </span>
   );
 }
@@ -346,10 +295,10 @@ function ClipViewer({ clip, onClose }: { clip: ClipMeta; onClose: () => void }) 
         (clip.kind === 'video' ? (
           <video className="clip-player" src={url} controls playsInline autoPlay />
         ) : (
-          <audio className="clip-audio" src={url} controls autoPlay />
+          clip.kind === 'audio' ? <audio className="clip-audio" src={url} controls autoPlay /> : <img className="clip-image" src={url} alt={clip.name} />
         ))}
       <p className="note">
-        {[formatDuration(clip.duration), clip.kind === 'audio' ? 'Audio' : `${clip.width}×${clip.height}`, formatBytes(clip.size)].join(' · ')}
+        {libraryMeta(clip)}
         {clip.source && <> · from {clip.source}</>}
         {hasBackgroundRemoval(clip.backgroundRemoval) && <> · Background removal is applied in the editor</>}
       </p>
@@ -365,4 +314,11 @@ function ClipViewer({ clip, onClose }: { clip: ClipMeta; onClose: () => void }) 
       </div>
     </Sheet>
   );
+}
+
+function libraryMeta(clip: ClipMeta): string {
+  if (clip.kind === 'image') return [`${clip.width}×${clip.height}`, formatBytes(clip.size)].join(' · ');
+  const kind = clip.kind === 'audio' ? 'Audio' : clip.kind === 'gif' ? `GIF · ${clip.width}×${clip.height}` : `${clip.width}×${clip.height}`;
+  const parts = [formatDuration(clip.duration), kind, formatBytes(clip.size)];
+  return parts.join(' · ');
 }

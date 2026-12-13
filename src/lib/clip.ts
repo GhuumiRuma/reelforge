@@ -208,7 +208,10 @@ export function parseYouTubeStart(text: string): number {
 export function isDirectMediaUrl(text: string): boolean {
   try {
     const u = new URL(text.trim());
-    return (u.protocol === 'https:' || u.protocol === 'http:') && /\.(mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(u.pathname);
+    return (
+      (u.protocol === 'https:' || u.protocol === 'http:') &&
+      /\.(mp4|m4v|mov|webm|mkv|mp3|m4a|aac|wav|ogg|opus|flac|jpg|jpeg|png|gif|webp|avif|svg)$/i.test(u.pathname)
+    );
   } catch {
     return false;
   }
@@ -218,7 +221,7 @@ export function isDirectMediaUrl(text: string): boolean {
 // Library
 
 /** Clip-library media kind selector. */
-export type KindFilter = 'all' | 'video' | 'audio';
+export type KindFilter = 'all' | ClipMeta['kind'];
 /** A folder ID, or `all` / `unfiled`. */
 export type FolderFilter = string;
 

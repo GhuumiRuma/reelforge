@@ -153,6 +153,7 @@ version.
 | `@noble/hashes` | MIT | Copyright (c) 2022 Paul Miller (https://paulmillr.com). Incremental SHA-256 for shared cloud library transfers. |
 | `@capacitor/synapse` | MIT (its `LICENSE.md`; its `package.json` says ISC) | Copyright (c) 2025 Ionic |
 | `fflate` | MIT | Copyright (c) 2026 Arjun Barrett |
+| `gifenc` | MIT | Copyright (c) 2017 Matt DesLauriers |
 | `immer` | MIT | Copyright (c) 2017 Michel Weststrate |
 | `react`, `react-dom`, `scheduler` | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
 | `workbox-core`, `workbox-precaching`, `workbox-routing`, `workbox-strategies`, `workbox-expiration`, `workbox-cacheable-response`, `workbox-window` | MIT | Copyright 2018 Google LLC |

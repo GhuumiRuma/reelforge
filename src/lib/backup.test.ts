@@ -500,6 +500,38 @@ describe('restoring a backup', () => {
     expect(await textOf(dst.clips.get('c1')!.blob)).toBe('hello');
   });
 
+  it('files a project at the top level when its folder is gone', async () => {
+    const p = project('p1', 'Trip', 1, () => undefined);
+    p.folderId = 'gone';
+    const opened = await openBackup(craft({ ...baseIndex, projects: [p] }));
+    const dst = new FakeStore();
+    await restoreBackup(opened, dst);
+    expect(dst.projects.get('p1')!.folderId).toBeNull();
+  });
+
+  it('restores GIF and image library assets', async () => {
+    const index = {
+      ...baseIndex,
+      clips: [
+        { meta: clipMeta('gif', null, 'gif'), file: { offset: 12, size: 5, type: 'image/gif' }, poster: null },
+        { meta: clipMeta('image', null, 'image'), file: { offset: 17, size: 5, type: 'image/jpeg' }, poster: null },
+      ],
+    };
+    const opened = await openBackup(craft(index, [new Blob(['hello']), new Blob(['world'])]));
+    const dst = new FakeStore();
+    await restoreBackup(opened, dst);
+    expect(dst.clips.get('gif')!.meta.kind).toBe('gif');
+    expect(dst.clips.get('image')!.meta.kind).toBe('image');
+  });
+
+  it('restores legacy projects without a folder field', async () => {
+    const p = structuredClone(project('p1', 'Legacy', 1, () => undefined)) as Project & { folderId?: string | null };
+    delete p.folderId;
+    const opened = await openBackup(craft({ ...baseIndex, projects: [p] }));
+    expect(opened.index.projects).toHaveLength(1);
+    await restoreBackup(opened, new FakeStore());
+  });
+
   it('reports progress that never goes backwards and ends at 1', async () => {
     const opened = await openBackup((await backUp(seeded())).blob);
     const seen: number[] = [];

@@ -127,7 +127,7 @@ function Rows({ rows }: { rows: [string, string | number][] }) {
 function backupRows(s: { projects: number; media: number; clips: number }, files: boolean, size: string | null): [string, string | number][] {
   const rows: [string, string | number][] = [['Projects', s.projects]];
   // A backup made without files has none to count.
-  if (files) rows.push(['Videos, photos and audio', s.media], ['Clips', s.clips]);
+  if (files) rows.push(['Videos, photos and audio', s.media], ['Library assets', s.clips]);
   if (size) rows.push(['Size', size]);
   return rows;
 }
@@ -464,7 +464,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           ['Projects restored', r.projects.added],
           ['Projects updated', r.projects.updated],
           ['Videos, photos and audio', r.media.added],
-          ['Clips', r.clips.added],
+          ['Library assets', r.clips.added],
           ['Folders', r.folders],
           ['Settings', r.settings],
         ] as [string, number][]
@@ -524,10 +524,10 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
     body = (
       <>
         <p className="note">
-          A backup is one file with your projects, videos, photos and clips. Keep it safe and you can bring everything back after a reinstall, or on a new phone.
+          A backup is one file with your projects, media and library assets. Keep it safe and you can bring everything back after a reinstall, or on a new phone.
         </p>
         <p className="note">{lastBackup ? <>Last backup: <b>{ago(lastBackup)}</b></> : 'You haven’t made a backup yet.'}</p>
-        <Toggle checked={withFiles} onChange={setWithFiles} label="Include videos, photos and clips" hint="Turn off to save only your project layouts and settings." />
+        <Toggle checked={withFiles} onChange={setWithFiles} label="Include media and library assets" hint="Turn off to save only your project layouts and settings." />
         {estimate === null ? (
           <p className="note">Counting what’s on this phone…</p>
         ) : estimate === 'unreadable' ? (
@@ -535,7 +535,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
             Couldn’t read your projects from this phone.
           </p>
         ) : empty ? (
-          <p className="note">There’s nothing to back up yet. Make a project or save a clip first.</p>
+          <p className="note">There’s nothing to back up yet. Make a project or save a library asset first.</p>
         ) : (
           <>
             <Rows rows={backupRows(estimate, withFiles, withFiles ? `≈ ${formatBytes(estimate.bytes)}` : null)} />

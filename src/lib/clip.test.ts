@@ -182,6 +182,9 @@ describe('links', () => {
   it('recognizes direct media links', () => {
     expect(isDirectMediaUrl('https://example.com/a/b.mp4')).toBe(true);
     expect(isDirectMediaUrl('https://example.com/song.MP3?x=1')).toBe(true);
+    expect(isDirectMediaUrl('https://example.com/reaction.GIF')).toBe(true);
+    expect(isDirectMediaUrl('https://example.com/still.webp?size=large')).toBe(true);
+    expect(isDirectMediaUrl('https://example.com/title.svg')).toBe(true);
     expect(isDirectMediaUrl('https://example.com/page')).toBe(false);
     expect(isDirectMediaUrl('file:///x.mp4')).toBe(false);
   });
@@ -208,14 +211,18 @@ describe('library', () => {
     clip({ id: 'a', name: 'Goal', folderId: 'f1', createdAt: 1 }),
     clip({ id: 'b', name: 'Crowd noise', kind: 'audio', createdAt: 3 }),
     clip({ id: 'c', name: 'Intro', source: 'Match highlights', createdAt: 2 }),
+    clip({ id: 'd', name: 'Reaction', kind: 'gif', createdAt: 4 }),
+    clip({ id: 'e', name: 'Title card', kind: 'image', createdAt: 5 }),
   ];
   const ids = (o: Parameters<typeof filterClips>[1]) => filterClips(clips, o).map((c) => c.id);
 
   it('filters by folder, kind and text, newest first', () => {
-    expect(ids({ folder: 'all', kind: 'all', query: '' })).toEqual(['b', 'c', 'a']);
+    expect(ids({ folder: 'all', kind: 'all', query: '' })).toEqual(['e', 'd', 'b', 'c', 'a']);
     expect(ids({ folder: 'f1', kind: 'all', query: '' })).toEqual(['a']);
-    expect(ids({ folder: 'unfiled', kind: 'all', query: '' })).toEqual(['b', 'c']);
+    expect(ids({ folder: 'unfiled', kind: 'all', query: '' })).toEqual(['e', 'd', 'b', 'c']);
     expect(ids({ folder: 'all', kind: 'audio', query: '' })).toEqual(['b']);
+    expect(ids({ folder: 'all', kind: 'gif', query: '' })).toEqual(['d']);
+    expect(ids({ folder: 'all', kind: 'image', query: '' })).toEqual(['e']);
     expect(ids({ folder: 'all', kind: 'all', query: 'HIGHLIGHT' })).toEqual(['c']);
   });
 

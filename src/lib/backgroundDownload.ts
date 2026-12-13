@@ -6,6 +6,7 @@
  * after the phone or app was closed.
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import type { LibraryAssetKind } from '../types';
 import { uid } from './util';
 
 export type BackgroundDownloadStatus = 'pending' | 'downloading' | 'completed' | 'failed';
@@ -26,6 +27,8 @@ export type BackgroundDownloadMetadata =
       source: 'youtube';
       youtubeId: string;
       kind: 'video' | 'audio';
+      /** Library output selected before a video-only or audio-only download. */
+      captureKind?: LibraryAssetKind;
       quality: number;
       start: number;
       end: number;

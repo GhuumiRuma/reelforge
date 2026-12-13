@@ -10,6 +10,7 @@ import {
   Download,
   Eraser,
   FolderOpen,
+  Image as ImageIcon,
   LoaderCircle,
   Music,
   Pause,
@@ -22,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import type { BackgroundRemoval, ClipFolder } from '../types';
+import type { BackgroundRemoval, ClipFolder, LibraryAssetKind } from '../types';
 import { DEFAULT_BACKGROUND_REMOVAL, hasBackgroundRemoval } from '../lib/background';
 import {
   canBackgroundDownload,
@@ -35,6 +36,7 @@ import {
   type BackgroundDownloadPlan,
 } from '../lib/backgroundDownload';
 import { encodeClip, muxStreams, posterFrame } from '../engine/clip';
+import { captureGif, captureImage, imagePoster } from '../engine/capture';
 import {
   aspectRatio,
   checkClipRange,
@@ -55,7 +57,7 @@ import {
   type CropAspect,
   type CropRect,
 } from '../lib/clip';
-import { listClips, listFolders, putClip, putFolder, requestPersistence } from '../lib/db';
+import { listClips, listFolders, putClip, requestPersistence } from '../lib/db';
 import { acquireWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import { hasHostNetwork } from '../lib/hostNetwork';
@@ -70,7 +72,7 @@ import { prettyName } from './actions';
 import { BackgroundRemovalControls } from './BackgroundRemovalControls';
 import { CameraSnippet } from './CameraSnippet';
 import { loadPrefs, Progress, savePrefs, Segmented } from './common';
-import { promptDialog } from './dialog';
+import { createLibraryFolder } from './folders';
 
 const PREFS_KEY = 'rf-studio';
 const QUALITIES = [360, 720, 1080] as const;
@@ -88,10 +90,13 @@ type Source =
       type: 'file';
       blob: Blob;
       url: string;
+      mime: string;
       title: string;
       duration: number;
       width: number;
       height: number;
+      assetKind: 'video' | 'audio' | 'image';
+      imageKind?: 'gif' | 'image';
       hasVideo: boolean;
       hasAudio: boolean;
       youtubeId?: string;
@@ -124,7 +129,7 @@ export function Studio() {
   const [searching, setSearching] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
   const [times, setTimes] = useState({ start: '', end: '' });
-  const [kind, setKind] = useState<'video' | 'audio'>('video');
+  const [kind, setKind] = useState<LibraryAssetKind>('video');
   const [aspect, setAspect] = useState<CropAspect>('original');
   const [crop, setCrop] = useState<CropRect>(FULL_CROP);
   const [backgroundRemoval, setBackgroundRemoval] = useState<BackgroundRemoval>({ ...DEFAULT_BACKGROUND_REMOVAL });
@@ -134,7 +139,7 @@ export function Studio() {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs<Prefs>(PREFS_KEY, { quality: hasHostNetwork() ? 1080 : 720, folderId: null }));
   const [busy, setBusy] = useState<Busy | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<{ name: string; size: number } | null>(null);
+  const [saved, setSaved] = useState<{ name: string; size: number; kind: LibraryAssetKind } | null>(null);
   const playerRef = useRef<PlayerHandle | null>(null);
   const finishDownloadRef = useRef<(job: BackgroundDownloadJob) => Promise<void>>(async () => undefined);
   const refusedDownloadIds = useRef(new Set<string>());
@@ -177,7 +182,16 @@ export function Studio() {
   const isFile = source?.type === 'file';
   // A download from YouTube can be fetched again with the other part (picture or sound).
   const canRedownload = isFile && !!source.youtubeId;
-  const effectiveKind = isFile && !canRedownload ? (!source.hasVideo ? 'audio' : !source.hasAudio ? 'video' : kind) : kind;
+  const effectiveKind: LibraryAssetKind =
+    isFile && !canRedownload
+      ? source.assetKind === 'image'
+        ? (source.imageKind ?? 'image')
+        : !source.hasVideo
+          ? 'audio'
+          : !source.hasAudio && kind === 'audio'
+            ? 'video'
+            : kind
+      : kind;
   const fixed = aspectRatio(aspect);
 
   /** Resets crop, removal, name, feedback, and the time fields (empty means the whole video) for a source. */
@@ -227,17 +241,20 @@ export function Studio() {
     { recorded, keepTimes, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean } } = {},
   ) => {
     try {
-      const type = blob.type || (/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(title) ? 'audio/mpeg' : 'video/mp4');
+      const type = fileMime(blob.type, title);
       const asset = await probe(blob, title, type);
-      if (asset.kind === 'image') throw new Error('not a video');
+      const imageKind = asset.kind === 'image' ? (/\.gif$/i.test(title) || type === 'image/gif' ? 'gif' : 'image') : undefined;
       setSource({
         type: 'file',
         blob,
         url: URL.createObjectURL(blob),
+        mime: type,
         title: prettyName(title),
         duration: asset.duration,
         width: asset.width,
         height: asset.height,
+        assetKind: asset.kind,
+        imageKind,
         hasVideo: asset.kind === 'video',
         hasAudio: asset.hasAudio || asset.kind === 'audio',
         ...extra,
@@ -249,6 +266,7 @@ export function Studio() {
         setCrop(a === 'free' ? { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } : cropForAspect(asset.width, asset.height, aspectRatio(a)));
       } else resetFor(asset.duration);
       if (asset.kind === 'audio') setKind('audio');
+      else if (imageKind) setKind(imageKind);
       if (recorded) {
         setKind('video');
         setTimes({ start: '', end: '' });
@@ -257,7 +275,7 @@ export function Studio() {
       return true;
     } catch (e) {
       console.error(e);
-      setError('This file couldn’t be opened. Try an MP4, MOV, WebM, MP3, M4A or WAV file.');
+      setError('This file couldn’t be opened. Try a video, sound, image or GIF file supported by this phone.');
       return false;
     }
   };
@@ -265,7 +283,7 @@ export function Studio() {
   /** Opens a local video/audio picker synchronously from the user gesture. */
   const fromDevice = () => {
     // The picker has to open synchronously inside the tap.
-    void pickFiles('video/*,audio/*', false).then((files) => {
+    void pickFiles('video/*,audio/*,image/*', false).then((files) => {
       const f = files[0];
       if (f) void openFile(f, f.name);
     });
@@ -310,7 +328,7 @@ export function Studio() {
         } else blob = video ?? audio;
         const extension = video ? 'mp4' : blob!.type.includes('webm') ? 'webm' : 'm4a';
         fileName = `${job.title}.${extension}`;
-        setKind(metadata.kind);
+        setKind(metadata.captureKind ?? metadata.kind);
         opened = await openFile(blob!, fileName, {
           youtubeId: metadata.youtubeId,
           quality: video ? metadata.quality : undefined,
@@ -607,7 +625,7 @@ export function Studio() {
     if (source?.type !== 'youtube' && !(source?.type === 'file' && source.youtubeId)) return;
     const id = source.type === 'youtube' ? source.id : source.youtubeId!;
     const title = source.title;
-    const want = effectiveKind;
+    const want: 'audio' | 'video' = effectiveKind === 'audio' ? 'audio' : 'video';
     const ctl = new AbortController();
     setError(null);
     setBusy({ label: 'Connecting to YouTube', progress: null, ctl });
@@ -689,7 +707,7 @@ export function Studio() {
               ? [{ key: 'audio', urls: [got.audio.url], mime: got.audio.mime, bytes: got.audio.bytes, range: 'query' as const }]
               : []),
           ],
-          metadata: { source: 'youtube', youtubeId: id, kind: want, quality: prefs.quality, ...range },
+          metadata: { source: 'youtube', youtubeId: id, kind: want, captureKind: effectiveKind, quality: prefs.quality, ...range },
         },
         ctl,
       );
@@ -725,17 +743,17 @@ export function Studio() {
       setPrefs((p) => ({ ...p, folderId: value || null }));
       return;
     }
-    const n = (await promptDialog({ title: 'New folder', placeholder: 'Folder name', confirm: 'Create' }))?.trim();
-    if (!n) return;
-    const f: ClipFolder = { id: uid('f_'), name: n, createdAt: Date.now() };
-    await putFolder(f);
-    setFolders(await listFolders());
-    setPrefs((p) => ({ ...p, folderId: f.id }));
+    const created = await createLibraryFolder(folders);
+    if (!created) return;
+    setFolders((current) => [...current.filter((folder) => folder.id !== created.id), created].sort((a, b) => a.name.localeCompare(b.name)));
+    setPrefs((p) => ({ ...p, folderId: created.id }));
   };
 
   /** Builds the source/time-stamped filename suggested for a valid save range. */
   const defaultName = () => {
-    if (!source || !check?.ok) return '';
+    if (!source) return '';
+    if (source.type === 'file' && source.assetKind === 'image') return safeFileName(source.title, source.imageKind === 'gif' ? 'GIF' : 'Image');
+    if (!check?.ok) return '';
     return `${safeFileName(source.title, 'Clip')} ${timeStamp(check.start)}-${timeStamp(check.end)}`;
   };
 
@@ -744,30 +762,58 @@ export function Studio() {
    * a unique library record, and exposes quota/encoding failures without losing input.
    */
   const save = async () => {
-    if (source?.type !== 'file' || !check?.ok || busy) return;
+    if (source?.type !== 'file' || busy || (source.assetKind !== 'image' && !check?.ok)) return;
+    const range = check?.ok ? check : null;
+    const staticImage = source.assetKind === 'image';
     const ctl = new AbortController();
     setError(null);
     setSaved(null);
-    setBusy({ label: effectiveKind === 'audio' ? 'Saving audio clip' : 'Saving video clip', progress: 0, ctl });
+    const savingLabel = libraryCaptureLabel(effectiveKind);
+    setBusy({ label: `Saving ${savingLabel}`, progress: 0, ctl });
     playerRef.current?.pause();
     const lock = await acquireWakeLock();
     try {
       const clipName = safeFileName(name.trim() || defaultName(), 'Clip');
-      const res = await encodeClip(source.blob, {
-        kind: effectiveKind,
-        start: check.start,
-        end: check.end,
-        crop: effectiveKind === 'video' && aspect !== 'original' ? crop : undefined,
-        name: clipName,
-        signal: ctl.signal,
-        onProgress: (p) =>
-          !ctl.signal.aborted && setBusy({ label: effectiveKind === 'audio' ? 'Saving audio clip' : 'Saving video clip', progress: p, ctl }),
-      });
+      const captureTime = Math.max(0, Math.min(playerRef.current?.time() ?? range?.start ?? 0, Math.max(0, source.duration - 0.01)));
+      let res;
+      if (staticImage) {
+        const extension = source.imageKind === 'gif' ? 'gif' : imageExtension(source.mime);
+        const file = new File([source.blob], `${clipName}.${extension}`, { type: source.mime });
+        res = { file, width: source.width, height: source.height, duration: 0, poster: await imagePoster(source.blob) };
+      } else if (effectiveKind === 'image') {
+        res = await captureImage(source.blob, captureTime, {
+          name: clipName,
+          crop: aspect !== 'original' ? crop : undefined,
+          signal: ctl.signal,
+        });
+      } else if (effectiveKind === 'gif') {
+        res = await captureGif(source.blob, range!.start, range!.end, {
+          name: clipName,
+          crop: aspect !== 'original' ? crop : undefined,
+          signal: ctl.signal,
+          onProgress: (progress) => !ctl.signal.aborted && setBusy({ label: `Saving ${savingLabel}`, progress, ctl }),
+        });
+      } else {
+        const encoded = await encodeClip(source.blob, {
+          kind: effectiveKind,
+          start: range!.start,
+          end: range!.end,
+          crop: effectiveKind === 'video' && aspect !== 'original' ? crop : undefined,
+          name: clipName,
+          signal: ctl.signal,
+          onProgress: (progress) => !ctl.signal.aborted && setBusy({ label: `Saving ${savingLabel}`, progress, ctl }),
+        });
+        res = {
+          ...encoded,
+          poster: effectiveKind === 'video' ? await posterFrame(encoded.file, Math.min(0.5, encoded.duration / 2)) : null,
+        };
+      }
       if (ctl.signal.aborted) return;
-      const poster = effectiveKind === 'video' ? await posterFrame(res.file, Math.min(0.5, res.duration / 2)) : null;
       const taken = (await listClips()).map((c) => c.meta.name);
       let finalName = clipName;
       for (let i = 2; taken.includes(finalName); i++) finalName = `${clipName} ${i}`;
+      const itemStart = staticImage ? 0 : effectiveKind === 'image' ? captureTime + (source.origin ?? 0) : range!.start + (source.origin ?? 0);
+      const itemEnd = staticImage || effectiveKind === 'image' ? itemStart : range!.end + (source.origin ?? 0);
       await putClip({
         meta: {
           id: uid('c_'),
@@ -783,16 +829,16 @@ export function Studio() {
           source: source.title,
           youtubeId: source.youtubeId,
           sourceUrl: source.sourceUrl,
-          backgroundRemoval: hasBackgroundRemoval(backgroundRemoval) ? { ...backgroundRemoval } : undefined,
-          start: check.start + (source.type === 'file' ? (source.origin ?? 0) : 0),
-          end: check.end + (source.type === 'file' ? (source.origin ?? 0) : 0),
+          backgroundRemoval: effectiveKind === 'video' && hasBackgroundRemoval(backgroundRemoval) ? { ...backgroundRemoval } : undefined,
+          start: itemStart,
+          end: itemEnd,
           createdAt: Date.now(),
         },
         blob: res.file,
-        poster,
+        poster: res.poster,
       });
       void requestPersistence();
-      setSaved({ name: finalName, size: res.file.size });
+      setSaved({ name: finalName, size: res.file.size, kind: effectiveKind });
       setName('');
       haptic('medium');
     } catch (err) {
@@ -800,7 +846,7 @@ export function Studio() {
       console.error('Saving the clip failed', err);
       setError(
         (err as Error)?.name === 'QuotaExceededError'
-          ? 'The phone is out of space for clips. Delete some and try again.'
+          ? 'The phone is out of space for library assets. Delete some and try again.'
           : (err as Error)?.message || 'Saving failed.',
       );
     } finally {
@@ -811,8 +857,18 @@ export function Studio() {
 
   const needsDownload =
     source?.type === 'youtube' ||
-    (canRedownload && ((effectiveKind === 'video' && !source.hasVideo) || (effectiveKind === 'audio' && !source.hasAudio)));
+    (canRedownload && ((effectiveKind === 'audio' && !source.hasAudio) || (effectiveKind !== 'audio' && !source.hasVideo)));
   const fieldError = check && !check.ok ? check : null;
+  const staticImage = source?.type === 'file' && source.assetKind === 'image';
+  const captureKinds: LibraryAssetKind[] = staticImage
+    ? []
+    : source?.type === 'file' && !canRedownload
+      ? source.hasVideo
+        ? source.hasAudio
+          ? ['video', 'audio', 'gif', 'image']
+          : ['video', 'gif', 'image']
+        : ['audio']
+      : ['video', 'audio', 'gif', 'image'];
 
   return (
     <main className="studio">
@@ -863,8 +919,8 @@ export function Studio() {
           <div className="body">
             <b>YouTube, TikTok and Instagram downloads need the Android app</b>
             <p>
-              Browsers block them. Here you can watch a YouTube link and mark times, or clip any video or audio file from this device with the folder
-              button.
+              Browsers block them. Here you can watch a YouTube link and mark times, or capture a video, sound, still image or GIF from a file on this
+              device with the folder button.
             </p>
           </div>
         </div>
@@ -874,11 +930,13 @@ export function Studio() {
         <section className="studio-stage" aria-label="Player">
           {source.type === 'youtube' ? (
             <YouTubePlayer key={source.id} id={source.id} start={source.start} handle={playerRef} />
+          ) : source.assetKind === 'image' ? (
+            <img className="studio-image" src={source.url} alt={source.title} />
           ) : (
             <FilePlayer
               key={source.url}
               src={source}
-              crop={effectiveKind === 'video' && aspect !== 'original' ? crop : null}
+              crop={effectiveKind !== 'audio' && aspect !== 'original' ? crop : null}
               ratio={fixed}
               onCrop={setCrop}
               range={check?.ok ? check : null}
@@ -896,77 +954,83 @@ export function Studio() {
               {source.type === 'youtube'
                 ? [source.channel, source.duration ? formatDuration(source.duration) : null].filter(Boolean).join(' · ') || 'YouTube'
                 : [
-                    formatDuration(source.duration),
-                    source.hasVideo ? `${source.width}×${source.height}` : 'Sound only',
+                    source.assetKind === 'image' ? null : formatDuration(source.duration),
+                    source.hasVideo || source.assetKind === 'image' ? `${source.width}×${source.height}` : 'Sound only',
                     formatBytes(source.blob.size),
-                  ].join(' · ')}
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
             </small>
           </div>
 
-          <div className="time-fields">
-            {(['start', 'end'] as const).map((field) => (
-              <div key={field} className="field">
-                <span className="field-label">{field === 'start' ? 'Start' : 'End'}</span>
-                <div className="time-row">
-                  <input
-                    className="input tnum"
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-label={field === 'start' ? 'Start time, hours minutes seconds' : 'End time, hours minutes seconds'}
-                    aria-invalid={fieldError?.field === field || undefined}
-                    value={times[field]}
-                    disabled={!!busy}
-                    onChange={(e) => setTimes((s) => ({ ...s, [field]: e.target.value }))}
-                    placeholder="hh:mm:ss"
-                    onBlur={(e) => {
-                      const v = parseTime(e.target.value);
-                      if (v !== null) setTimes((s) => ({ ...s, [field]: formatFullClock(duration ? Math.min(v, duration) : v) }));
-                    }}
-                  />
-                  <button className="chip" disabled={!!busy} onClick={() => markNow(field)}>
-                    Now
-                  </button>
-                </div>
+          {!staticImage && (
+            <>
+              <div className="time-fields">
+                {(['start', 'end'] as const).map((field) => (
+                  <div key={field} className="field">
+                    <span className="field-label">{field === 'start' ? 'Start' : 'End'}</span>
+                    <div className="time-row">
+                      <input
+                        className="input tnum"
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label={field === 'start' ? 'Start time, hours minutes seconds' : 'End time, hours minutes seconds'}
+                        aria-invalid={fieldError?.field === field || undefined}
+                        value={times[field]}
+                        disabled={!!busy}
+                        onChange={(e) => setTimes((s) => ({ ...s, [field]: e.target.value }))}
+                        placeholder="hh:mm:ss"
+                        onBlur={(e) => {
+                          const v = parseTime(e.target.value);
+                          if (v !== null) setTimes((s) => ({ ...s, [field]: formatFullClock(duration ? Math.min(v, duration) : v) }));
+                        }}
+                      />
+                      <button className="chip" disabled={!!busy} onClick={() => markNow(field)}>
+                        Now
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          {fieldError ? (
-            <p className="error-text" role="alert">
-              {fieldError.error}
-            </p>
-          ) : (
-            <p className="note">
-              {check?.ok ? (
-                <>
-                  Clip length <b>{formatClock(check.end - check.start)}</b>. Tap <b>Now</b> to use the player’s position.
-                </>
+              {fieldError ? (
+                <p className="error-text" role="alert">
+                  {fieldError.error}
+                </p>
               ) : (
-                'hh:mm:ss is hours, minutes, seconds. Leave start empty to begin at the start and end empty to go to the end. Tap Now to mark the player’s position, or type like 1:02.5.'
+                <p className="note">
+                  {check?.ok ? (
+                    <>
+                      Capture length <b>{formatClock(check.end - check.start)}</b>. Tap <b>Now</b> to use the player’s position.
+                    </>
+                  ) : (
+                    'hh:mm:ss is hours, minutes, seconds. Leave start empty to begin at the start and end empty to go to the end. Tap Now to mark the player’s position, or type like 1:02.5.'
+                  )}
+                </p>
               )}
-            </p>
-          )}
-          {check?.ok && (
-            <button className="secondary-btn" disabled={!!busy} onClick={() => playerRef.current?.playRange(check.start, check.end)}>
-              <Repeat size={18} aria-hidden />
-              Play the clip
-            </button>
+              {check?.ok && (
+                <button className="secondary-btn" disabled={!!busy} onClick={() => playerRef.current?.playRange(check.start, check.end)}>
+                  <Repeat size={18} aria-hidden />
+                  Play the selection
+                </button>
+              )}
+            </>
           )}
 
-          {!(isFile && !canRedownload && !(source.hasVideo && source.hasAudio)) && (
+          {captureKinds.length > 1 && (
             <Segmented
               label="Save as"
               value={effectiveKind}
-              onChange={(k) => setKind(k)}
-              options={[
-                { value: 'video', label: 'Video clip' },
-                { value: 'audio', label: 'Audio clip' },
-              ]}
+              onChange={(value) => setKind(value)}
+              options={captureKinds.map((value) => ({
+                value,
+                label: libraryCaptureLabel(value),
+              }))}
             />
           )}
 
-          {effectiveKind === 'video' && (
+          {!staticImage && effectiveKind !== 'audio' && (
             <>
               <h3 className="section-title">
                 <CropIcon size={14} aria-hidden /> Crop
@@ -985,25 +1049,35 @@ export function Studio() {
                     : 'Drag the box to move it; drag its corner to resize.'}
                 </p>
               )}
-              <h3 className="section-title">
-                <Eraser size={14} aria-hidden /> Remove background
-              </h3>
-              <BackgroundRemovalControls
-                value={backgroundRemoval}
-                onChange={(patch) => setBackgroundRemoval((current) => ({ ...current, ...patch }))}
-                disabled={!!busy}
-              />
-              {backgroundRemoval.mode !== 'off' && (
-                <p className="note">
-                  This choice is saved with the clip and applied when you add it to a ReelForge project. The downloaded source file stays untouched.
-                </p>
+              {effectiveKind === 'video' && (
+                <>
+                  <h3 className="section-title">
+                    <Eraser size={14} aria-hidden /> Remove background
+                  </h3>
+                  <BackgroundRemovalControls
+                    value={backgroundRemoval}
+                    onChange={(patch) => setBackgroundRemoval((current) => ({ ...current, ...patch }))}
+                    disabled={!!busy}
+                  />
+                  {backgroundRemoval.mode !== 'off' && (
+                    <p className="note">
+                      This choice is saved with the clip and applied when you add it to a ReelForge project. The downloaded source file stays untouched.
+                    </p>
+                  )}
+                </>
+              )}
+              {effectiveKind === 'image' && (
+                <p className="note">The still image is captured at the player’s current position. Scrub to the frame you want before saving.</p>
+              )}
+              {effectiveKind === 'gif' && (
+                <p className="note">GIFs use the marked range, at 10 frames per second. Shorten selections longer than 8 seconds.</p>
               )}
             </>
           )}
 
           {needsDownload ? (
             <>
-              {effectiveKind === 'video' && (
+              {effectiveKind !== 'audio' && (
                 <div className="chips" role="group" aria-label="Download quality">
                   {QUALITIES.map((q) => (
                     <button
@@ -1020,7 +1094,7 @@ export function Studio() {
               )}
               <button className="primary-btn block" disabled={!!busy || !native} onClick={() => void download()}>
                 <Download size={20} aria-hidden />
-                {effectiveKind === 'audio' ? 'Download the sound to clip it' : 'Download to crop and clip'}
+                {effectiveKind === 'audio' ? 'Download the sound to clip it' : `Download to save a ${libraryCaptureLabel(effectiveKind)}`}
               </button>
               <p className="note">
                 {native
@@ -1038,7 +1112,7 @@ export function Studio() {
                   className="input"
                   type="text"
                   autoComplete="off"
-                  placeholder={defaultName() || 'Clip name'}
+                  placeholder={defaultName() || 'Asset name'}
                   value={name}
                   disabled={!!busy}
                   onChange={(e) => setName(e.target.value)}
@@ -1061,9 +1135,9 @@ export function Studio() {
                   <option value="__new">New folder…</option>
                 </select>
               </label>
-              <button className="primary-btn block" disabled={!!busy || !check?.ok} onClick={() => void save()}>
-                {effectiveKind === 'audio' ? <Music size={20} aria-hidden /> : <Scissors size={20} aria-hidden />}
-                {effectiveKind === 'audio' ? 'Save audio clip' : 'Save video clip'}
+              <button className="primary-btn block" disabled={!!busy || (!staticImage && !check?.ok)} onClick={() => void save()}>
+                {effectiveKind === 'audio' ? <Music size={20} aria-hidden /> : effectiveKind === 'image' || effectiveKind === 'gif' ? <ImageIcon size={20} aria-hidden /> : <Scissors size={20} aria-hidden />}
+                {saveCaptureLabel(effectiveKind, !!staticImage)}
               </button>
             </>
           )}
@@ -1085,7 +1159,7 @@ export function Studio() {
           )}
           {saved && !busy && (
             <p className="note" role="status">
-              Saved <b>{saved.name}</b> ({formatBytes(saved.size)}) to your clips. Find it under Clips on the home screen.
+              Saved <b>{saved.name}</b> ({formatBytes(saved.size)}) to your {libraryTabLabel(saved.kind)}.
             </p>
           )}
         </section>
@@ -1142,11 +1216,11 @@ export function Studio() {
       {!source && !results && !busy && (
         <div className="empty">
           <Scissors size={32} aria-hidden />
-          <b>Make a clip</b>
+          <b>Capture a library asset</b>
           <span>
             {native
-              ? 'Search YouTube, paste a YouTube, TikTok or Instagram link, or tap the folder button to clip a video or song from this device.'
-              : 'Paste a YouTube link to watch it, or tap the folder button to clip a video or song from this device.'}
+              ? 'Search or paste a source, record a snippet, or choose a video, sound, image or GIF from this device. Save the result into its matching library tab.'
+              : 'Paste a YouTube link to watch it, or choose a video, sound, image or GIF from this device.'}
           </span>
           <button className="secondary-btn" onClick={fromDevice}>
             <FolderOpen size={18} aria-hidden />
@@ -1156,6 +1230,59 @@ export function Studio() {
       )}
     </main>
   );
+}
+
+function libraryCaptureLabel(kind: LibraryAssetKind): string {
+  return kind === 'video' ? 'Video clip' : kind === 'audio' ? 'Sound' : kind === 'gif' ? 'GIF' : 'Image';
+}
+
+function saveCaptureLabel(kind: LibraryAssetKind, importedImage: boolean): string {
+  if (kind === 'audio') return 'Save sound';
+  if (kind === 'gif') return importedImage ? 'Save GIF' : 'Capture GIF';
+  if (kind === 'image') return importedImage ? 'Save image' : 'Capture current frame';
+  return 'Save video clip';
+}
+
+function libraryTabLabel(kind: LibraryAssetKind): string {
+  return kind === 'video' ? 'Clips tab' : kind === 'audio' ? 'Sounds tab' : kind === 'gif' ? 'GIFs tab' : 'Images tab';
+}
+
+function imageExtension(mime: string): string {
+  const subtype = mime.split('/')[1]?.toLowerCase();
+  if (subtype === 'jpeg' || subtype === 'jpg') return 'jpg';
+  if (subtype === 'svg+xml') return 'svg';
+  if (['png', 'webp', 'avif', 'heic', 'heif', 'bmp'].includes(subtype ?? '')) return subtype!;
+  return 'jpg';
+}
+
+function fileMime(type: string, name: string): string {
+  const extension = name.split('.').pop()?.toLowerCase();
+  const known: Record<string, string> = {
+    gif: 'image/gif',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    avif: 'image/avif',
+    heic: 'image/heic',
+    heif: 'image/heif',
+    bmp: 'image/bmp',
+    svg: 'image/svg+xml',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    opus: 'audio/opus',
+    flac: 'audio/flac',
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+    mkv: 'video/x-matroska',
+  };
+  if (extension && known[extension]) return known[extension];
+  return type && type !== 'application/octet-stream' ? type : 'video/mp4';
 }
 
 // ---------------------------------------------------------------------------
