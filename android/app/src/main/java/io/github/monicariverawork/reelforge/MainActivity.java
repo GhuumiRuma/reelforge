@@ -1,6 +1,7 @@
 package io.github.monicariverawork.reelforge;
 
 import android.os.Bundle;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 /**
@@ -16,6 +17,15 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ReelForgeIdentityPlugin.class);
         registerPlugin(ReelForgeLibraryPlugin.class);
         registerPlugin(ReelForgeHttpPlugin.class);
+        registerPlugin(ReelForgeSystemPlugin.class);
         super.onCreate(savedInstanceState);
+        if (bridge != null) {
+            getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    bridge.triggerWindowJSEvent("reelforgeBack");
+                }
+            });
+        }
     }
 }

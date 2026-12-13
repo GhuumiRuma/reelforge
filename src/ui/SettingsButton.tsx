@@ -6,6 +6,7 @@ import { readLastBackup } from '../lib/backupReminder';
 import { cloudConnectionRevision, readCloudConnection, subscribeCloudConnection } from '../lib/cloudStorage';
 import { readLibraryConnection } from '../lib/cloudLibrary';
 import { requestPersistence, storageInfo } from '../lib/db';
+import { isNative, openNativeAppSettings } from '../lib/native';
 import { openCloud } from '../lib/route';
 import { ago, formatBytes } from '../lib/util';
 import { STYLES } from '../state/appearance';
@@ -119,6 +120,13 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
     );
   };
 
+  const openPermissions = () => {
+    void openNativeAppSettings().catch((error: unknown) => {
+      console.error('Could not open Android app settings', error);
+      toast('Could not open Android settings.', 'error');
+    });
+  };
+
   const mode = pref === 'system' ? 'System' : pref === 'light' ? 'Light' : 'Dark';
   const backupDetail = lastBackup ? `Last backup: ${ago(lastBackup)}` : 'Save, share or restore a backup';
   const used = storage?.usage ?? 0;
@@ -190,6 +198,18 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
       <section className="settings-section" aria-label="App settings">
         <h3 className="settings-section-title">App</h3>
         <div className="settings-list">
+          {isNative() && (
+            <button className="settings-row" onClick={openPermissions}>
+              <span className="settings-row-icon" aria-hidden>
+                <ShieldCheck size={21} />
+              </span>
+              <span className="settings-row-copy">
+                <b>Android permissions</b>
+                <small>Open app info, then tap Permissions</small>
+              </span>
+              <ChevronRight size={20} aria-hidden />
+            </button>
+          )}
           <button className="settings-row" onClick={onAppearance}>
             <span className="settings-row-icon" aria-hidden>
               <Palette size={21} />

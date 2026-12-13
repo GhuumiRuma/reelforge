@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Capacitor } from '@capacitor/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLOUD_STORAGE_KEY, parseAzureContainerUrl } from '../lib/cloudStorage';
 import { BackupSheet } from './BackupSheet';
@@ -16,7 +17,10 @@ function memoryStorage() {
   };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('home settings', () => {
   it('provides one settings entry point in the header', () => {
@@ -35,6 +39,16 @@ describe('home settings', () => {
     expect(html).toContain('Back up and restore');
     expect(html).toContain('Connect storage account');
     expect(html).toContain('Projects stay local unless you explicitly upload');
+    expect(html).not.toContain('Android permissions');
+  });
+
+  it('offers Android app settings only in the native app', () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const noop = () => undefined;
+    const html = renderToStaticMarkup(<SettingsSheet onClose={noop} onStorage={noop} onAppearance={noop} onBackup={noop} />);
+
+    expect(html).toContain('Android permissions');
+    expect(html).toContain('Open app info, then tap Permissions');
   });
 
   it('offers direct cloud backup after an Azure connection exists', () => {

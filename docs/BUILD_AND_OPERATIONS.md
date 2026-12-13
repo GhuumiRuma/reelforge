@@ -49,8 +49,8 @@ for both adapters.
 backward-compatibility guarantee rather than a cosmetic URL choice.
 
 The Capacitor sync step copies `dist` into Android assets and updates generated
-plugin configuration. `android/app/src/main/.../MainActivity.java` is a thin
-`BridgeActivity`; React remains the only UI implementation.
+plugin configuration. `android/app/src/main/.../MainActivity.java` forwards Android
+Back to React's history-backed navigation; React remains the only UI implementation.
 
 `android/app/build.gradle` creates:
 
@@ -80,8 +80,10 @@ and preflight shared storage with a 64 MiB reserve before writing new chunks.
 Projects whose referenced media is unavailable still restore as incomplete
 documents instead of stopping the rest of the library.
 
-Permissions are constrained to Internet, voice recording/audio configuration and
-legacy storage access through Android 10. Android 7–10 checks those permissions
+Permissions are constrained to Internet, camera, microphone/audio configuration,
+notifications and legacy storage access through Android 10. Settings > Android
+permissions opens the installed variant's Android app-info page, where permissions
+can be managed. Android 7–10 checks legacy storage permissions
 without prompting at launch; Home offers an explicit action to enable the
 Documents recovery copy. FileProvider grants temporary access to files selected
 for native sharing; it is not publicly exported.
