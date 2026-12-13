@@ -113,6 +113,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
 
       # Signing: the repository secrets hold the one permanent key, so every build installs over the
       # previous one. Without them (a fork) the build gets a one-off key: it installs on a phone that has
@@ -172,7 +173,22 @@ jobs:
         env:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 1.${{ github.run_number }}
-        run: ./gradlew assembleRelease --no-daemon
+        run: |
+          set -o pipefail
+          log="$(mktemp "$RUNNER_TEMP/gradle-apk.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if ./gradlew assembleRelease --no-daemon 2>&1 | tee "$log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -q 'Received status code 429' "$log"; then
+              exit "$status"
+            fi
+            echo "Maven rate limit reached; retrying Gradle in $((attempt * 30)) seconds."
+            sleep "$((attempt * 30))"
+          done
       - run: cp android/app/build/outputs/apk/release/app-release.apk ReelForge.apk
 
       # Read the certificate back out of the finished APK, so what is checked is what people would install.
