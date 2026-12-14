@@ -88,6 +88,25 @@ describe('native recovery record versions', () => {
     expect((await store.listLocalLibraryRecords()).find((record) => record.id === project.id)?.deleted).toBe(false);
   });
 
+  it('keeps an existing record atomically when recovery is insert-only', async () => {
+    const store = await load();
+    const project = newProject('Local');
+    await store.saveProject(project);
+    const local = (await store.listLocalLibraryRecords()).find((record) => record.kind === 'project')!;
+
+    await expect(store.mergeLocalLibraryRecord(
+      {
+        kind: 'project',
+        id: project.id,
+        version: { clock: local.version.clock + 100, actor: 'other-install' },
+        deleted: false,
+        value: { ...project, name: 'Tampered' },
+      },
+      { onlyIfAbsent: true },
+    )).resolves.toBe('kept');
+    expect((await store.getProject(project.id))?.name).toBe('Local');
+  });
+
   it('tombstones collected media so an old head cannot bring it back', async () => {
     const store = await load();
     await store.putMedia(

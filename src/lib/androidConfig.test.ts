@@ -59,6 +59,14 @@ describe('Android data origin', () => {
     expect(config.server?.url).toBeUndefined();
   });
 
+  it('does not expose release WebViews to remote debugging', () => {
+    expect(config.android?.webContentsDebuggingEnabled).toBe(false);
+    const android = read('.github/workflows/android.yml');
+    expect(android.match(/CAPACITOR_WEBVIEW_DEBUG=1/g)).toHaveLength(1);
+    expect(android.slice(android.indexOf('\n  apk:'))).not.toContain('CAPACITOR_WEBVIEW_DEBUG');
+    expect(read('.github/workflows/experimental.yml')).not.toContain('CAPACITOR_WEBVIEW_DEBUG');
+  });
+
   it('offers to keep app data when the app is uninstalled', () => {
     const manifest = read('android/app/src/main/AndroidManifest.xml');
     expect(manifest).toMatch(/<application[^>]*android:hasFragileUserData="true"/);

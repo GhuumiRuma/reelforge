@@ -1,9 +1,12 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { StorageAccountSheet } from './StorageAccountSheet';
-import { connectLibrary, uploadLibraryReel, type LibraryConnection } from '../lib/cloudLibrary';
+import {
+  connectLibrary, isLibrarySettingsTrusted, trustLibrarySettings, uploadLibraryReel, type LibraryConnection,
+} from '../lib/cloudLibrary';
 import { Toggle } from './common';
 import { ReelUploadButton } from './ReelUploadButton';
+import { confirmDialog } from './dialog';
 
 const settings = {
   tenantId: '11111111-1111-4111-8111-111111111111', clientId: '22222222-2222-4222-8222-222222222222',
@@ -33,6 +36,8 @@ vi.mock('../lib/cloudLibrary', async (original) => ({
   readLibraryConnection: () => harness.connection,
   restoreLibraryConnection: vi.fn(async () => harness.connection),
   readLibrarySettings: () => null,
+  isLibrarySettingsTrusted: vi.fn(() => false),
+  trustLibrarySettings: vi.fn((value: unknown) => value),
   connectLibrary: vi.fn(),
   uploadLibraryReel: vi.fn(async () => ({ blobName: 'Reels/video.mp4', size: 5 })),
 }));
@@ -42,6 +47,7 @@ vi.mock('../lib/device', () => ({
 }));
 vi.mock('../state/store', () => ({ toast: vi.fn() }));
 vi.mock('./common', () => ({ Sheet: () => null, Toggle: () => null, Progress: () => null }));
+vi.mock('./dialog', () => ({ confirmDialog: vi.fn(async () => true) }));
 
 interface Props {
   children?: ReactNode; disabled?: boolean; value?: string; onScan: (code: string) => void;
@@ -76,6 +82,8 @@ beforeEach(() => {
   harness.supported = true;
   harness.connection = null;
   harness.quick = null;
+  vi.mocked(isLibrarySettingsTrusted).mockReturnValue(false);
+  vi.mocked(confirmDialog).mockResolvedValue(true);
   vi.mocked(connectLibrary).mockResolvedValue(connection);
 });
 
@@ -100,7 +108,29 @@ it('decodes setup and forwards explicit stay-signed-in consent only after submit
   expect(connectLibrary).not.toHaveBeenCalled();
   render().find('form').onSubmit({ preventDefault: () => {} });
   await vi.waitFor(() => expect(connectLibrary).toHaveBeenCalledWith(settings, true, expect.any(AbortSignal)));
+  expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({
+    title: 'Trust this library server?',
+    message: expect.stringContaining(settings.serviceAddress),
+  }));
+  expect(trustLibrarySettings).toHaveBeenCalledWith(settings);
   expect(render().text).toContain('Browse cloud files');
+});
+it('does not sign in when the exact library server is not approved', async () => {
+  const setup = `streamstudio-cloud-v1:${Buffer.from(JSON.stringify({ version: 1, ...settings })).toString('base64url')}`;
+  vi.mocked(confirmDialog).mockResolvedValue(false);
+  render().find('textarea').onChange({ target: { value: setup } });
+  render().find('form').onSubmit({ preventDefault: () => {} });
+  await vi.waitFor(() => expect(confirmDialog).toHaveBeenCalledOnce());
+  expect(trustLibrarySettings).not.toHaveBeenCalled();
+  expect(connectLibrary).not.toHaveBeenCalled();
+});
+it('reuses an already trusted library without asking again', async () => {
+  vi.mocked(isLibrarySettingsTrusted).mockReturnValue(true);
+  const setup = `streamstudio-cloud-v1:${Buffer.from(JSON.stringify({ version: 1, ...settings })).toString('base64url')}`;
+  render().find('textarea').onChange({ target: { value: setup } });
+  render().find('form').onSubmit({ preventDefault: () => {} });
+  await vi.waitFor(() => expect(connectLibrary).toHaveBeenCalled());
+  expect(confirmDialog).not.toHaveBeenCalled();
 });
 it('shows invalid setup without opening Microsoft sign-in', async () => {
   render().find('textarea').onChange({ target: { value: 'broken' } });

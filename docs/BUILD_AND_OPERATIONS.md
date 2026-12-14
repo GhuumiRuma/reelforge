@@ -70,9 +70,11 @@ because concurrent packages cannot replace the same manifest or chunk.
 `manifest.json` is published atomically, `heads/*.json` is one versioned view
 per WebView actor, and `chunks/*.bin` holds content-addressed blobs of at most
 3 MiB. Every head and chunk is integrity checked. IndexedDB stores a logical
-version per project/media/clip/folder plus deletion tombstones, so an old head
-cannot resurrect deleted work. A normal same-package update keeps access to its
-snapshot; Stable/Experimental transfers require an explicit backup restore.
+version per project/media/clip/folder plus deletion tombstones. Shared recovery
+files are additive only: missing records may be restored, but an external
+update or tombstone can never replace or delete an existing local record. A
+normal same-package update keeps access to its snapshot; Stable/Experimental
+transfers require an explicit backup restore.
 Capacitor's native byte-range API migrates the earlier
 `ReelForge-library.rfbackup` without loading the whole backup into the WebView.
 Mirror updates reuse version-matched chunks after integrity checking them once
@@ -86,7 +88,10 @@ permissions opens the installed variant's Android app-info page, where permissio
 can be managed. Android 7–10 checks legacy storage permissions
 without prompting at launch; Home offers an explicit action to enable the
 Documents recovery copy. FileProvider grants temporary access to files selected
-for native sharing; it is not publicly exported.
+for native sharing; it is not publicly exported. Release WebView debugging is
+disabled, including for Android Stable and Experimental builds. The temporary
+upgrade-E2E Experimental APK opts in explicitly so its DevTools recovery test
+can inspect the WebView; that flag is absent from publish workflows.
 
 ## Shared StreamStudio cloud library
 
@@ -96,6 +101,11 @@ paste `streamstudio-cloud-v1:` followed by base64url UTF-8 JSON with
 sign-in. Padded base64 and the earlier `Directory ID:`, `App ID:` and
 `Library address:` output are also accepted. Use the existing StreamStudio
 library and its existing owner account, not another storage account.
+Before ReelForge requests a Microsoft token for a new exact combination of
+directory, application and library address, it asks the user to verify and
+trust that server. The approved public details are kept locally with the other
+connection settings; no token is requested for unapproved setup input, and a
+kept sign-in from before a trust choice is discarded.
 
 The Android public client requests `api://{clientId}/Library.ReadWrite` and
 `offline_access` from the setup tenant. It uses the **same app registration**

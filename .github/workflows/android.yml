@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          npm run build:android:experimental
+          CAPACITOR_WEBVIEW_DEBUG=1 npm run build:android:experimental
           VERSION_CODE=100002 VERSION_NAME=1.100002-e2e ./android/gradlew -p android assembleExperimental --no-daemon
           cp android/app/build/outputs/apk/experimental/app-experimental.apk "$RUNNER_TEMP/ReelForge-candidate.apk"
 

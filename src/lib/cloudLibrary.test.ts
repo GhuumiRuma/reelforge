@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   connectLibrary, disconnectLibrary, hashLibraryBlob, listLibrary, parseLibraryGrant, parseLibrarySetup,
   readLibraryConnection, restoreLibraryConnection, uploadLibraryReel, downloadLibraryFile,
+  isLibrarySettingsTrusted, trustLibrarySettings,
   type LibraryAsset, type LibraryConnection,
 } from './cloudLibrary';
 import { microsoftStorageHeaders, restoreMicrosoftSession, signInMicrosoft, signOutMicrosoft, supportsMicrosoftStorage } from './azureIdentity';
@@ -69,6 +70,7 @@ describe('shared library setup', () => {
     expect(() => parseLibrarySetup(code(raw))).toThrow();
   });
   it('signs into the broker audience, validates access, and remembers no credentials', async () => {
+    trustLibrarySettings(settings);
     http.mockResolvedValueOnce(json({ assets: [], usedBytes: 0, limitBytes: 100 }));
     await connectLibrary(settings, true);
     expect(signInMicrosoft).toHaveBeenCalledWith({
@@ -85,12 +87,14 @@ describe('shared library setup', () => {
     expect(readLibraryConnection()).toMatchObject({ remembered: true });
   });
   it('does not pretend browser Microsoft sign-in is supported', async () => {
+    trustLibrarySettings(settings);
     vi.mocked(supportsMicrosoftStorage).mockReturnValue(false);
     await expect(connectLibrary(settings, false)).rejects.toThrow(/Android/);
     expect(signInMicrosoft).not.toHaveBeenCalled();
     expect(http).not.toHaveBeenCalled();
   });
   it('restores a kept library sign-in without the legacy Azure restorer signing it out', async () => {
+    trustLibrarySettings(settings);
     vi.mocked(restoreMicrosoftSession).mockResolvedValue({
       tenantId: settings.tenantId, clientId: settings.clientId, containerUrl: settings.serviceAddress,
       audience: 'library', kept: true,
@@ -100,9 +104,37 @@ describe('shared library setup', () => {
     expect(await restoreLibraryConnection()).toMatchObject({ ...settings, remembered: true });
     vi.mocked(restoreMicrosoftSession).mockResolvedValue(null);
   });
+  it('does not request a Microsoft token for setup details the user has not trusted', async () => {
+    await expect(connectLibrary(settings, false)).rejects.toThrow(/Review and trust/);
+    expect(signInMicrosoft).not.toHaveBeenCalled();
+    expect(http).not.toHaveBeenCalled();
+  });
+  it('does not hand a token to an untrusted fabricated connection', async () => {
+    await expect(listLibrary(connection)).rejects.toThrow(/no longer trusted/);
+    expect(microsoftStorageHeaders).not.toHaveBeenCalled();
+    expect(http).not.toHaveBeenCalled();
+  });
+  it('binds trust to the exact directory, application and service address', () => {
+    trustLibrarySettings(settings);
+    expect(isLibrarySettingsTrusted({ ...settings, serviceAddress: settings.serviceAddress.slice(0, -1) })).toBe(true);
+    expect(isLibrarySettingsTrusted({ ...settings, tenantId: '33333333-3333-4333-8333-333333333333' })).toBe(false);
+    expect(isLibrarySettingsTrusted({ ...settings, clientId: '44444444-4444-4444-8444-444444444444' })).toBe(false);
+    expect(isLibrarySettingsTrusted({ ...settings, serviceAddress: 'https://attacker.example.test/' })).toBe(false);
+  });
+  it('discards a kept token from setup details that predate the explicit trust choice', async () => {
+    vi.mocked(restoreMicrosoftSession).mockResolvedValue({
+      tenantId: settings.tenantId, clientId: settings.clientId, containerUrl: settings.serviceAddress,
+      audience: 'library', kept: true,
+    });
+    await expect(restoreLibraryConnection()).resolves.toBeNull();
+    expect(signOutMicrosoft).toHaveBeenCalledOnce();
+    expect(microsoftStorageHeaders).not.toHaveBeenCalled();
+  });
 });
 
 describe('shared catalog navigation and transfer', () => {
+  beforeEach(() => trustLibrarySettings(settings));
+
   it('groups managed and existing raw uploads in Reels, without moving or uploading anything', async () => {
     http.mockImplementation(async () => json({ assets: [
       asset, { ...asset, assetId: 'old', readOnly: true, sha256: '' },
@@ -192,6 +224,7 @@ describe('shared catalog navigation and transfer', () => {
     expect(new Headers(http.mock.calls[3][1]?.headers).get('authorization')).toBeNull();
   });
   it('clears revoked native authorization rather than restoring the same rejected connection', async () => {
+    trustLibrarySettings(settings);
     http.mockResolvedValueOnce(json({ assets: [], usedBytes: 0, limitBytes: 100 }));
     const active = await connectLibrary(settings, false);
     vi.mocked(signOutMicrosoft).mockClear();

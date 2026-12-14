@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
 import { supportsMicrosoftStorage } from '../lib/azureIdentity';
 import {
-  connectLibrary, disconnectLibrary, parseLibrarySetup, readLibraryConnection,
-  readLibrarySettings, restoreLibraryConnection, uploadLibraryReel, type LibraryConnection,
+  connectLibrary, disconnectLibrary, isLibrarySettingsTrusted, parseLibrarySetup, readLibraryConnection,
+  readLibrarySettings, restoreLibraryConnection, trustLibrarySettings, uploadLibraryReel, type LibraryConnection,
 } from '../lib/cloudLibrary';
 import { readCloudConnection } from '../lib/cloudStorage';
 import { holdWakeLock, pickFiles } from '../lib/device';
@@ -12,6 +12,7 @@ import { formatBytes } from '../lib/util';
 import { toast } from '../state/store';
 import { DirectStorageAccountSheet } from './DirectStorageAccountSheet';
 import { Progress, Sheet, Toggle } from './common';
+import { confirmDialog } from './dialog';
 
 interface Props { onClose: () => void; onBrowse?: () => void }
 const aborted = (error: unknown) => (error as { name?: string })?.name === 'AbortError';
@@ -68,6 +69,15 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
     event.preventDefault();
     void run('Opening Microsoft sign-in...', async (signal) => {
       const settings = saved && !different ? saved : quick ? await quick.resolve(setup, signal) : parseLibrarySetup(setup);
+      if (!isLibrarySettingsTrusted(settings)) {
+        const accepted = await confirmDialog({
+          title: 'Trust this library server?',
+          message: `Microsoft will give ReelForge an access token for this exact connection:\n\n${settings.serviceAddress}\nDirectory: ${settings.tenantId}\nApplication: ${settings.clientId}\n\nThat server receives the token on every library request. Continue only if these details came directly from your StreamStudio setup page.`,
+          confirm: 'Trust and sign in',
+        });
+        if (!accepted) return;
+        trustLibrarySettings(settings);
+      }
       const next = await connectLibrary(settings, remember, signal);
       if (alive.current) { setConnection(next); setSetup(''); setSaved(readLibrarySettings()); setDifferent(false); }
       toast(remember && !next.remembered ? 'Connected for this session. Android could not keep the sign-in.' : 'Shared cloud library connected', 'success');

@@ -21,8 +21,8 @@ const config: CapacitorConfig = {
     hostname: 'localhost',
   },
   android: {
-    // Lets you inspect the app from desktop Chrome (chrome://inspect) when it misbehaves.
-    webContentsDebuggingEnabled: true,
+    // The Android upgrade test opts in for its temporary APK; shipped builds never do.
+    webContentsDebuggingEnabled: process.env.CAPACITOR_WEBVIEW_DEBUG === '1',
   },
 };
 

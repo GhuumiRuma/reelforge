@@ -150,6 +150,7 @@ function mergeSnapshotRecords(manifests: LibrarySnapshotManifest[]): { records: 
     tokens.push(`${manifest.writer}:${manifest.recordsHash}`);
     for (const [key, value] of Object.entries(manifest.settings)) if (!(key in settings)) settings[key] = value;
     for (const record of manifest.records) {
+      if (record.deleted) continue;
       const current = records.get(recordKey(record));
       if (!current || compareLibraryVersions(record.version, current.version) > 0) records.set(recordKey(record), record);
     }
@@ -297,7 +298,7 @@ async function mergeSnapshotRecord(record: LibrarySnapshotRecord, options: Libra
         poster: poster?.blob ?? null,
       };
     }
-    const result = await mergeLocalLibraryRecord(local);
+    const result = await mergeLocalLibraryRecord(local, { onlyIfAbsent: true });
     return result === 'added' || result === 'updated';
   } finally {
     for (const cleanup of cleanups.reverse()) await cleanup();
@@ -714,7 +715,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     for (const record of recovery.records) {
       check(options.signal);
       const current = local.get(recordKey(record));
-      if (current && compareLibraryVersions(record.version, current.version) <= 0) continue;
+      if (current || record.deleted) continue;
       try {
         if (await mergeSnapshotRecord(record, options)) restored++;
       } catch (error) {
