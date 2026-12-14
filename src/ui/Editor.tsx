@@ -59,6 +59,7 @@ export function Editor({ id }: { id: string }) {
           autoAspect: true,
           backgroundRemoval: pending.backgroundRemoval,
           speeds: pending.speeds,
+          cloudActivityKeys: pending.cloudActivityKeys,
         }).then(() => {
           // A new project starts with its first import; Undo shouldn't take it back to empty.
           const s = useEditor.getState();

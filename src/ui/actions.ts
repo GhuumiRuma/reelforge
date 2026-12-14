@@ -21,6 +21,7 @@ import {
 import { ClipError, encodeClip, posterFrame } from '../engine/clip';
 import { hasBackgroundRemoval, readBackgroundRemoval, writeBackgroundRemoval } from '../lib/background';
 import { clipSourceRange, timeStamp, uniqueName } from '../lib/clip';
+import { recordCloudActivity } from '../lib/cloudActivity';
 import { listClips, listProjects, putClip, requestPersistence, saveProject } from '../lib/db';
 import { aspectFor, audioItem, colorItem, defaultProjectName, imageItem, newProject, textItem, videoItem } from '../lib/defaults';
 import { acquireWakeLock, primeKeyboard } from '../lib/device';
@@ -63,6 +64,8 @@ interface PendingImport {
   backgroundRemoval?: BackgroundRemoval;
   /** playback speed of each file, in order (1 where missing) */
   speeds?: number[];
+  /** Credential-free cloud identities, in picked-file order. */
+  cloudActivityKeys?: string[];
 }
 
 const pendingImports = new Map<string, PendingImport>();
@@ -71,11 +74,12 @@ const pendingImports = new Map<string, PendingImport>();
  * Hands files selected before route transition to the editor that will own the
  * newly created project. A copy of removal settings avoids later mutation.
  */
-export function setPendingImport(projectId: string, files: File[], backgroundRemoval?: BackgroundRemoval, speeds?: number[]) {
+export function setPendingImport(projectId: string, files: File[], backgroundRemoval?: BackgroundRemoval, speeds?: number[], cloudActivityKeys?: string[]) {
   pendingImports.set(projectId, {
     files,
     backgroundRemoval: backgroundRemoval ? { ...backgroundRemoval } : undefined,
     speeds: speeds ? [...speeds] : undefined,
+    cloudActivityKeys: cloudActivityKeys ? [...cloudActivityKeys] : undefined,
   });
 }
 
@@ -93,6 +97,8 @@ export interface StartProjectOptions {
   speeds?: number[];
   /** swap the current screen for the editor, so leaving it goes Home (for screens that only exist to make a project) */
   replace?: boolean;
+  /** Credential-free cloud identities, in picked-file order, recorded only after insertion. */
+  cloudActivityKeys?: string[];
 }
 
 /**
@@ -121,7 +127,7 @@ export async function startProject(files: File[], opts: StartProjectOptions = {}
     return false;
   }
   void requestPersistence();
-  setPendingImport(p.id, files, undefined, opts.speeds);
+  setPendingImport(p.id, files, undefined, opts.speeds, opts.cloudActivityKeys);
   openProject(p.id, { replace: opts.replace });
   return true;
 }
@@ -406,6 +412,8 @@ export interface InsertOptions {
    * `importAndInsert` reads it per picked file; `insertMedia` per asset.
    */
   speeds?: number[];
+  /** Credential-free cloud identities, in picked-file order. */
+  cloudActivityKeys?: string[];
 }
 
 /** Imports one creator-owned image and attaches it as persistent project branding. */
@@ -454,6 +462,7 @@ export async function importWatermark(file: File): Promise<boolean> {
 export async function importAndInsert(files: File[], target: 'main' | 'overlay', opts: InsertOptions = {}) {
   if (!files.length) return;
   const s = ed();
+  const projectId = s.project?.id;
   s.setTask({ label: files.length > 1 ? `Importing 1 of ${files.length}…` : 'Importing…', progress: 0 });
   try {
     const { assets, errors, sources } = await importFiles(files, (done, total) => {
@@ -461,13 +470,23 @@ export async function importAndInsert(files: File[], target: 'main' | 'overlay',
     });
     if (errors.length === 1) toast(`Couldn't import ${errors[0]}`, 'error');
     else if (errors.length > 1) toast(`${errors.length} files couldn't be imported`, 'error');
-    if (!ed().project) return;
+    if (!projectId || ed().project?.id !== projectId) return;
     const visual = assets.filter((a) => a.kind !== 'audio');
     const audio = assets.filter((a) => a.kind === 'audio');
     // A skipped file shifts the assets, so each keeps the speed of the file it came from.
     const speeds = opts.speeds && visual.map((a) => opts.speeds![sources[assets.indexOf(a)]] ?? 1);
     if (visual.length) insertMedia(visual, target, { ...opts, speeds });
     for (const a of audio) addAudio(a, 'music');
+    for (const source of sources) {
+      const key = opts.cloudActivityKeys?.[source];
+      if (!key) continue;
+      try {
+        recordCloudActivity(key, 'projectCreatedAt');
+      } catch (error) {
+        console.error('Could not save local cloud activity', error);
+        toast('The action succeeded, but its history could not be saved on this device.', 'error');
+      }
+    }
     if (assets.some((a) => a.kind === 'video' && !a.canDecodeVideo)) {
       toast('Some video uses a format this device may not export. If saving fails, convert it to H.264 MP4.', 'error');
     }

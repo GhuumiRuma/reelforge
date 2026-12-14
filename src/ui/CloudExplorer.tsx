@@ -152,7 +152,10 @@ export function CloudExplorer() {
     const saved: Record<string, CloudActivity> = {};
     try {
       if (conn) for (const entry of entries) {
-        if (entry.kind === 'file') saved[entry.path] = readCloudActivity(cloudActivityKey(conn, entry));
+        if (entry.kind === 'file') {
+          const key = cloudActivityKey(conn, entry);
+          saved[key] = readCloudActivity(key);
+        }
       }
     } catch (error) {
       console.error('Could not read local cloud activity', error);
@@ -317,8 +320,9 @@ export function CloudExplorer() {
 
   const remember = (connection: CloudConnection, file: CloudFile, action: keyof CloudActivity) => {
     try {
-      const saved = recordCloudActivity(cloudActivityKey(connection, file), action);
-      if (mounted.current) setActivity((current) => ({ ...current, [file.path]: saved }));
+      const key = cloudActivityKey(connection, file);
+      const saved = recordCloudActivity(key, action);
+      if (mounted.current) setActivity((current) => ({ ...current, [key]: saved }));
     } catch (error) {
       console.error('Could not save local cloud activity', error);
       toast('The action succeeded, but its history could not be saved on this device.', 'error');
@@ -372,12 +376,9 @@ export function CloudExplorer() {
       setDetail(null);
       setConnecting(false);
       await afterClosing();
-      if (await startProject(fetched, { replace: true })) {
-        const missingPaths = new Set(missing.map((file) => file.path));
-        for (const file of usable) {
-          if (!missingPaths.has(file.path)) remember(conn, file, 'projectCreatedAt');
-        }
-      } else if (mounted.current) setLeaving(false);
+      const missingPaths = new Set(missing.map((file) => file.path));
+      const cloudActivityKeys = usable.filter((file) => !missingPaths.has(file.path)).map((file) => cloudActivityKey(conn, file));
+      if (!(await startProject(fetched, { replace: true, cloudActivityKeys })) && mounted.current) setLeaving(false);
     } catch (error) {
       toast(stopText(error, latest.current, 'Fetching'), isAbort(error) ? 'info' : 'error');
     } finally {
@@ -512,7 +513,7 @@ export function CloudExplorer() {
         selected={entry.kind === 'file' && selected.has(entry.path)}
         anySelected={summary.count > 0}
         note={scope === 'all' && entry.kind === 'file' ? relativeFolder(entry.path, prefix) : ''}
-        activity={activity[entry.path]}
+        activity={entry.kind === 'file' ? activity[cloudActivityKey(conn, entry)] : undefined}
         onFolder={go}
         onFile={openFile}
         onToggle={toggle}
