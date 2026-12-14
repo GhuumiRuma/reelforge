@@ -294,8 +294,11 @@ stopped manifest rename is recovered from `.previous` or a complete initial
 
 Each project, folder, media record and clip has a logical `(clock, actor)`
 version. Deletions have tombstones, including media collected after project
-deletion. The mirror reads every actor head in its package directory and applies
-only versions newer than the local record. Stable and Experimental intentionally
+deletion. The mirror reads every actor head in its package directory, ignores
+tombstones for restore, and adds only records whose key is absent locally. A
+shared recovery file can therefore never update or delete an existing local
+record, even when its hash is recomputed and its logical version is newer.
+Stable and Experimental intentionally
 do not read each other's current package directory: Android 11+ scoped
 `Directory.Documents` does not guarantee that access. Transfer between those
 apps uses an explicit backup. The earlier package-shared manifest and single-file

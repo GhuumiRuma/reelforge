@@ -130,7 +130,7 @@ vi.mock('./build', () => ({ BUILD_ID: 'test' }));
 
 import { createLibraryManifest, LIBRARY_CHANGED_EVENT, sha256Hex } from './librarySnapshot';
 import { startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
-import { NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from './native';
+import { NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from './native';
 
 describe('the chunked native recovery mirror', () => {
   const values = new Map<string, string>();
@@ -397,7 +397,7 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.writes).toEqual([]);
   });
 
-  it('merges a newer tombstone without resurrecting an older local project', async () => {
+  it('never lets a recovery tombstone delete an existing local project', async () => {
     fake.local = [
       {
         kind: 'project',
@@ -428,8 +428,48 @@ describe('the chunked native recovery mirror', () => {
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
 
     await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true });
-    expect(fake.merged).toMatchObject([{ kind: 'project', id: 'p1', deleted: true }]);
-    expect(fake.local[0]).toMatchObject({ kind: 'project', id: 'p1', deleted: true });
+    expect(fake.merged).toEqual([]);
+    expect(fake.local[0]).toMatchObject({ kind: 'project', id: 'p1', deleted: false, value: { name: 'Old' } });
+  });
+
+  it('never lets a recovery record replace an existing local project', async () => {
+    const local: Extract<LocalLibraryRecord, { kind: 'project'; deleted: false }> = {
+      kind: 'project',
+      id: 'p1',
+      deleted: false,
+      version: { clock: 10, actor: 'stable-install' },
+      value: {
+        id: 'p1',
+        name: 'Local',
+        createdAt: 1,
+        updatedAt: 1,
+        version: 1,
+        aspect: '9:16',
+        fps: 30,
+        background: { mode: 'blur', color: '#000000', blur: 0.6 },
+        main: [],
+        overlays: [],
+        texts: [],
+        audios: [],
+      },
+    };
+    fake.local = [local];
+    const manifest = await createLibraryManifest(
+      [{
+        kind: 'project',
+        id: local.id,
+        deleted: false,
+        version: { clock: 20, actor: 'other-install' },
+        value: { ...local.value, name: 'Tampered' },
+      }],
+      {},
+      { build: 'other', writer: 'other-install' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true });
+    expect(fake.merged).toEqual([]);
+    expect(fake.local[0]).toMatchObject({ deleted: false, value: { name: 'Local' } });
   });
 
   it('replaces an existing snapshot after the last records are deleted', async () => {
@@ -536,6 +576,40 @@ describe('the chunked native recovery mirror', () => {
     await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
     expect(fake.merged).toHaveLength(1);
     expect(fake.merged[0]).toMatchObject({ kind: 'project', id: 'p1', version: { clock: 20 }, deleted: false, value: { name: 'New' } });
+  });
+
+  it('does not restore an old live record when a newer head contains its tombstone', async () => {
+    const project = {
+      id: 'deleted-project',
+      name: 'Deleted project',
+      createdAt: 1,
+      updatedAt: 1,
+      version: 1,
+      aspect: '9:16',
+      fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 },
+      main: [],
+      overlays: [],
+      texts: [],
+      audios: [],
+    } as Project;
+    const liveHead = await createLibraryManifest(
+      [{ kind: 'project', id: project.id, deleted: false, version: { clock: 10, actor: 'old-install' }, value: project }],
+      {},
+      { build: 'old', writer: 'old-install' },
+    );
+    const deletedHead = await createLibraryManifest(
+      [{ kind: 'project', id: project.id, deleted: true, version: { clock: 20, actor: 'new-install' } }],
+      {},
+      { build: 'new', writer: 'new-install' },
+    );
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/old.json`, JSON.stringify(liveHead));
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/new.json`, JSON.stringify(deletedHead));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true, records: 0 });
+    expect(fake.merged).toEqual([]);
+    expect(fake.local).toEqual([]);
+    expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records).toEqual([]);
   });
 
   it('streams and verifies a media record before adding it to IndexedDB', async () => {

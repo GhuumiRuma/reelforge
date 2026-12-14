@@ -428,9 +428,13 @@ export async function listLocalLibraryRecords(): Promise<LocalLibraryRecord[]> {
 
 /**
  * Applies one recovery record only when its logical version is newer than the active IndexedDB record/tombstone.
+ * `onlyIfAbsent` makes the existence check and insert atomic for untrusted recovery snapshots.
  * The value write and imported version are one transaction, so a crash cannot replay an old body with a new head.
  */
-export async function mergeLocalLibraryRecord(record: LocalLibraryRecord): Promise<'added' | 'updated' | 'deleted' | 'kept'> {
+export async function mergeLocalLibraryRecord(
+  record: LocalLibraryRecord,
+  options: { onlyIfAbsent?: boolean } = {},
+): Promise<'added' | 'updated' | 'deleted' | 'kept'> {
   const d = await db();
   const tx = d.transaction(['projects', 'media', 'thumbs', 'peaks', 'clips', 'folders', 'libraryChanges'], 'readwrite');
   const key = libraryRecordKey(record.kind, record.id);
@@ -451,7 +455,7 @@ export async function mergeLocalLibraryRecord(record: LocalLibraryRecord): Promi
       break;
   }
   const priorVersion = priorChange?.version ?? (existing ? legacyVersionOf(record.kind, existing) : null);
-  if (priorVersion && compareLibraryVersions(record.version, priorVersion) <= 0) {
+  if ((options.onlyIfAbsent && (record.deleted || priorVersion)) || (priorVersion && compareLibraryVersions(record.version, priorVersion) <= 0)) {
     await tx.done;
     return 'kept';
   }

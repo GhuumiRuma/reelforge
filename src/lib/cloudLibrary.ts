@@ -12,6 +12,7 @@ import { mimeFor } from './cloudBrowse';
 import { isNativeApp } from './util';
 
 export const LIBRARY_SETTINGS_KEY = 'rf-shared-library';
+const LIBRARY_TRUST_KEY = 'rf-shared-library-trust-v1';
 const PREFIX = 'streamstudio-cloud-v1:';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH_CHUNK = 3 * 1024 * 1024;
@@ -71,6 +72,30 @@ export function validateSettings(raw: LibrarySettings): LibrarySettings {
   return { tenantId, clientId, serviceAddress: url.toString() };
 }
 
+export function isLibrarySettingsTrusted(raw: LibrarySettings): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    const checked = validateSettings(raw);
+    const trusted = validateSettings(JSON.parse(localStorage.getItem(LIBRARY_TRUST_KEY) ?? 'null'));
+    return trusted.tenantId === checked.tenantId
+      && trusted.clientId === checked.clientId
+      && trusted.serviceAddress === checked.serviceAddress;
+  } catch {
+    return false;
+  }
+}
+
+/** Records the exact configuration the user approved before it may receive a Microsoft bearer token. */
+export function trustLibrarySettings(raw: LibrarySettings): LibrarySettings {
+  const checked = validateSettings(raw);
+  try {
+    localStorage.setItem(LIBRARY_TRUST_KEY, JSON.stringify(checked));
+  } catch (error) {
+    throw new CloudStorageError('The browser blocked saving this library trust choice. Allow site storage and try again.', { cause: error });
+  }
+  return checked;
+}
+
 export function parseLibrarySetup(text: string): LibrarySettings {
   if (!text.trim() || text.length > 8192) throw new CloudStorageError('Paste the whole StreamStudio cloud library setup code (up to 8192 characters).');
   const start = text.indexOf(PREFIX);
@@ -113,8 +138,13 @@ export function restoreLibraryConnection(): Promise<LibraryConnection | null> {
     try {
       const session = await restoreMicrosoftSession();
       if (session?.audience === 'library' && generation === started) {
+        const settings = validateSettings({ ...session, serviceAddress: session.containerUrl });
+        if (!isLibrarySettingsTrusted(settings)) {
+          await signOutMicrosoft();
+          return null;
+        }
         current = {
-          ...validateSettings({ ...session, serviceAddress: session.containerUrl }),
+          ...settings,
           provider: 'streamstudio-library', remembered: session.kept,
         };
         notifyCloudConnectionChanged();
@@ -127,6 +157,9 @@ export function restoreLibraryConnection(): Promise<LibraryConnection | null> {
 
 export async function connectLibrary(settings: LibrarySettings, staySignedIn: boolean, signal?: AbortSignal): Promise<LibraryConnection> {
   const checked = validateSettings(settings);
+  if (!isLibrarySettingsTrusted(checked)) {
+    throw new CloudStorageError('Review and trust this exact library server before signing in with Microsoft.');
+  }
   if (!supportsMicrosoftStorage()) throw new CloudStorageError('Shared library Microsoft sign-in is available in the Android app. Direct Azure SAS connections still work in this browser.');
   generation++;
   current = null;
@@ -161,8 +194,16 @@ export async function disconnectLibrary(): Promise<void> {
 
 async function broker<T>(connection: LibraryConnection, path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   stop(signal);
+  const checked = validateSettings(connection);
+  if (!isLibrarySettingsTrusted(checked)) {
+    if (current === connection) {
+      current = null;
+      notifyCloudConnectionChanged();
+    }
+    throw new CloudStorageError('This library server is no longer trusted. Reconnect and review its exact address before signing in.');
+  }
   let headers: Record<string, string>;
-  try { headers = await microsoftStorageHeaders(identitySettings(connection)); }
+  try { headers = await microsoftStorageHeaders(identitySettings(checked)); }
   catch (error) {
     const signedOut = (error as { code?: string })?.code === 'SIGNED_OUT';
     if (signedOut && current === connection) { current = null; notifyCloudConnectionChanged(); }
@@ -177,7 +218,7 @@ async function broker<T>(connection: LibraryConnection, path: string, method: st
   };
   let response: Response;
   try {
-    const url = new URL(path, connection.serviceAddress);
+    const url = new URL(path, checked.serviceAddress);
     response = isNativeApp() ? await (await import('./native')).nativeFetch(url, init) : await fetch(url, init);
   } catch (error) {
     stop(signal);
