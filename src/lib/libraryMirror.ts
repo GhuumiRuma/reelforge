@@ -150,7 +150,6 @@ function mergeSnapshotRecords(manifests: LibrarySnapshotManifest[]): { records: 
     tokens.push(`${manifest.writer}:${manifest.recordsHash}`);
     for (const [key, value] of Object.entries(manifest.settings)) if (!(key in settings)) settings[key] = value;
     for (const record of manifest.records) {
-      if (record.deleted) continue;
       const current = records.get(recordKey(record));
       if (!current || compareLibraryVersions(record.version, current.version) > 0) records.set(recordKey(record), record);
     }
