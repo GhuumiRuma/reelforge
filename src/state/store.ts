@@ -30,6 +30,7 @@ export type SheetId =
   | 'volume'
   | 'animation'
   | 'filters'
+  | 'makeup'
   | 'adjust'
   | 'crop'
   | 'motion'

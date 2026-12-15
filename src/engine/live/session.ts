@@ -19,6 +19,7 @@ import { getEffect } from './effects';
 import { LiveError, unsupportedReason } from './errors';
 import type { LiveEnvironment } from './errors';
 import { PaintedCache } from './painted';
+import { MakeupFrames } from '../magicMirror';
 import { buildLiveFrame, frameToSource } from './scene';
 import type { LiveAssets, LiveBackdrop, LiveQuad, LiveTex } from './scene';
 import { initialLiveState } from './state';
@@ -160,6 +161,10 @@ export class LiveSession {
   private comp: Compositor;
   private texts = new TextCache();
   private painted = new PaintedCache();
+  private makeup = new MakeupFrames((error) => {
+    console.error('MagicMirror camera render failed', error);
+    this.cb.onNotice('MagicMirror could not render on this camera.');
+  });
   private textItems = new Map<string, { key: string; item: TextItem }>();
   private state: LiveState = initialLiveState();
   private quads: readonly LiveQuad[] = [];
@@ -805,9 +810,10 @@ export class LiveSession {
     const state = this.state;
     const video = this.video;
     const live = video && video.readyState >= 2 && video.videoWidth > 0 ? video : null;
+    const cameraFrame = live && this.makeup.apply(CAMERA_KEY, { source: live, version: ++this.camVersion }, state.makeup, live.currentTime);
     const matte = this.matte;
     const assets: LiveAssets = {
-      camera: live ? { ref: { key: CAMERA_KEY, source: live, version: ++this.camVersion }, w: live.videoWidth, h: live.videoHeight } : null,
+      camera: live && cameraFrame ? { ref: { key: CAMERA_KEY, ...cameraFrame }, w: live.videoWidth, h: live.videoHeight } : null,
       matte: state.green.mode === 'subject' && matte ? { key: MATTE_KEY, source: matte.source, version: matte.version } : null,
       look: getEffect('look', state.look)?.params,
       backdrop: this.backdropFor(state, t),
@@ -817,6 +823,7 @@ export class LiveSession {
     const { spec, quads } = buildLiveFrame(state, assets, OUTPUT_W, OUTPUT_H);
     this.comp.render(spec);
     this.painted.sweep();
+    this.makeup.sweep();
     this.texts.sweep();
     this.publish(quads);
   }

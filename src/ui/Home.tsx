@@ -3,13 +3,13 @@
  * app-install/backup notices, while route changes and pending-import handoff move
  * selected work into the editor or clip studio.
  */
-import { Clapperboard, Cloud, Copy, EllipsisVertical, Film, FolderInput, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Trash, TriangleAlert, Video, X } from 'lucide-react';
+import { Clapperboard, Cloud, Copy, EllipsisVertical, Film, FolderInput, Pencil, Plus, RefreshCw, Scissors, ShieldCheck, Smartphone, Sparkles, Trash, TriangleAlert, Video, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
 import type { ClipFolder, LibraryAssetKind, Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
 import { deleteProject, listFolders, listProjects, saveProject, storageInfo } from '../lib/db';
-import { canEncodeVideo, pickFiles } from '../lib/device';
+import { canEncodeVideo } from '../lib/device';
 import { hasHostNetwork } from '../lib/hostNetwork';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../lib/libraryMirror';
 import type { LibrarySyncProgress } from '../lib/libraryMirror';
@@ -21,7 +21,6 @@ import { openCamera, openCloud, openProject, openStudio } from '../lib/route';
 import { ago, formatBytes, formatDuration, isAndroid, isIOS, isNativeApp, isStandalone, uid } from '../lib/util';
 import { useApp } from '../state/app';
 import { toast } from '../state/store';
-import { startProject } from './actions';
 import { BackupSheet } from './BackupSheet';
 import { BackgroundDownloadNotice } from './BackgroundDownloadNotice';
 import { ClipsLibrary } from './Clips';
@@ -29,6 +28,8 @@ import { Progress, Segmented } from './common';
 import { confirmDialog, menuDialog, promptDialog } from './dialog';
 import { chooseLibraryFolder, createLibraryFolder, FolderOverview, manageLibraryFolder } from './folders';
 import { SettingsButton } from './SettingsButton';
+import { NewProjectSheet } from './NewProjectSheet';
+import { MagicMirrorSheet } from './MagicMirror';
 
 const INSTALL_HINT_KEY = 'rf-install-hint';
 const TAB_KEY = 'rf-home-tab';
@@ -52,8 +53,7 @@ function initialTab(): Tab {
 
 /**
  * Loads projects/storage notices and switches between project and clip-library
- * views. New-project creation stays synchronous through the file picker, then the
- * resulting files are consumed by Editor after the hash route changes.
+ * views. New projects can combine library and device assets.
  */
 export function Home() {
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -62,6 +62,8 @@ export function Home() {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [projectFolder, setProjectFolder] = useState('all');
   const [backupOpen, setBackupOpen] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [makeupOpen, setMakeupOpen] = useState(false);
   const [remind, setRemind] = useState(false);
   const [recovery, setRecovery] = useState<LibrarySyncProgress | null>(null);
   const [recoveryPermission, setRecoveryPermission] = useState(false);
@@ -192,17 +194,6 @@ export function Home() {
     setRemind(false);
   };
 
-  /**
-   * Opens the picker inside the tap, then creates an empty saved project and stores the
-   * chosen files for Editor's one-time import rather than importing on Home.
-   */
-  const startNew = () => {
-    // The picker has to open synchronously inside the tap.
-    void pickFiles('video/*,image/*').then((files) => {
-      if (files.length) void startProject(files);
-    });
-  };
-
   const addProjectFolder = async () => {
     try {
       const created = await createLibraryFolder(folders);
@@ -304,11 +295,11 @@ export function Home() {
       )}
 
       <div className="home-actions">
-        <button className="new-project" onClick={startNew}>
+        <button className="new-project" onClick={() => setNewProjectOpen(true)}>
           <Plus size={28} aria-hidden />
           <span>
             <b>New project</b>
-            <small>Pick videos and photos</small>
+            <small>From your library or device</small>
           </span>
         </button>
         <button className="new-project alt" onClick={openStudio}>
@@ -325,7 +316,16 @@ export function Home() {
             <small>Browse and download from your storage</small>
           </span>
         </button>
+        <button className="new-project alt wide" onClick={() => setMakeupOpen(true)}>
+          <Sparkles size={26} aria-hidden />
+          <span>
+            <b>MagicMirror</b>
+            <small>Save makeup looks for recording and editing</small>
+          </span>
+        </button>
       </div>
+      {newProjectOpen && <NewProjectSheet onClose={() => setNewProjectOpen(false)} />}
+      {makeupOpen && <MagicMirrorSheet onClose={() => setMakeupOpen(false)} />}
 
       <div className="home-tabs">
         <Segmented

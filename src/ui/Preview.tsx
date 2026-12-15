@@ -169,6 +169,7 @@ export function Preview({ focus }: { focus: boolean }) {
       },
       onRender: drawSel,
       onBackgroundError: (message) => useEditor.getState().toast(message, 'error'),
+      onMakeupError: (message) => useEditor.getState().toast(message, 'error'),
     });
     engineRef.current = eng;
     setEngine(eng);

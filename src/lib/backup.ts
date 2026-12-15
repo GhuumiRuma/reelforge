@@ -29,6 +29,7 @@ import {
 } from '../types';
 import { isBackgroundRemoval } from './background';
 import { projectMediaIds, type ClipRecord } from './db';
+import { isMakeup, MAKEUP_PRESETS_KEY } from './magicMirror';
 
 /** File suffix recognized as ReelForge's portable backup container. */
 export const BACKUP_EXTENSION = '.rfbackup';
@@ -36,7 +37,7 @@ export const BACKUP_EXTENSION = '.rfbackup';
 export const BACKUP_MIME = 'application/octet-stream';
 
 /** Preferences kept in localStorage that are worth carrying over to another install. */
-export const SETTING_KEYS = ['rf-theme', 'rf-look', 'rf-text-style', 'rf-studio', 'rf-export', 'rf-captions'] as const;
+export const SETTING_KEYS = ['rf-theme', 'rf-look', 'rf-text-style', 'rf-studio', 'rf-export', 'rf-captions', MAKEUP_PRESETS_KEY] as const;
 
 const MAGIC = new TextEncoder().encode('RFBACKUP');
 const FORMAT = 1;
@@ -424,6 +425,7 @@ function isItem(v: unknown): boolean {
   if (!isObj(v) || !isId(v.id) || !isStr(v.type) || !ITEM_TYPES.includes(v.type)) return false;
   if (!isNum(v.start) || !isNum(v.duration)) return false;
   if (v.backgroundRemoval !== undefined && !isBackgroundRemoval(v.backgroundRemoval)) return false;
+  if (v.makeup !== undefined && ((v.type !== 'video' && v.type !== 'image') || !isMakeup(v.makeup))) return false;
   return !USES_MEDIA.includes(v.type) || isId(v.mediaId);
 }
 

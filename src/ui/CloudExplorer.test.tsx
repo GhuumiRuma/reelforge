@@ -6,6 +6,7 @@ import { listCloudFiles, type CloudConnection } from '../lib/cloudAccess';
 import type { CloudFile } from '../lib/cloudStorage';
 import { downloadToDevice, fetchAsFiles, type DeviceDownload } from '../lib/cloudTransfer';
 import { startProject } from './actions';
+import { openStudioSource } from '../lib/route';
 import { CloudExplorer } from './CloudExplorer';
 import { StorageAccountSheet } from './StorageAccountSheet';
 
@@ -53,6 +54,7 @@ vi.mock('../lib/cloudTransfer', () => ({
 vi.mock('../lib/haptics', () => ({ haptic: vi.fn() }));
 vi.mock('../state/store', () => ({ toast: vi.fn() }));
 vi.mock('./actions', () => ({ startProject: vi.fn(async () => true) }));
+vi.mock('../lib/route', () => ({ goHome: vi.fn(), openStudioSource: vi.fn() }));
 vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null }));
 vi.mock('./CloudFileSheet', () => ({ CloudFileSheet: () => null }));
 vi.mock('./StorageAccountSheet', () => ({ StorageAccountSheet: () => null }));
@@ -157,5 +159,22 @@ it('hands only fetched file identities to the editor without marking project cre
   expect(startProject).toHaveBeenCalledWith(fetched, {
     replace: true, cloudActivityKeys: [cloudActivityKey(source, file)],
   });
+  expect(readCloudActivity(cloudActivityKey(source, file))).toEqual({});
+});
+
+it('opens a cloud file for extraction without starting a project or recording a download', async () => {
+  vi.mocked(startProject).mockClear();
+  vi.mocked(downloadToDevice).mockClear();
+  const fetched = [new File(['video'], file.name, { type: 'video/mp4' })];
+  vi.mocked(fetchAsFiles).mockResolvedValue({ files: fetched, missing: [] });
+  render();
+  await settle();
+  row().onToggle!(file.path);
+  render();
+  find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Extract clip')).onClick!();
+  await settle();
+  expect(openStudioSource).toHaveBeenCalledWith(fetched[0]);
+  expect(startProject).not.toHaveBeenCalled();
+  expect(downloadToDevice).not.toHaveBeenCalled();
   expect(readCloudActivity(cloudActivityKey(source, file))).toEqual({});
 });

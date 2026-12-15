@@ -4246,6 +4246,7 @@ html[data-kb] .cam-bottom {
 
 .cam-tabs {
   display: flex;
+  overflow-x: auto;
   gap: 2px;
   padding: 4px;
   border-radius: calc(16px * var(--rs));
@@ -4260,7 +4261,7 @@ html[data-kb] .cam-bottom {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 0;
+  min-width: min-content;
   min-height: 52px;
   padding: 4px 2px;
   border-radius: calc(12px * var(--rs));
@@ -4274,6 +4275,29 @@ html[data-kb] .cam-bottom {
 
 .cam-tab svg {
   flex: none;
+}
+
+.makeup-controls {
+  display: grid;
+  gap: 12px;
+}
+
+.makeup-feature {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.makeup-feature input[type='color'] {
+  inline-size: 40px;
+  block-size: 36px;
+}
+
+.makeup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .cam-tab:active:not([aria-expanded='true']) {

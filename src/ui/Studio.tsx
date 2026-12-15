@@ -64,7 +64,7 @@ import { hasHostNetwork } from '../lib/hostNetwork';
 import { probe } from '../lib/media';
 import { anyFetch, nativeNet } from '../lib/native';
 import { downloadSocial, parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
-import { goHome } from '../lib/route';
+import { goHome, takeStudioSource } from '../lib/route';
 import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/util';
 import { canUseYouTubeApi, downloadYouTube, downloadYouTubeSection, type DownloadedSection, prepareYouTubeDownload, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
 import { toast } from '../state/store';
@@ -104,6 +104,7 @@ type Source =
       quality?: number;
       /** the TikTok or Instagram post it came from */
       sourceUrl?: string;
+      temporary?: boolean;
       /** seconds of the original video that this file's zero corresponds to, for a section download */
       origin?: number;
     };
@@ -238,11 +239,12 @@ export function Studio() {
   const openFile = async (
     blob: Blob,
     title: string,
-    { recorded, keepTimes, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean } } = {},
+    { recorded, keepTimes, signal, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean }; signal?: AbortSignal; temporary?: boolean } = {},
   ) => {
     try {
       const type = fileMime(blob.type, title);
       const asset = await probe(blob, title, type);
+      if (signal?.aborted) return false;
       const imageKind = asset.kind === 'image' ? (/\.gif$/i.test(title) || type === 'image/gif' ? 'gif' : 'image') : undefined;
       setSource({
         type: 'file',
@@ -274,11 +276,23 @@ export function Studio() {
       }
       return true;
     } catch (e) {
+      if (signal?.aborted) return false;
       console.error(e);
       setError('This file couldn’t be opened. Try a video, sound, image or GIF file supported by this phone.');
       return false;
     }
   };
+
+  useEffect(() => {
+    const file = takeStudioSource();
+    if (!file) return;
+    const ctl = new AbortController();
+    setBusy({ label: 'Opening cloud file', progress: null, ctl });
+    void openFile(file, file.name, { signal: ctl.signal, temporary: true }).then(() => {
+      setBusy((current) => (current?.ctl === ctl ? null : current));
+    });
+    return () => ctl.abort();
+  }, []);
 
   /** Opens a local video/audio picker synchronously from the user gesture. */
   const fromDevice = () => {
@@ -962,6 +976,8 @@ export function Studio() {
                     .join(' · ')}
             </small>
           </div>
+
+          {source.type === 'file' && source.temporary && <p className="note">Temporary cloud source. Only extracts you save are kept.</p>}
 
           {!staticImage && (
             <>

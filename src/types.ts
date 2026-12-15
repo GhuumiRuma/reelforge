@@ -7,6 +7,8 @@
  * makes the persisted schema explicit without embedding migrations into media or
  * track item references.
  */
+import type { Makeup } from './lib/magicMirror';
+
 export type Aspect = '9:16' | '16:9' | '1:1' | '4:5' | '3:4' | '4:3' | '21:9';
 
 export const ASPECTS: { id: Aspect; hint: string; w: number; h: number }[] = [
@@ -215,6 +217,7 @@ interface ItemCommon {
 export interface VideoItem extends ItemCommon, Visual, AudioProps {
   type: 'video';
   mediaId: string;
+  makeup?: Makeup;
   /** source in-point in seconds */
   in: number;
   speed: number;
@@ -225,6 +228,7 @@ export interface VideoItem extends ItemCommon, Visual, AudioProps {
 export interface ImageItem extends ItemCommon, Visual {
   type: 'image';
   mediaId: string;
+  makeup?: Makeup;
   transition?: Transition;
 }
 

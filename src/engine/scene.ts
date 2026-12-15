@@ -10,6 +10,7 @@ import { readBackgroundRemoval } from '../lib/background';
 import { activeMain, itemEnd, sampleKeyframes, sourceTime } from '../lib/layout';
 import { computeFx } from '../lib/filters';
 import { isFontReady, renderTextCanvas, textCharCount } from '../lib/text';
+import type { MakeupFrames } from './magicMirror';
 import { backOut, clamp, easeInOut, easeOut, hexToRgb, lerp } from '../lib/util';
 import type { DrawLayer, FrameSpec, Page, TexRef } from './gl';
 
@@ -41,6 +42,9 @@ export interface SceneContext {
   asset(id: string): MediaAsset | undefined;
   provider: FrameProvider;
   texts: TextCache;
+  makeup?: MakeupFrames;
+  /** Source time is used only to throttle tracking during live playback. */
+  playing?: boolean;
   seed: number;
 }
 
@@ -345,10 +349,11 @@ interface ItemTexture {
 function itemTexture(item: MainItem | OverlayItem, t: number, ctx: SceneContext): ItemTexture | null | undefined {
   if (item.type === 'color') return null;
   if (item.type === 'image') {
-    const frame = ctx.provider.image(item);
+    const raw = ctx.provider.image(item);
+    const frame = raw && (ctx.makeup?.apply(item.id, raw, item.makeup) ?? raw);
     return frame
       ? {
-          ref: { key: 'img:' + item.mediaId, source: frame.source, version: frame.version, mip: true },
+          ref: { key: frame.source === raw?.source ? 'img:' + item.mediaId : 'makeup:' + item.id, source: frame.source, version: frame.version, mip: true },
           matte: frame.matte
             ? { key: 'matte:img:' + item.mediaId, source: frame.matte.source, version: frame.matte.version }
             : null,
@@ -358,7 +363,8 @@ function itemTexture(item: MainItem | OverlayItem, t: number, ctx: SceneContext)
   const a = ctx.asset(item.mediaId);
   let st = sourceTime(item, t);
   if (a) st = clamp(st, 0, Math.max(0, a.duration - 0.001));
-  const f = ctx.provider.video(item, st);
+  const raw = ctx.provider.video(item, st);
+  const f = raw && (ctx.makeup?.apply(item.id, raw, item.makeup, ctx.playing ? st : undefined) ?? raw);
   return f
     ? {
         ref: { key: 'vid:' + item.id, source: f.source, version: f.version },
@@ -604,6 +610,7 @@ export function buildFrame(p: Project, t: number, ctx: SceneContext): { spec: Fr
   const watermark = watermarkLayer(p, ctx);
   if (watermark) layers.push(watermark);
   ctx.texts.sweep();
+  ctx.makeup?.sweep();
   const clear = p.background.mode === 'color' ? hexToRgb(p.background.color) : ([0, 0, 0] as [number, number, number]);
   return {
     spec: { width: ctx.W, height: ctx.H, clear, pages, transition, layers, seed: ctx.seed },

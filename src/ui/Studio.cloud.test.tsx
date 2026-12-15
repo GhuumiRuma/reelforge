@@ -1,0 +1,93 @@
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { probe } from '../lib/media';
+import { anyFetch } from '../lib/native';
+import { Studio } from './Studio';
+
+const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[] }));
+vi.mock('react', async (original) => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: unknown) => {
+    const index = harness.cursor++;
+    if (!(index in harness.slots)) harness.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [harness.slots[index], (value: unknown) => {
+      harness.slots[index] = typeof value === 'function' ? value(harness.slots[index]) : value;
+    }];
+  },
+  useRef: (current: unknown) => {
+    const index = harness.cursor++;
+    return harness.slots[index] ??= { current };
+  },
+  useEffect: (effect: () => void, deps: unknown[]) => {
+    const index = harness.cursor++;
+    const previous = harness.slots[index] as unknown[] | undefined;
+    if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) {
+      harness.slots[index] = deps;
+      harness.effects.push(effect);
+    }
+  },
+}));
+vi.mock('../lib/media', async (original) => ({ ...await original<typeof import('../lib/media')>(), probe: vi.fn() }));
+vi.mock('../lib/native', async (original) => ({ ...await original<typeof import('../lib/native')>(), anyFetch: vi.fn() }));
+vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
+vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: () => new File(['video'], 'cloud.mp4') }));
+vi.mock('../lib/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
+vi.mock('../lib/hostNetwork', () => ({ hasHostNetwork: () => false }));
+vi.mock('../lib/youtube', async (original) => ({ ...await original<typeof import('../lib/youtube')>(), canUseYouTubeApi: () => false }));
+vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null }));
+
+interface Props {
+  children?: ReactNode;
+  'aria-label'?: string;
+  disabled?: boolean;
+  onClick?: () => void;
+  onChange?: (event: { target: { value: string } }) => void;
+  onSubmit?: (event: { preventDefault: () => void }) => void;
+}
+let nodes: ReactElement<Props>[];
+function render() {
+  harness.cursor = 0;
+  nodes = [];
+  const visit = (node: ReactNode) => Children.forEach(node, (child) => {
+    if (isValidElement<Props>(child)) { nodes.push(child); visit(child.props.children); }
+  });
+  visit(Studio());
+  for (const effect of harness.effects.splice(0)) effect();
+}
+function find(predicate: (node: ReactElement<Props>) => boolean) {
+  const node = nodes.find(predicate);
+  if (!node) throw new Error('Missing Studio element');
+  return node.props;
+}
+const recordButton = () => find((node) => node.props['aria-label'] === 'Record video snippet');
+const cancel = () => find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Cancel')).onClick!();
+
+beforeEach(() => {
+  harness.slots = [];
+  harness.effects = [];
+  vi.clearAllMocks();
+  vi.stubGlobal('document', { activeElement: null });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([false, true])('clears only the completed cloud probe after cancellation (new task: %s)', async (newTask) => {
+  let rejectProbe!: (error: Error) => void;
+  vi.mocked(probe).mockReturnValueOnce(new Promise((_resolve, reject) => { rejectProbe = reject; }));
+  vi.mocked(anyFetch).mockReturnValueOnce(new Promise(() => {}));
+  render();
+  render();
+  expect(recordButton().disabled).toBe(true);
+  cancel();
+  if (newTask) {
+    find((node) => node.type === 'input').onChange!({ target: { value: 'https://example.com/video.mp4' } });
+    render();
+    find((node) => node.type === 'form').onSubmit!({ preventDefault: () => {} });
+    render();
+  }
+  rejectProbe(new Error('Probe cancelled'));
+  await Promise.resolve();
+  await Promise.resolve();
+  render();
+  expect(recordButton().disabled).toBe(newTask);
+  if (newTask) expect(nodes.some((node) => node.props.children === 'Downloading')).toBe(true);
+});

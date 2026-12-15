@@ -9,7 +9,7 @@ The website and the Android app both include this file.
 - [FFmpeg AAC encoder](#ffmpeg-aac-encoder)
 - [Mediabunny](#mediabunny)
 - [Fonts](#fonts)
-- [Speech recognition](#speech-recognition)
+- [On-device AI](#on-device-ai)
 - [Other packages](#other-packages)
 - [License texts](#license-texts)
 
@@ -107,6 +107,7 @@ License 2.0. Both texts are under [License texts](#license-texts).
 
 Captions are made on your device by OpenAI's Whisper speech models. Automatic
 portrait cutouts use MODNet. Both run on Transformers.js and ONNX Runtime Web.
+MagicMirror runs Google MediaPipe's Face Landmarker on your device.
 Transformers.js has two more Hugging Face packages built into its own code:
 `@huggingface/jinja` and `@huggingface/tokenizers`.
 
@@ -118,6 +119,8 @@ Transformers.js has two more Hugging Face packages built into its own code:
 | `onnxruntime-web`, `onnxruntime-common` | MIT | Copyright (c) Microsoft Corporation. <https://github.com/microsoft/onnxruntime> |
 | Whisper models | MIT | Copyright (c) 2022 OpenAI. <https://github.com/openai/whisper> |
 | MODNet model | Apache 2.0 | MODNet authors. <https://github.com/ZHKKKe/MODNet> |
+| `@mediapipe/tasks-vision` | Apache 2.0 | Google LLC. <https://github.com/google-ai-edge/mediapipe> |
+| Face Landmarker task model (packaged by `ptmaker-vision-models`) | Apache 2.0 | Google LLC. <https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker> |
 
 ONNX Runtime's WebAssembly binary builds on other third-party code, which ONNX
 Runtime lists in its notices:

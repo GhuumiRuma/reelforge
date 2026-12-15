@@ -1,4 +1,4 @@
-import { Check, Flashlight, FlashlightOff, FlipHorizontal2, Frame, Gauge, Layers, SlidersHorizontal, Sticker, SwitchCamera, Timer, Type, Undo2, VideoOff, WandSparkles, X } from 'lucide-react';
+import { Check, Flashlight, FlashlightOff, FlipHorizontal2, Frame, Gauge, Layers, SlidersHorizontal, Sparkles, Sticker, SwitchCamera, Timer, Type, Undo2, VideoOff, WandSparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TakeResult } from '../engine/live/session';
@@ -25,11 +25,13 @@ import { SpeedTray, TimerTray } from './camera/TimerTray';
 import { useLiveSession } from './camera/useLiveSession';
 import { Progress, loadPrefs, savePrefs } from './common';
 import { confirmDialog } from './dialog';
+import { MagicMirror } from './MagicMirror';
 
-type TrayId = 'looks' | 'green' | 'stickers' | 'text' | 'frames' | 'timer' | 'speed' | 'options';
+type TrayId = 'looks' | 'makeup' | 'green' | 'stickers' | 'text' | 'frames' | 'timer' | 'speed' | 'options';
 
 const TABS: { id: TrayId; label: string; icon: ReactNode }[] = [
   { id: 'looks', label: 'Looks', icon: <WandSparkles size={22} aria-hidden /> },
+  { id: 'makeup', label: 'MagicMirror', icon: <Sparkles size={22} aria-hidden /> },
   { id: 'green', label: 'Green screen', icon: <Layers size={22} aria-hidden /> },
   { id: 'stickers', label: 'Stickers', icon: <Sticker size={22} aria-hidden /> },
   { id: 'text', label: 'Text', icon: <Type size={22} aria-hidden /> },
@@ -326,6 +328,9 @@ export function Camera() {
 
   let tray: ReactNode = null;
   switch (tab) {
+    case 'makeup':
+      tray = <div className="cam-tray"><MagicMirror value={state.makeup} onApply={(value) => dispatch({ type: 'makeup', value })} /></div>;
+      break;
     case 'looks':
       tray = <LooksTray look={state.look} amount={state.lookAmount} onLook={(id) => dispatch({ type: 'look', id })} onAmount={(value) => dispatch({ type: 'lookAmount', value })} />;
       break;
