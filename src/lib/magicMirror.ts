@@ -1,11 +1,33 @@
 export const MAKEUP_PRESETS_KEY = 'rf-magic-mirror';
-export const MAKEUP_FEATURES = ['lips', 'blush', 'eyeshadow'] as const;
+export const MAKEUP_FEATURES = [
+  'foundation',
+  'blush',
+  'contour',
+  'highlight',
+  'browSides',
+  'lips',
+  'eyeshadow',
+  'eyeliner',
+  'waterline',
+  'lashes',
+  'lowerLashes',
+  'brows',
+] as const;
 export type Makeup = Record<typeof MAKEUP_FEATURES[number], { color: string; amount: number }>;
 
 export const DEFAULT_MAKEUP: Makeup = {
-  lips: { color: '#b33f59', amount: 0.55 },
+  foundation: { color: '#e2b79a', amount: 0.3 },
   blush: { color: '#e77885', amount: 0.45 },
+  contour: { color: '#8b5e4b', amount: 0.25 },
+  highlight: { color: '#fff0d9', amount: 0.25 },
+  browSides: { color: '#d99c8a', amount: 0.25 },
+  lips: { color: '#b33f59', amount: 0.55 },
   eyeshadow: { color: '#875da1', amount: 0.35 },
+  eyeliner: { color: '#1e1718', amount: 0.7 },
+  waterline: { color: '#2b2022', amount: 0.6 },
+  lashes: { color: '#121010', amount: 0.5 },
+  lowerLashes: { color: '#121010', amount: 0.45 },
+  brows: { color: '#4b3a31', amount: 0.4 },
 };
 
 export function isMakeup(value: unknown): value is Makeup {

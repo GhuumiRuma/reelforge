@@ -20,7 +20,7 @@ it('reuses the output canvas but resets source-dependent results for each decode
     getContext() {
       return {
         canvas: this, clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(),
-        lineTo: vi.fn(), closePath: vi.fn(), fill: vi.fn(), fillRect: vi.fn(),
+        lineTo: vi.fn(), closePath: vi.fn(), fill: vi.fn(), fillRect: vi.fn(), stroke: vi.fn(),
         createRadialGradient: () => ({ addColorStop: vi.fn() }),
       };
     }
