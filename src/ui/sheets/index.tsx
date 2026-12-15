@@ -9,6 +9,7 @@ import type { AudioItem, ColorItem, ImageItem, Item, TextItem, VideoItem, Visual
 import { findItem } from '../../lib/layout';
 import { useEditor, type SheetId } from '../../state/store';
 import { useSelected } from '../common';
+import { MagicMirrorSheet } from '../MagicMirror';
 import { AudioSheet } from './AudioSheet';
 import { CanvasSheet } from './CanvasSheet';
 import { CaptionsSheet } from './CaptionsSheet';
@@ -49,6 +50,7 @@ const FITS: Partial<Record<SheetId, (it: Item) => boolean>> = {
   soundbite: (it) => it.type === 'video',
   animation: visual,
   filters: media,
+  makeup: media,
   adjust: media,
   crop: media,
   motion: media,
@@ -129,6 +131,8 @@ export function SheetHost() {
       return <AnimationSheet key={key} item={it as VisualItem} onClose={close} />;
     case 'filters':
       return <FiltersSheet key={key} item={it as VideoItem | ImageItem} onClose={close} />;
+    case 'makeup':
+      return <MagicMirrorSheet key={key} item={it as VideoItem | ImageItem} onClose={close} />;
     case 'adjust':
       return <AdjustSheet key={key} item={it as VideoItem | ImageItem} onClose={close} />;
     case 'crop':

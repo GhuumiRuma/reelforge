@@ -16,6 +16,7 @@ import {
   Music,
   Play,
   RefreshCw,
+  Scissors,
   Search,
   Settings2,
   X,
@@ -52,7 +53,7 @@ import {
 } from '../lib/cloudAccess';
 import { downloadSummary, downloadToDevice, fetchAsFiles, overallFraction, type TransferProgress } from '../lib/cloudTransfer';
 import { haptic } from '../lib/haptics';
-import { goHome } from '../lib/route';
+import { goHome, openStudioSource } from '../lib/route';
 import { ago, formatBytes } from '../lib/util';
 import { toast } from '../state/store';
 import { startProject } from './actions';
@@ -72,7 +73,7 @@ interface Prefs {
 }
 
 interface Transfer {
-  action: 'download' | 'project';
+  action: 'download' | 'project' | 'extract';
   count: number;
   progress: TransferProgress | null;
 }
@@ -347,21 +348,23 @@ export function CloudExplorer() {
     }
   };
 
-  const start = async (files: CloudFile[]) => {
-    const usable = files.filter(isVisual);
+  const start = async (files: CloudFile[], action: 'project' | 'extract' = 'project') => {
+    const usable = files.filter(action === 'project' ? isVisual : (file) => fileKind(file.name, file.contentType) !== 'other');
     if (!conn || transferAbort.current || usable.length === 0) return;
     const bytes = usable.reduce((sum, file) => sum + file.size, 0);
     if (
       bytes > LARGE_PROJECT_BYTES &&
       !(await confirmDialog({
-        title: 'Start with large files?',
-        message: `These files add up to ${formatBytes(bytes)}. ReelForge loads them into memory before the project opens, which can be slow or fail on a phone.`,
-        confirm: 'Start anyway',
+        title: 'Open large files?',
+        message: `These files add up to ${formatBytes(bytes)}. ReelForge loads them into memory before opening, which can be slow or fail on a phone.`,
+        confirm: 'Open anyway',
       }))
     ) {
       return;
     }
-    const options = track('project', usable.length);
+    if (!mounted.current || transferAbort.current) return;
+    const options = track(action, usable.length);
+    let navigating = false;
     try {
       const { files: fetched, missing } = await fetchAsFiles(conn, usable, options);
       if (missing.length > 0) {
@@ -376,13 +379,20 @@ export function CloudExplorer() {
       setDetail(null);
       setConnecting(false);
       await afterClosing();
+      if (!mounted.current || options.signal.aborted) return;
+      if (action === 'extract') {
+        openStudioSource(fetched[0]);
+        navigating = true;
+        return;
+      }
       const missingPaths = new Set(missing.map((file) => file.path));
       const cloudActivityKeys = usable.filter((file) => !missingPaths.has(file.path)).map((file) => cloudActivityKey(conn, file));
-      if (!(await startProject(fetched, { replace: true, cloudActivityKeys })) && mounted.current) setLeaving(false);
+      navigating = await startProject(fetched, { replace: true, cloudActivityKeys });
     } catch (error) {
       toast(stopText(error, latest.current, 'Fetching'), isAbort(error) ? 'info' : 'error');
     } finally {
       untrack();
+      if (!navigating && mounted.current) setLeaving(false);
     }
   };
 
@@ -681,7 +691,7 @@ export function CloudExplorer() {
             {transfer ? (
               <>
                 <div className="cx-bar-info" role="status">
-                  <b>{transfer.action === 'download' ? 'Downloading' : 'Getting files for your project'}</b>
+                  <b>{transfer.action === 'download' ? 'Downloading' : transfer.action === 'extract' ? 'Opening in Clip studio' : 'Getting files for your project'}</b>
                   <small>
                     {transfer.progress
                       ? `${transfer.progress.name} · ${transfer.progress.index + 1} of ${transfer.count} · ${Math.round(overallFraction(transfer.progress) * 100)}%`
@@ -721,6 +731,12 @@ export function CloudExplorer() {
                     <Download size={20} aria-hidden />
                     Download
                   </button>
+                  {chosen.length === 1 && fileKind(chosen[0].name, chosen[0].contentType) !== 'other' && (
+                    <button className="secondary-btn" onClick={() => void start(chosen, 'extract')}>
+                      <Scissors size={20} aria-hidden />
+                      Extract clip
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -743,6 +759,10 @@ export function CloudExplorer() {
             onStart={() => {
               setDetail(null);
               void start([detail]);
+            }}
+            onExtract={() => {
+              setDetail(null);
+              void start([detail], 'extract');
             }}
           />,
           document.body,

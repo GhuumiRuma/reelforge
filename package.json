@@ -17,7 +17,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@noble/hashes": "^2.0.1",
     "@capacitor/android": "^8.5.3",
     "@capacitor/core": "^8.5.3",
     "@capacitor/filesystem": "^8.1.5",
@@ -36,6 +35,8 @@
     "@fontsource/roboto-mono": "^5.3.0",
     "@huggingface/transformers": "^4.3.0",
     "@mediabunny/aac-encoder": "^1.61.0",
+    "@mediapipe/tasks-vision": "0.10.32",
+    "@noble/hashes": "^2.0.1",
     "gifenc": "^1.0.3",
     "idb": "^8.0.3",
     "immer": "^11.1.21",
@@ -52,6 +53,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "fake-indexeddb": "^6.2.9",
+    "ptmaker-vision-models": "1.1.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.2",
     "vite-plugin-pwa": "^2.0.0",

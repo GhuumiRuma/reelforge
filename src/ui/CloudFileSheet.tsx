@@ -1,4 +1,4 @@
-import { Clapperboard, Download, File as FileIcon, Image as ImageIcon, Music, Play } from 'lucide-react';
+import { Clapperboard, Download, File as FileIcon, Image as ImageIcon, Music, Play, Scissors } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { displayName, fileKind, isVisual, mimeFor, relativeFolder } from '../lib/cloudBrowse';
 import type { CloudFile } from '../lib/cloudStorage';
@@ -17,10 +17,11 @@ interface Props {
   onClose: () => void;
   onDownload: () => void;
   onStart: () => void;
+  onExtract: () => void;
 }
 
 /** One file from the container: a preview where the connection allows one, its details, and the two things to do with it. */
-export function CloudFileSheet({ connection, file, busy, onClose, onDownload, onStart }: Props) {
+export function CloudFileSheet({ connection, file, busy, onClose, onDownload, onStart, onExtract }: Props) {
   const name = displayName(file.name);
   const folder = relativeFolder(file.path, '');
   return (
@@ -43,6 +44,12 @@ export function CloudFileSheet({ connection, file, busy, onClose, onDownload, on
         <button className="secondary-btn block" disabled={busy} onClick={onStart}>
           <Clapperboard size={20} aria-hidden />
           Start project
+        </button>
+      )}
+      {fileKind(file.name, file.contentType) !== 'other' && (
+        <button className="secondary-btn block" disabled={busy} onClick={onExtract}>
+          <Scissors size={20} aria-hidden />
+          Extract in Clip studio (no project)
         </button>
       )}
     </Sheet>

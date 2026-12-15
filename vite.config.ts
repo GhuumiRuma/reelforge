@@ -135,6 +135,11 @@ export default defineConfig(({ mode }) => ({
             handler: 'CacheFirst',
             options: { cacheName: 'rf-background', expiration: { maxEntries: 8 } },
           },
+          {
+            urlPattern: ({ url }) => url.origin === self.location.origin && /\/assets\/(?:face_landmarker-.*\.task|vision_wasm_.*\.wasm)$/.test(url.pathname),
+            handler: 'CacheFirst',
+            options: { cacheName: 'rf-magic-mirror', expiration: { maxEntries: 6 } },
+          },
         ],
       },
     }),

@@ -4,6 +4,7 @@
  * the same thing, and the pose maths for dragging and pinching lives here rather than in a pointer handler.
  */
 import type { BackgroundRemoval } from '../../types';
+import type { Makeup } from '../../lib/magicMirror';
 import { normalizeBackgroundRemoval } from '../../lib/background';
 import { clamp, hexToRgb, uid } from '../../lib/util';
 
@@ -79,6 +80,7 @@ export interface LiveState {
   look: string;
   /** how much of the look is applied, 0 to 1 */
   lookAmount: number;
+  makeup?: Makeup;
   green: GreenState;
   /** an effect id, `none`, or `media` for the photo or video the person picked */
   backdrop: string;
@@ -111,7 +113,7 @@ export function initialLiveState(mirror = true): LiveState {
 
 /** The same state with the look, the green screen and the backdrop off, so the camera's own picture shows. */
 export function pictureOnly(state: LiveState): LiveState {
-  return { ...state, look: 'none', green: { ...state.green, mode: 'off' }, backdrop: 'none' };
+  return { ...state, look: 'none', makeup: undefined, green: { ...state.green, mode: 'off' }, backdrop: 'none' };
 }
 
 export type ItemPatch = Partial<Pick<Placed, 'x' | 'y' | 'scale' | 'rotation'>> & { text?: string; presetId?: string };
@@ -120,6 +122,7 @@ export type CameraPatch = Partial<CameraState>;
 export type LiveAction =
   | { type: 'look'; id: string }
   | { type: 'lookAmount'; value: number }
+  | { type: 'makeup'; value: Makeup | undefined }
   | { type: 'green'; patch: Partial<GreenState> }
   | { type: 'backdrop'; id: string }
   | { type: 'frame'; id: string }
@@ -166,6 +169,8 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
       return state.look === action.id ? state : { ...state, look: action.id };
     case 'lookAmount':
       return { ...state, lookAmount: clamp(action.value, 0, 1) };
+    case 'makeup':
+      return { ...state, makeup: action.value };
     case 'green': {
       const green = mergeGreen(state.green, action.patch);
       // Auto cutout starts with a visible transparency grid. A chosen photo/video/backdrop replaces it.

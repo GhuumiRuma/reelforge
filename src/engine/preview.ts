@@ -7,6 +7,8 @@
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import type { Project, VideoItem } from '../types';
 import { readBackgroundRemoval } from '../lib/background';
+import { hasMakeup } from '../lib/magicMirror';
+import { MakeupFrames, makeupReady, prepareMakeup } from './magicMirror';
 import { canvasSize, projectDuration } from '../lib/layout';
 import { getAsset, getBlob, mediaEvents, peekImage, peekObjectUrl } from '../lib/media';
 import { fontEvents } from '../lib/text';
@@ -147,6 +149,7 @@ export interface PreviewOptions {
   /** Called after each rendered frame (e.g. to redraw selection handles). */
   onRender?: () => void;
   onBackgroundError?: (message: string) => void;
+  onMakeupError?: (message: string) => void;
 }
 
 /**
@@ -170,6 +173,11 @@ export class PreviewEngine {
   private peekT: number | null = null;
   private disposed = false;
   private provider: FrameProvider;
+  private attemptedMakeup = false;
+  private makeup = new MakeupFrames((error) => {
+    console.error('MagicMirror preview failed', error);
+    this.opts.onMakeupError?.('MagicMirror could not render the preview.');
+  });
   private failedMattes = new Set<string>();
   /** Hit-test quads of the last rendered frame (frame pixel space, topmost last). */
   quads: HitQuad[] = [];
@@ -340,6 +348,13 @@ export class PreviewEngine {
   renderNow() {
     if (this.disposed) return;
     const p = this.opts.getProject();
+    if (!makeupReady() && !this.attemptedMakeup && [...p.main, ...p.overlays].some((item) => 'makeup' in item && hasMakeup(item.makeup))) {
+      this.attemptedMakeup = true;
+      void prepareMakeup().then(this.onExternal).catch((error: Error) => {
+        console.error(error);
+        if (!this.disposed) this.opts.onMakeupError?.(error.message);
+      });
+    }
     const dur = projectDuration(p);
     let t = this.peekT !== null && !this.isPlaying ? this.peekT : this.isPlaying ? this.audio.now() : this.t;
     t = clamp(t, 0, Math.max(0, dur - 0.001));
@@ -352,6 +367,8 @@ export class PreviewEngine {
       asset: getAsset,
       provider: this.provider,
       texts: this.texts,
+      makeup: this.makeup,
+      playing: this.isPlaying,
       seed: Math.floor(t * p.fps),
     });
     this.comp.render(spec);

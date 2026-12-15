@@ -58,6 +58,7 @@ export function Editor({ id }: { id: string }) {
         void importAndInsert(pending.files, 'main', {
           autoAspect: true,
           backgroundRemoval: pending.backgroundRemoval,
+          removals: pending.removals,
           speeds: pending.speeds,
           cloudActivityKeys: pending.cloudActivityKeys,
         }).then(() => {

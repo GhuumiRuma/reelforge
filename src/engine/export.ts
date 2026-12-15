@@ -22,6 +22,8 @@ import {
 } from 'mediabunny';
 import type { ImageItem, Project, VideoItem } from '../types';
 import { readBackgroundRemoval } from '../lib/background';
+import { hasMakeup } from '../lib/magicMirror';
+import { MakeupFrames, prepareMakeup } from './magicMirror';
 import { acquireWakeLock } from '../lib/device';
 import { canvasSize, projectDuration } from '../lib/layout';
 import { getAsset, getBlob, getImage, getObjectUrl, loadAssets, loadVideoElement, makeCanvas, peekImage, seekElement } from '../lib/media';
@@ -400,6 +402,7 @@ class OfflineFrames implements FrameProvider {
  * fails with an actionable replacement/disable message.
  */
 async function preloadResources(p: Project) {
+  if ([...p.main, ...p.overlays].some((item) => 'makeup' in item && hasMakeup(item.makeup))) await prepareMakeup();
   const ids = new Set<string>();
   for (const it of [...p.main, ...p.overlays, ...p.audios]) if ('mediaId' in it) ids.add(it.mediaId);
   const watermarkId = p.watermark?.enabled ? p.watermark.mediaId : null;
@@ -497,6 +500,7 @@ export async function exportVideo(
   const canvas = makeCanvas(W, H);
   const comp = new Compositor(canvas, { preserve: true });
   const texts = new TextCache();
+  const makeup = new MakeupFrames();
   const frames = new OfflineFrames(Math.max(W, H), {
     signal,
     onCutout: (status) => onProgress?.({ phase: 'cutout', progress: status.progress ?? 0, eta: null }),
@@ -547,6 +551,7 @@ export async function exportVideo(
         asset: getAsset,
         provider: frames,
         texts,
+        makeup,
         seed: Math.floor(t * p.fps),
       });
       comp.render(spec);
@@ -603,12 +608,13 @@ export async function renderStill(project: Project, t: number, shortSide = 1080,
   const canvas = makeCanvas(W, H);
   const comp = new Compositor(canvas, { preserve: true });
   const texts = new TextCache();
+  const makeup = new MakeupFrames();
   const frames = new OfflineFrames(Math.max(W, H));
   try {
     const dur = projectDuration(p);
     const tt = clamp(t, 0, Math.max(0, dur - 0.001));
     await frames.prepare(p, tt, W, H, texts);
-    const { spec } = buildFrame(p, tt, { W, H, asset: getAsset, provider: frames, texts, seed: Math.floor(tt * p.fps) });
+    const { spec } = buildFrame(p, tt, { W, H, asset: getAsset, provider: frames, texts, makeup, seed: Math.floor(tt * p.fps) });
     comp.render(spec);
     return await new Promise<Blob>((res, rej) =>
       canvas.toBlob((b) => (b ? res(b) : rej(new Error('Could not encode image'))), type, 0.95),

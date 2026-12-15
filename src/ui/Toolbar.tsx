@@ -127,6 +127,7 @@ const ROOT_TOOLS: Tool[] = [
     run: forMain('speed', (m) => (m.type === 'video' ? null : 'Speed works on video. Drag a photo’s edges to change how long it shows')),
   },
   { key: 'filters', label: 'Filters', Icon: Sparkles, run: forMain('filters', (m) => (m.type === 'color' ? 'Filters work on videos and photos' : null)) },
+  { key: 'makeup', label: 'MagicMirror', Icon: Sparkles, run: forMain('makeup', (m) => (m.type === 'color' ? 'MagicMirror works on videos and photos' : null)) },
   { key: 'adjust', label: 'Adjust', Icon: SlidersHorizontal, run: forMain('adjust', (m) => (m.type === 'color' ? 'Adjust works on videos and photos' : null)) },
   sheetTool('canvas', 'Canvas', Ratio),
   sheetTool('watermark', 'Watermark', ImagePlus),
@@ -188,6 +189,7 @@ function itemTools(item: Item, kind: TrackKind, index: number, keyframeHere: boo
 
   const look: Tool[] = [
     sheetTool('filters', 'Filters', Sparkles),
+    sheetTool('makeup', 'MagicMirror', Sparkles),
     sheetTool('adjust', 'Adjust', SlidersHorizontal),
     sheetTool('crop', 'Crop', Crop),
   ];

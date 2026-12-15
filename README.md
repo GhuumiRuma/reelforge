@@ -43,6 +43,14 @@ If Android says **App not installed** because the app **conflicts with an existi
 
   A live preview at the top of the sheet shows each change, and **Reset to default** brings back the original look. Your choices are saved on the device, apply everywhere (including the timeline) and are used again the next time you open the app. If you never change anything, nothing is saved. A [backup](#back-up-and-restore) includes these choices, and restoring it on a new install brings them back.
 
+## Start a project
+
+Tap **New project** to select one or more saved clips, images, or GIFs. **Add from device** lets you mix in files from your phone or computer. Selections go on the timeline in the order you pick them. GIFs use the editor's existing still-image import. To start from a single library item, use its menu and tap **Edit in a new project**.
+
+## MagicMirror
+
+Open **MagicMirror** on Home to save named looks with lip color, blush, and eyeshadow. In the camera, open **MagicMirror** and apply a look before or during a take; the recorded video includes the effect. To add makeup to footage you already have, select a video or image on the timeline, tap **MagicMirror**, and apply a look. Editor makeup is non-destructive and included in preview and export. The tracker processes one face entirely on your device and leaves frames without a detected face unchanged.
+
 ## Clip studio
 
 Tap **Clip studio** on the home screen to watch, search and clip on one screen.
@@ -86,6 +94,7 @@ Once a storage account is connected (see [Back up and restore](#back-up-and-rest
 - **Pick files:** tap the circle on a file to select it, and once anything is selected, tapping any file adds or removes it. With nothing selected, tapping a file opens its details, with a preview of photos, video and audio that loads only when you ask for it.
 - **Download:** **Download** saves the selection to the device: to `Documents/ReelForge/Cloud` in the Android app, never replacing a file that is already there, and as ordinary browser downloads in a browser. Keep ReelForge open while it runs; progress and **Cancel** stay on screen.
 - **Start project:** with videos or photos selected, **Start project** fetches them and opens a new project with each as a clip.
+- **Extract in Clip studio:** open one cloud file as a temporary source without creating a project or saving the original to your device. Mark a range, crop if needed, and save just the extract to your ReelForge library. Leaving Clip studio discards the temporary source.
 - **Local history:** files show **Downloaded** and **Project created** after those actions succeed on this device. These independent markers survive restarts, are not uploaded or shared between devices, and do not infer past actions. They describe completed actions, not whether a download or project still exists. In a browser, Downloaded means the file was handed to the browser's download manager. Clearing app/site data clears this history.
 
 Browsing needs a connection that is allowed to list files. A Microsoft sign-in with **Storage Blob Data Reader** or **Contributor** can. A container SAS must include **List** as well as Read, Create and Write; if it does not, the screen tells you and shows how to make a new one.

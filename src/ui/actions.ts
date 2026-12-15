@@ -62,6 +62,7 @@ const ed = () => useEditor.getState();
 interface PendingImport {
   files: File[];
   backgroundRemoval?: BackgroundRemoval;
+  removals?: (BackgroundRemoval | undefined)[];
   /** playback speed of each file, in order (1 where missing) */
   speeds?: number[];
   /** Credential-free cloud identities, in picked-file order. */
@@ -74,12 +75,13 @@ const pendingImports = new Map<string, PendingImport>();
  * Hands files selected before route transition to the editor that will own the
  * newly created project. A copy of removal settings avoids later mutation.
  */
-export function setPendingImport(projectId: string, files: File[], backgroundRemoval?: BackgroundRemoval, speeds?: number[], cloudActivityKeys?: string[]) {
+export function setPendingImport(projectId: string, files: File[], backgroundRemoval?: BackgroundRemoval, speeds?: number[], cloudActivityKeys?: string[], removals?: StartProjectOptions['removals']) {
   pendingImports.set(projectId, {
     files,
     backgroundRemoval: backgroundRemoval ? { ...backgroundRemoval } : undefined,
     speeds: speeds ? [...speeds] : undefined,
     cloudActivityKeys: cloudActivityKeys ? [...cloudActivityKeys] : undefined,
+    removals: removals?.map((value) => value && { ...value }),
   });
 }
 
@@ -99,6 +101,8 @@ export interface StartProjectOptions {
   replace?: boolean;
   /** Credential-free cloud identities, in picked-file order, recorded only after insertion. */
   cloudActivityKeys?: string[];
+  /** Removal settings from each reusable asset, in picked-file order. */
+  removals?: (BackgroundRemoval | undefined)[];
 }
 
 /**
@@ -127,7 +131,7 @@ export async function startProject(files: File[], opts: StartProjectOptions = {}
     return false;
   }
   void requestPersistence();
-  setPendingImport(p.id, files, undefined, opts.speeds, opts.cloudActivityKeys);
+  setPendingImport(p.id, files, undefined, opts.speeds, opts.cloudActivityKeys, opts.removals);
   openProject(p.id, { replace: opts.replace });
   return true;
 }
@@ -407,6 +411,7 @@ export interface InsertOptions {
   autoAspect?: boolean;
   /** effect saved with a reusable library clip */
   backgroundRemoval?: BackgroundRemoval;
+  removals?: (BackgroundRemoval | undefined)[];
   /**
    * Playback speed of each main-track clip, in order (1 where missing).
    * `importAndInsert` reads it per picked file; `insertMedia` per asset.
@@ -474,8 +479,10 @@ export async function importAndInsert(files: File[], target: 'main' | 'overlay',
     const visual = assets.filter((a) => a.kind !== 'audio');
     const audio = assets.filter((a) => a.kind === 'audio');
     // A skipped file shifts the assets, so each keeps the speed of the file it came from.
-    const speeds = opts.speeds && visual.map((a) => opts.speeds![sources[assets.indexOf(a)]] ?? 1);
-    if (visual.length) insertMedia(visual, target, { ...opts, speeds });
+    const visualSources = assets.flatMap((asset, index) => asset.kind === 'audio' ? [] : [sources[index]]);
+    const speeds = opts.speeds && visualSources.map((source) => opts.speeds?.[source] ?? 1);
+    const removals = opts.removals && visualSources.map((source) => opts.removals?.[source]);
+    if (visual.length) insertMedia(visual, target, { ...opts, speeds, removals });
     for (const a of audio) addAudio(a, 'music');
     for (const source of sources) {
       const key = opts.cloudActivityKeys?.[source];
@@ -506,9 +513,10 @@ export function insertMedia(assets: MediaAsset[], target: 'main' | 'overlay', op
   const t = now();
   if (target === 'main') {
     const idx = opts.at === 'end' ? p.main.length : mainInsertIndex(p.main, t);
-    const items = assets.map((a) => {
+    const items = assets.map((a, i) => {
       const it = a.kind === 'video' ? videoItem(a) : imageItem(a);
-      if (opts.backgroundRemoval) writeBackgroundRemoval(it, opts.backgroundRemoval);
+      const removal = opts.removals?.[i] ?? opts.backgroundRemoval;
+      if (removal) writeBackgroundRemoval(it, removal);
       return it;
     });
     let aspect: Aspect | null = null;
@@ -531,9 +539,10 @@ export function insertMedia(assets: MediaAsset[], target: 'main' | 'overlay', op
   let start = t;
   let last = '';
   const added: MainItem[] = [];
-  for (const a of assets) {
+  for (const [i, a] of assets.entries()) {
     const it = a.kind === 'video' ? videoItem(a, start, true) : imageItem(a, start, 3, true);
-    if (opts.backgroundRemoval) writeBackgroundRemoval(it, opts.backgroundRemoval);
+    const removal = opts.removals?.[i] ?? opts.backgroundRemoval;
+    if (removal) writeBackgroundRemoval(it, removal);
     added.push(it);
     start += it.duration;
   }

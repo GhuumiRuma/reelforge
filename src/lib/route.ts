@@ -72,8 +72,24 @@ export function openProject(id: string, opts: { replace?: boolean } = {}) {
   else location.hash = `#/p/${id}`;
 }
 
+let studioSource: File | null = null;
+
+/** Replaces a cloud route with a one-time Studio source; the file never goes into history or storage. */
+export function openStudioSource(file: File) {
+  studioSource = file;
+  pushedFromHome = true;
+  location.replace('#/studio');
+}
+
+export function takeStudioSource(): File | null {
+  const file = studioSource;
+  studioSource = null;
+  return file;
+}
+
 /** Opens the studio hash route and records that a previous in-app history entry may be available. */
 export function openStudio() {
+  studioSource = null;
   pushedFromHome = true;
   location.hash = '#/studio';
 }
