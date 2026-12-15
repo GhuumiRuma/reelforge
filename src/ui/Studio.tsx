@@ -289,7 +289,7 @@ export function Studio() {
     const ctl = new AbortController();
     setBusy({ label: 'Opening cloud file', progress: null, ctl });
     void openFile(file, file.name, { signal: ctl.signal, temporary: true }).then(() => {
-      if (!ctl.signal.aborted) setBusy(null);
+      setBusy((current) => (current?.ctl === ctl ? null : current));
     });
     return () => ctl.abort();
   }, []);

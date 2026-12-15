@@ -119,7 +119,7 @@ export class MakeupFrames {
       if (!width || !height) return frame;
       let entry = this.entries.get(key);
       if (!entry || entry.source !== input) {
-        entry = { output: document.createElement('canvas'), source: input };
+        entry = { output: entry?.output ?? document.createElement('canvas'), source: input };
         this.entries.set(key, entry);
       }
       entry.used = true;

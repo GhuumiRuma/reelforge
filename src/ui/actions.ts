@@ -1,6 +1,7 @@
 /**
  * Editing commands shared by the toolbar, keyboard shortcuts and sheets.
  */
+import { current, isDraft } from 'immer';
 import {
   WATERMARK_DEFAULTS,
   type Aspect,
@@ -271,8 +272,10 @@ const VISUAL_KEYS: (keyof Visual)[] = [
 ];
 
 /** Deep-copies every visual property while deliberately excluding timing and audio state. */
-function copyVisual(from: Visual, to: Visual) {
-  for (const k of VISUAL_KEYS) (to as unknown as Record<string, unknown>)[k] = structuredClone(from[k]);
+function copyVisual(from: VideoItem | ImageItem, to: VideoItem | ImageItem) {
+  const visual = isDraft(from) ? current(from) : from;
+  for (const k of VISUAL_KEYS) (to as unknown as Record<string, unknown>)[k] = structuredClone(visual[k]);
+  to.makeup = structuredClone(visual.makeup);
 }
 
 // ---------------------------------------------------------------------------
