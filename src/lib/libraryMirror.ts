@@ -5,6 +5,7 @@ import {
   isClipMeta,
   isFolder,
   isProject,
+  normalizeProjectMakeup,
   SETTING_KEYS,
   type BlobRef,
 } from './backup';
@@ -576,7 +577,10 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
   const records: LibrarySnapshotRecord[] = [];
   const planned = new Map<string, LegacyPlannedChunk>();
   for (const value of raw.projects) {
-    if (isProject(value)) records.push({ kind: 'project', id: value.id, version: legacyLibraryVersion(value.updatedAt), deleted: false, value });
+    if (isProject(value)) {
+      const project = normalizeProjectMakeup(value);
+      records.push({ kind: 'project', id: project.id, version: legacyLibraryVersion(project.updatedAt), deleted: false, value: project });
+    }
   }
   for (const value of raw.folders) {
     if (isFolder(value)) records.push({ kind: 'folder', id: value.id, version: legacyLibraryVersion(value.createdAt), deleted: false, value });

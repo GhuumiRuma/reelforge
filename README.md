@@ -49,7 +49,7 @@ Tap **New project** to select one or more saved clips, images, or GIFs. **Add fr
 
 ## MagicMirror
 
-Open **MagicMirror** on Home to save named looks with lip color, blush, and eyeshadow. In the camera, open **MagicMirror** and apply a look before or during a take; the recorded video includes the effect. To add makeup to footage you already have, select a video or image on the timeline, tap **MagicMirror**, and apply a look. Editor makeup is non-destructive and included in preview and export. The tracker processes one face entirely on your device and leaves frames without a detected face unchanged.
+Open **MagicMirror** on Home to save named looks with foundation, blush, contour, highlight, brows, eye, lash, and lip makeup. In the camera, open **MagicMirror** and apply a look before or during a take; the recorded video includes the effect. To add makeup to footage you already have, select a video or image on the timeline, tap **MagicMirror**, and apply a look. Editor makeup is non-destructive and included in preview and export. The tracker processes one face entirely on your device and leaves frames without a detected face unchanged.
 
 ## Clip studio
 

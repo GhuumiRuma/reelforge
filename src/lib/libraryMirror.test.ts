@@ -903,7 +903,18 @@ describe('the chunked native recovery mirror', () => {
       aspect: '9:16',
       fps: 30,
       background: { mode: 'blur', color: '#000000', blur: 0.6 },
-      main: [],
+      main: [{
+        id: 'image',
+        type: 'image',
+        mediaId: 'photo',
+        start: 0,
+        duration: 3,
+        makeup: {
+          lips: { color: '#aa2244', amount: 0.7 },
+          blush: { color: '#ee7788', amount: 0.4 },
+          eyeshadow: { color: '#7755aa', amount: 0.3 },
+        },
+      }],
       overlays: [],
       texts: [],
       audios: [],
@@ -938,6 +949,8 @@ describe('the chunked native recovery mirror', () => {
     await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true, records: 1 });
     expect(fake.local).toHaveLength(1);
     expect(fake.local[0]).toMatchObject({ kind: 'project', id: 'legacy', deleted: false });
+    expect(fake.local[0]?.kind === 'project' && !fake.local[0].deleted ? fake.local[0].value.main[0] : undefined)
+      .toHaveProperty('makeup.foundation.amount', 0);
     expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toContain('"app":"reelforge-library"');
   });
 

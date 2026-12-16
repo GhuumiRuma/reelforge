@@ -2,14 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import { prepareMakeup } from '../engine/magicMirror';
 import { markLibraryChanged } from '../lib/db';
 import {
-  DEFAULT_MAKEUP, hasMakeup, isMakeup, MAKEUP_FEATURES, readMakeupPresets, saveMakeupPresets,
+  DEFAULT_MAKEUP, hasMakeup, MAKEUP_FEATURES, normalizeMakeup, readMakeupPresets, saveMakeupPresets,
   type Makeup, type MakeupPreset,
 } from '../lib/magicMirror';
 import { toast } from '../state/store';
 import { Sheet, Slider, updateItem } from './common';
 import type { ImageItem, VideoItem } from '../types';
 
-const LABELS = { lips: 'Lip color', blush: 'Blush', eyeshadow: 'Eyeshadow' };
+const LABELS: Record<keyof Makeup, string> = {
+  foundation: 'Foundation',
+  blush: 'Blush',
+  contour: 'Contour',
+  highlight: 'Highlight',
+  browSides: 'Brow sides',
+  lips: 'Lip color',
+  eyeshadow: 'Eyeshadow',
+  eyeliner: 'Eyeliner',
+  waterline: 'Waterline',
+  lashes: 'Lashes',
+  lowerLashes: 'Lower lashes',
+  brows: 'Brows',
+};
 
 export function MagicMirror({
   value, onApply,
@@ -17,7 +30,7 @@ export function MagicMirror({
   value?: Makeup;
   onApply?: (makeup: Makeup | undefined) => void;
 }) {
-  const [draft, setDraft] = useState(() => isMakeup(value) ? value : DEFAULT_MAKEUP);
+  const [draft, setDraft] = useState(() => normalizeMakeup(value) ?? DEFAULT_MAKEUP);
   const [presets, setPresets] = useState<MakeupPreset[]>([]);
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
@@ -83,7 +96,7 @@ export function MagicMirror({
       {MAKEUP_FEATURES.map((part) => (
         <div className="makeup-feature" key={part}>
           <input type="color" aria-label={`${LABELS[part]} shade`} value={draft[part].color} disabled={loading} onChange={(event) =>
-            setDraft({ ...draft, [part]: { ...draft[part], color: event.target.value } })
+            setDraft((current) => ({ ...current, [part]: { ...current[part], color: event.target.value } }))
           } />
           <Slider label={LABELS[part]} value={Math.round(draft[part].amount * 100)} min={0} max={100} disabled={loading}
             format={(v) => `${v}%`} onChange={(amount) => setDraft((current) => ({ ...current, [part]: { ...current[part], amount: amount / 100 } }))} />
