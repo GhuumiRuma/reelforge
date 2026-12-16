@@ -77,6 +77,7 @@ it('clears selection on Escape with the Android guard, but closes a surface firs
   const closeSurface = vi.fn();
   pushBack(closeSurface);
   expect(escape().defaultPrevented).toBe(true);
+  expect(closeSurface).toHaveBeenCalledOnce();
   expect(historyBack).toHaveBeenCalledOnce();
   expect(harness.select).not.toHaveBeenCalled();
   window.dispatchEvent(new Event('popstate'));

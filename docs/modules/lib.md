@@ -24,7 +24,7 @@ describes how those contracts cooperate.
 | Cloud storage | `cloudStorage.ts`, `cloudBrowse.ts`, `cloudTransfer.ts`, `azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
 | Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
-| Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
+| Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `overlay.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
 | External media adapters | `social.ts`, `youtube.ts`, `route.ts` | Parse/extract public posts and YouTube results, download on Android, and expose hash routes (home, Studio, editor, camera, cloud files) |
 | General utilities | `util.ts`, `abort.ts`, `bytes.ts`, `errors.ts`, `format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
 
@@ -152,10 +152,11 @@ describes how those contracts cooperate.
 
 ### Platform, routing and external services
 
-- **`back.ts`** — `pushBack`, `useBack`, `backDepth`, `settled`, `afterClosing`;
-  maintains a stack over browser history so the top sheet consumes Android/iOS
-  back. A screen that closes a sheet and then navigates awaits `afterClosing()`
-  first, so the sheet's history entry is gone before the route changes.
+- **`overlay.ts`** — `openOverlay`, `useOverlay`, `top`, `depth`, `closeTop`,
+  `closeAll`, `handleEscape`, `afterClosed`; shared stack for browser Back and Escape.
+  **`back.ts`** keeps `pushBack`, `useBack`, `backDepth`, `settled` and
+  `afterClosing` available to existing screens. Native-only guards are excluded
+  from Escape depth and programmatic overlay dismissal.
 - **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`, `holdWakeLock`.
 - **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
@@ -435,10 +436,14 @@ make a project, so leaving the editor goes Home rather than back to a used-up
 recording or list. A sheet's history entry is the one a replace would take, so
 callers close sheets and await `afterClosing()` before navigating.
 
-`back.ts` layers modal entries onto browser history independently of route
-hashes. It ignores `popstate` events caused by its own programmatic rewinds and
-queues new pushes until those asynchronous events settle. `useBack` rearms an
-entry if the close callback returns `false`.
+`overlay.ts` keeps one history marker per stack level, independent of route
+hashes. A programmatic close rewinds one level at a time, reconciling the latest
+stack depth after each `popstate` before pushing any new markers. `afterClosed`
+(`afterClosing` in `back.ts`) waits for React cleanup and those rewinds. A close
+handler returning or resolving to `false` keeps its place below any confirmation
+it opened; a released entry is never re-registered. Escape requests dismissal
+before rewinding, so a busy sheet can decline without consuming a history entry.
+On reload or Forward, markers without a corresponding overlay are unwound.
 
 `device.ts` adapts viewport keyboard height to CSS, primes iOS keyboard focus
 inside the original tap, exposes hidden file input results and chooses
