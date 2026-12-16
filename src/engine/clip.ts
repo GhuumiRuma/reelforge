@@ -21,6 +21,7 @@ import {
   type InputAudioTrack,
   type InputVideoTrack,
 } from 'mediabunny';
+import { throwIfAborted } from '../lib/abort';
 import { cropPixels, isFullCrop, type CropRect } from '../lib/clip';
 import { canvasToBlob, loadVideoElement, seekElement } from '../lib/media';
 import { canEncodeAac } from './audio';
@@ -169,9 +170,9 @@ async function run(conversion: Conversion, job: ClipJob): Promise<void> {
   const abort = () => void conversion.cancel();
   job.signal?.addEventListener('abort', abort);
   try {
-    if (job.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(job.signal);
     await conversion.execute();
-    if (job.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(job.signal);
   } finally {
     job.signal?.removeEventListener('abort', abort);
   }
@@ -212,7 +213,7 @@ export async function muxStreams(videoBlob: Blob | null, audioBlob: Blob | null,
     if (vSource && vTrack) {
       const vConfig = await vTrack.getDecoderConfig();
       for await (const packet of new EncodedPacketSink(vTrack).packets()) {
-        if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+        throwIfAborted(signal);
         await vSource.add(shift(packet), first && vConfig ? { decoderConfig: vConfig } : undefined);
         first = false;
       }
@@ -222,7 +223,7 @@ export async function muxStreams(videoBlob: Blob | null, audioBlob: Blob | null,
       const aConfig = await aTrack.getDecoderConfig();
       first = true;
       for await (const packet of new EncodedPacketSink(aTrack).packets()) {
-        if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+        throwIfAborted(signal);
         await aSource.add(shift(packet), first && aConfig ? { decoderConfig: aConfig } : undefined);
         first = false;
       }

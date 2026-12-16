@@ -37,7 +37,7 @@ afterEach(() => {
 
 const back = () => window.dispatchEvent(new Event('popstate'));
 
-it('closes a sheet first, undoes each edit, then leaves when history is empty', async () => {
+it('closes a sheet first, then leaves without undoing any edit', async () => {
   const { useEditorBack } = await import('./editorBack');
   const { pushBack, backDepth } = await import('../lib/back');
   const leave = vi.fn();
@@ -51,42 +51,31 @@ it('closes a sheet first, undoes each edit, then leaves when history is empty', 
   back();
   expect(closeSheet).toHaveBeenCalledOnce();
   expect(backDepth()).toBe(0);
-  expect(editor.undo).not.toHaveBeenCalled();
-  back();
-  back();
-  expect(editor.undo).toHaveBeenCalledTimes(2);
   expect(leave).not.toHaveBeenCalled();
   back();
   expect(leave).toHaveBeenCalledOnce();
+  expect(editor.undo).not.toHaveBeenCalled();
+  expect(editor.past).toEqual(['first', 'second']);
 });
 
-it('stops active pointer handlers before committing and undoing, and releases them on unmount', async () => {
+it('stops active pointer handlers before committing a gesture and leaving', async () => {
   const { useEditorBack } = await import('./editorBack');
   const { registerEditorPointerCancel } = await import('./editorPointers');
   const cancel = vi.fn();
-  const unregister = registerEditorPointerCancel(cancel);
+  registerEditorPointerCancel(cancel);
+  const leave = vi.fn();
   editor.gestureBase = 'before';
   editor.endGesture.mockImplementation(() => {
     expect(cancel).toHaveBeenCalledOnce();
     editor.gestureBase = null;
     editor.past.push('gesture');
   });
-  useEditorBack(true, vi.fn());
-  back();
-  expect(editor.undo).toHaveBeenCalledOnce();
-  unregister();
-  back();
-  expect(cancel).toHaveBeenCalledOnce();
-});
-
-it('commits and undoes an active gesture', async () => {
-  const { useEditorBack } = await import('./editorBack');
-  editor.gestureBase = 'before';
-  useEditorBack(true, vi.fn());
+  useEditorBack(true, leave);
   back();
   expect(editor.endGesture).toHaveBeenCalledOnce();
-  expect(editor.undo).toHaveBeenCalledOnce();
-  expect(editor.past).toEqual([]);
+  expect(editor.undo).not.toHaveBeenCalled();
+  expect(editor.past).toEqual(['gesture']);
+  expect(leave).toHaveBeenCalledOnce();
 });
 
 it('does not register an inactive editor', async () => {

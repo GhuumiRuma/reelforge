@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { displayName, fileKind, isVisual, mimeFor, relativeFolder } from '../lib/cloudBrowse';
 import type { CloudFile } from '../lib/cloudStorage';
 import { downloadCloudFile, signedCloudUrl, type CloudConnection } from '../lib/cloudAccess';
+import { errorMessage } from '../lib/errors';
 import { formatBytes } from '../lib/util';
 import { Progress, Sheet } from './common';
 
@@ -95,7 +96,7 @@ function Preview({ connection, file, name }: PreviewProps) {
       });
       if (!controller.signal.aborted) setLoaded(URL.createObjectURL(blob));
     } catch (e) {
-      if (!controller.signal.aborted) setProblem(e instanceof Error ? e.message : 'Could not load the preview.');
+      if (!controller.signal.aborted) setProblem(errorMessage(e, 'Could not load the preview.'));
     } finally {
       if (abort.current === controller) abort.current = null;
       setProgress(null);

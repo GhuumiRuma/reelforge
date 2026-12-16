@@ -6,6 +6,8 @@
  * updated. Only public posts work; nothing here signs in.
  */
 
+import { isAbortError, throwIfAborted } from './abort';
+
 /** Supported public-social download adapters. */
 export type SocialSite = 'tiktok' | 'instagram';
 
@@ -412,12 +414,12 @@ export async function downloadSocial(link: SocialLink, net: SocialNet, o: Social
   const name = SITE_NAMES[link.site];
   let lastStatus = 0;
   for (const url of post.videoUrls) {
-    if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(o.signal);
     try {
       const blob = await fetchRanges(url, post.headers, net, o, `Downloading from ${name}`);
       if (blob) return { blob, title: post.title, author: post.author };
     } catch (e) {
-      if (o.signal?.aborted || (e as Error)?.name === 'AbortError') throw e;
+      if (o.signal?.aborted || isAbortError(e)) throw e;
       lastStatus = (e as { status?: number })?.status ?? lastStatus;
       console.warn(`${name} video link failed`, e);
     }
@@ -445,7 +447,7 @@ async function fetchRanges(url: string, headers: Record<string, string>, net: So
   let total = 0;
   let type = '';
   for (;;) {
-    if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(o.signal);
     const end = total ? Math.min(total, got + CHUNK) - 1 : got + CHUNK - 1;
     let res: Response | null = null;
     for (let attempt = 0; attempt < 3 && !res?.ok; attempt++) {

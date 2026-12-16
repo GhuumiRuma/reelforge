@@ -6,6 +6,7 @@
 import { Download, LoaderCircle, Plus, Share } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { checkSoundbite, encodeSoundbite, NoSoundError, suggestSoundbite, tidyTime } from '../../engine/soundbite';
+import { errorMessage } from '../../lib/errors';
 import { haptic } from '../../lib/haptics';
 import { getAsset } from '../../lib/media';
 import { downloadBlob, formatBytes, formatClock, isAndroid, isIOS, safeFileName } from '../../lib/util';
@@ -35,7 +36,7 @@ const stamp = (t: number) => `${formatClock(t).replace(':', 'm')}s`;
 /** Converts expected memory/quota/no-sound failures into concise recovery text. */
 function saveError(e: unknown): string {
   if (e instanceof NoSoundError) return e.message;
-  const msg = e instanceof Error ? e.message : String(e);
+  const msg = errorMessage(e);
   if (/memory|allocation|quota/i.test(msg)) return 'Your phone ran out of memory. Try a shorter soundbite.';
   return 'Couldn’t save the soundbite. Try again.';
 }

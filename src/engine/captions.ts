@@ -4,6 +4,7 @@
  * export the resulting project text as SRT.
  */
 import type { AudioItem, Project, TextItem, TextStyle } from '../types';
+import { abortError, throwIfAborted } from '../lib/abort';
 import { textItem } from '../lib/defaults';
 import { itemEnd, pickLane } from '../lib/layout';
 import { CAPTION_PRESETS } from '../lib/text';
@@ -124,7 +125,7 @@ export async function transcribe(
     signal,
     onProgress: (f) => onProgress?.({ phase: 'audio', progress: f }),
   });
-  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+  throwIfAborted(signal);
   const w = getWorker();
   const raw = await new Promise<RawWord[]>((resolve, reject) => {
     const cleanup = () => {
@@ -135,7 +136,7 @@ export async function transcribe(
     const onAbort = () => {
       cleanup();
       killWorker();
-      reject(new DOMException('Cancelled', 'AbortError'));
+      reject(abortError());
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     w.onmessage = (e: MessageEvent<CaptionWorkerMessage>) => {

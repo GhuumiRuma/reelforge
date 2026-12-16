@@ -51,6 +51,7 @@ import { Compositor, type DrawLayer } from '../../engine/gl';
 import { readBackgroundRemoval, writeBackgroundRemoval } from '../../lib/background';
 import { DEFAULT_ADJUST } from '../../lib/defaults';
 import { ADJUST_DEFS, computeFx, FILTERS } from '../../lib/filters';
+import { formatPercent, plural } from '../../lib/format';
 import { haptic } from '../../lib/haptics';
 import { findItem, itemEnd, pickLane, setSpeed, transitionOverlap } from '../../lib/layout';
 import { ensureThumbs, getAsset, getImage, getThumbStrip, makeCanvas } from '../../lib/media';
@@ -78,14 +79,10 @@ function useIsMain(id: string): boolean {
   return useEditor((s) => !!s.project?.main.some((m) => m.id === id));
 }
 
-/** Formats normalized fractions as whole-percentage slider labels. */
-const pct = (v: number) => `${Math.round(v * 100)}%`;
 /** Formats duration controls with one decimal place and seconds suffix. */
 const secs = (v: number) => `${v.toFixed(1)}s`;
 /** Converts a zero value to Off while delegating nonzero formatting to a formatter. */
 const off = (f: (v: number) => string) => (v: number) => (v <= 0 ? 'Off' : f(v));
-/** Formats count-sensitive status copy for apply-to-all feedback. */
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Runs fn on every main-track clip in one undoable edit; fn returns whether it changed the clip. */
 function forMain(fn: (m: MainItem, index: number) => boolean): number {
@@ -310,7 +307,7 @@ export function VolumeSheet({ item, onClose }: { item: VideoItem | AudioItem; on
         max={2}
         step={0.01}
         snaps={[1]}
-        format={(v) => (v <= 0 ? 'Muted' : pct(v))}
+        format={(v) => (v <= 0 ? 'Muted' : formatPercent(v))}
         onChange={(v) => set({ volume: v, muted: false })}
         {...gesture}
       />
@@ -646,7 +643,7 @@ export function FiltersSheet({ item, onClose }: { item: Media; onClose: () => vo
         min={0}
         max={1}
         step={0.01}
-        format={pct}
+        format={formatPercent}
         disabled={item.filter === 'none'}
         onChange={(v) =>
           updateItem<Media>(id, (it) => {
@@ -841,7 +838,7 @@ export function MaskSheet({ item, onClose }: { item: VisualItem; onClose: () => 
           min={0.02}
           max={0.5}
           step={0.01}
-          format={(v) => pct(v * 2)}
+          format={(v) => formatPercent(v * 2)}
           onChange={(radius) => set({ radius })}
           {...gesture}
         />
@@ -852,7 +849,7 @@ export function MaskSheet({ item, onClose }: { item: VisualItem; onClose: () => 
         min={0}
         max={0.25}
         step={0.005}
-        format={off((v) => pct(v * 4))}
+        format={off((v) => formatPercent(v * 4))}
         disabled={mask.shape === 'none'}
         onChange={(feather) => set({ feather })}
         {...gesture}
@@ -906,7 +903,7 @@ export function OpacitySheet({ item, onClose }: { item: VisualItem; onClose: () 
 
   return (
     <Sheet title={isMain ? 'Opacity' : 'Opacity and blend'} onClose={onClose}>
-      <Slider label="Opacity" value={value} min={0} max={1} step={0.01} format={pct} onChange={set} {...gesture} />
+      <Slider label="Opacity" value={value} min={0} max={1} step={0.01} format={formatPercent} onChange={set} {...gesture} />
       {keyed && <p className="note">This clip has keyframes, so opacity is set at the playhead.</p>}
       {!isMain && (
         <>

@@ -1,5 +1,6 @@
 import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../types';
 import { isAsset, isClipMeta, isFolder, isProject, normalizeProjectMakeup, SETTING_KEYS } from './backup';
+import { bytesToHex } from './bytes';
 import { NATIVE_LIBRARY_CHUNK_PREFIX, NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX } from './nativePaths';
 
 export const LIBRARY_SNAPSHOT_VERSION = 2;
@@ -92,7 +93,7 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const owned = new Uint8Array(bytes.byteLength);
   owned.set(bytes);
   const digest = await crypto.subtle.digest('SHA-256', owned);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return bytesToHex(new Uint8Array(digest));
 }
 
 const validVersion = (value: unknown): value is LibraryVersion =>

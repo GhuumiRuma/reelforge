@@ -1,4 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
+import { throwIfAborted } from './abort';
 import {
   keepMicrosoftSignIn, microsoftStorageHeaders, restoreMicrosoftSession,
   signInMicrosoft, signOutMicrosoft, supportsMicrosoftStorage,
@@ -8,6 +9,7 @@ import {
   uploadAzureBlobAt, type AzureSasConnection, type CloudFile, type CloudListing,
   type CloudUpload, type DownloadOptions, type ListOptions, type UploadProgress, type UploadRetry,
 } from './cloudStorage';
+import { base64ToBytes, bytesToHex } from './bytes';
 import { mimeFor } from './cloudBrowse';
 import { isNativeApp } from './util';
 
@@ -49,9 +51,6 @@ let current: LibraryConnection | null = null;
 let generation = 0;
 let restoring: Promise<LibraryConnection | null> | null = null;
 const assets = new Map<string, LibraryAsset>();
-const stop = (signal?: AbortSignal) => {
-  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-};
 
 export function validateSettings(raw: LibrarySettings): LibrarySettings {
   if (typeof raw?.tenantId !== 'string' || typeof raw.clientId !== 'string' || typeof raw.serviceAddress !== 'string') {
@@ -103,7 +102,7 @@ export function parseLibrarySetup(text: string): LibrarySettings {
     try {
       const encoded = text.slice(start + PREFIX.length).split(/\s/)[0].replace(/-/g, '+').replace(/_/g, '/');
       const raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(
-        Uint8Array.from(atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=')), (c) => c.charCodeAt(0)),
+        base64ToBytes(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=')),
       ));
       if (raw.version !== 1) throw new CloudStorageError('This setup code version is not supported. Copy a version 1 StreamStudio code.');
       return validateSettings(raw);
@@ -171,9 +170,9 @@ export async function connectLibrary(settings: LibrarySettings, staySignedIn: bo
     if (!listing || !Array.isArray(listing.assets) || !Number.isSafeInteger(listing.usedBytes) || !Number.isSafeInteger(listing.limitBytes)) {
       throw new CloudStorageError('This address did not return a StreamStudio library. Check the setup code and broker version.');
     }
-    stop(signal);
+    throwIfAborted(signal);
     connection.remembered = staySignedIn && await keepMicrosoftSignIn();
-    stop(signal);
+    throwIfAborted(signal);
     localStorage.setItem(LIBRARY_SETTINGS_KEY, JSON.stringify({ ...checked, staySignedIn }));
     current = connection;
     notifyCloudConnectionChanged();
@@ -193,7 +192,7 @@ export async function disconnectLibrary(): Promise<void> {
 }
 
 async function broker<T>(connection: LibraryConnection, path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  stop(signal);
+  throwIfAborted(signal);
   const checked = validateSettings(connection);
   if (!isLibrarySettingsTrusted(checked)) {
     if (current === connection) {
@@ -221,10 +220,10 @@ async function broker<T>(connection: LibraryConnection, path: string, method: st
     const url = new URL(path, checked.serviceAddress);
     response = isNativeApp() ? await (await import('./native')).nativeFetch(url, init) : await fetch(url, init);
   } catch (error) {
-    stop(signal);
+    throwIfAborted(signal);
     throw new CloudStorageError('Could not reach the shared library. Check its address and your connection, then try again.', { code: 'network', cause: error });
   }
-  stop(signal);
+  throwIfAborted(signal);
   if (!response.ok) {
     const code = response.status === 401 ? 'signed-out' : response.status === 403 ? 'denied'
       : response.status === 404 ? 'not-found' : response.status >= 500 ? 'unavailable' : undefined;
@@ -251,11 +250,11 @@ async function broker<T>(connection: LibraryConnection, path: string, method: st
 export async function hashLibraryBlob(blob: Blob, signal?: AbortSignal): Promise<string> {
   const hash = sha256.create();
   for (let offset = 0; offset < blob.size; offset += HASH_CHUNK) {
-    stop(signal);
+    throwIfAborted(signal);
     hash.update(new Uint8Array(await blob.slice(offset, offset + HASH_CHUNK).arrayBuffer()));
   }
-  stop(signal);
-  return Array.from(hash.digest(), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  throwIfAborted(signal);
+  return bytesToHex(hash.digest());
 }
 
 export const libraryCategory = (asset: LibraryAsset): string => ({
@@ -363,7 +362,7 @@ export async function uploadLibraryReel(connection: LibraryConnection, blob: Blo
     try { await send(result.grant); }
     catch (error) {
       if (!(error instanceof CloudStorageError) || error.code !== 'denied') throw error;
-      stop(options.signal);
+      throwIfAborted(options.signal);
       const refreshed = await broker<Grant>(connection, `library/assets/${encodeURIComponent(result.asset.assetId)}/upload-grant`, 'POST', undefined, options.signal);
       await send(refreshed);
     }
@@ -375,7 +374,7 @@ export async function uploadLibraryReel(connection: LibraryConnection, blob: Blo
   } else if (result.asset.state !== 'committed') {
     throw new CloudStorageError('The library returned an unfinished file without an upload grant.');
   }
-  stop(options.signal);
+  throwIfAborted(options.signal);
   options.onProgress?.({ uploaded: blob.size, total: blob.size, block: 1, blocks: 1 });
   return { blobName: `Reels/${name}`, size: blob.size };
 }

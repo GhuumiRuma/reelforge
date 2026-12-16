@@ -2,17 +2,15 @@ import { useBack } from '../lib/back';
 import { useEditor } from '../state/store';
 import { cancelEditorPointers } from './editorPointers';
 
-/** Undo editor changes before leaving, while sheets and dialogs remain higher back targets. */
+/**
+ * Back leaves the editor, once sheets and dialogs above it have closed.
+ * Edits autosave on the way out, so Back never reverts work; Undo does that on purpose.
+ */
 export function useEditorBack(active: boolean, leave: () => void) {
   useBack(active, () => {
     cancelEditorPointers();
     const state = useEditor.getState();
     if (state.gestureBase) state.endGesture();
-    const current = useEditor.getState();
-    if (current.past.length) {
-      current.undo();
-      return false;
-    }
     leave();
   }, false);
 }

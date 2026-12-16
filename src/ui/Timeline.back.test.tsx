@@ -53,7 +53,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('stops a held trim and edge autoscroll before Back undoes it', async () => {
+it('stops a held trim and edge autoscroll before Back commits it and leaves', async () => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 1 }));
   vi.stubGlobal('history', { pushState: vi.fn(), back: vi.fn() });
   const { newProject, colorItem } = await import('../lib/defaults');
@@ -99,14 +99,16 @@ it('stops a held trim and edge autoscroll before Back undoes it', async () => {
   expect(base).not.toBeNull();
   expect(state.project.main[0].duration).not.toBe(before.main[0].duration);
   window.dispatchEvent(new Event('popstate'));
-  expect(state.project).toEqual(before);
-  expect(state.future).toHaveLength(1);
+  expect(leave).toHaveBeenCalledOnce();
+  // Back commits the held trim instead of undoing it, and stops the edge autoscroll.
+  const trimmed = structuredClone(state.project);
+  expect(trimmed.main[0].duration).not.toBe(before.main[0].duration);
+  expect(state.past).toHaveLength(1);
+  expect(state.future).toHaveLength(0);
 
   for (const callback of [...harness.frames.values()]) callback(performance.now() + 32);
   canvasElement.props.onPointerMove(pointer(5));
   canvasElement.props.onPointerUp({ ...pointer(5), type: 'pointerup' });
-  expect(state.project).toEqual(before);
-  expect(state.future).toHaveLength(1);
-  window.dispatchEvent(new Event('popstate'));
-  expect(leave).toHaveBeenCalledOnce();
+  expect(state.project).toEqual(trimmed);
+  expect(state.past).toHaveLength(1);
 });

@@ -8,6 +8,8 @@ import { DEFAULT_PREFS, MIN_TAKE, cleanPrefs, formatSpeed, remainingBudget, take
 import type { CameraPrefs, Take } from '../engine/live/takes';
 import { afterClosing, useBack } from '../lib/back';
 import { pickFiles } from '../lib/device';
+import { errorMessage } from '../lib/errors';
+import { plural } from '../lib/format';
 import { haptic } from '../lib/haptics';
 import { goHome } from '../lib/route';
 import { uid } from '../lib/util';
@@ -40,8 +42,6 @@ const TABS: { id: TrayId; label: string; icon: ReactNode }[] = [
 
 const PREFS_KEY = 'rf-camera';
 const AT_LONGEST = 'Your video is at its longest. Delete a take or choose a longer limit in Timer.';
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The camera: record in takes with effects live on the picture, then carry the takes into a new project. */
 export function Camera() {
@@ -168,7 +168,7 @@ export function Camera() {
         setMediaName(file.name);
         dispatch({ type: 'backdrop', id: 'media' });
       } catch (error) {
-        toast(error instanceof Error ? error.message : "That file couldn't be used as a background.");
+        toast(errorMessage(error, "That file couldn't be used as a background."));
       }
     });
   };

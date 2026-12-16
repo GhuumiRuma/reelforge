@@ -4,6 +4,7 @@
  * grayscale alpha results to the main-thread coordinator.
  */
 import { env, pipeline, RawImage } from '@huggingface/transformers';
+import { errorMessage } from '../lib/errors';
 
 /** Main-thread request containing transferable RGBA pixels plus an unambiguous correlation id. */
 export interface BackgroundRequest {
@@ -95,6 +96,6 @@ self.onmessage = (event: MessageEvent<BackgroundRequest>) => {
   queue = queue
     .then(() => run(request))
     .catch((error: unknown) => {
-      post({ type: 'error', id: request.id, message: error instanceof Error ? error.message : String(error) });
+      post({ type: 'error', id: request.id, message: errorMessage(error) });
     });
 };

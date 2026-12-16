@@ -8,6 +8,7 @@
  * guide to which clients still work.
  */
 import type { Types } from 'youtubei.js/agnostic';
+import { isAbortError, throwIfAborted } from './abort';
 import { hasHostNetwork } from './hostNetwork';
 import { anyFetch, isNative } from './native';
 
@@ -277,7 +278,7 @@ async function fetchStream(
   const parts: Blob[] = [];
   let got = from;
   for (;;) {
-    if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(o.signal);
     const end = total ? Math.min(total, got + CHUNK) - 1 : got + CHUNK - 1;
     let res: Response | null = null;
     for (let attempt = 0; attempt < 3 && !res?.ok; attempt++) {
@@ -325,7 +326,7 @@ async function prepareYouTube<T>(
     else reason ??= why;
   };
   for (const client of CLIENTS) {
-    if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(o.signal);
     try {
       const info = await yt.getBasicInfo(id, { client });
       const status = info.playability_status?.status;
@@ -367,7 +368,7 @@ async function prepareYouTube<T>(
         label,
       );
     } catch (e) {
-      if (o.signal?.aborted || (e as Error)?.name === 'AbortError') throw e;
+      if (o.signal?.aborted || isAbortError(e)) throw e;
       console.warn(`YouTube client ${client} failed`, e);
       // youtubei.js throws, rather than returns, when YouTube says the video can't be played at all.
       const said = (e as { info?: { status?: string; reason?: string } })?.info;

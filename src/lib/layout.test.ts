@@ -7,6 +7,8 @@ import {
   canvasSize,
   clonePlain,
   duplicateItem,
+  findItem,
+  mainIndexAt,
   moveMainItem,
   normalize,
   pickLane,
@@ -269,5 +271,43 @@ describe('canvasSize', () => {
     expect(canvasSize('9:16', 1080)).toEqual({ w: 1080, h: 1920 });
     expect(canvasSize('16:9', 1080)).toEqual({ w: 1920, h: 1080 });
     expect(canvasSize('1:1', 720)).toEqual({ w: 720, h: 720 });
+  });
+});
+
+describe('item lookup', () => {
+  it('finds an item on any track and stays correct when the project changes in place', () => {
+    const p = newProject('t');
+    const a = videoItem(asset(4));
+    const b = videoItem(asset(6));
+    const text = textItem('hi', 0, 2);
+    p.main.push(a, b);
+    p.texts.push(text);
+    expect(findItem(p, b.id)).toEqual({ item: b, kind: 'main', index: 1 });
+    expect(findItem(p, b.id)?.item).toBe(b);
+    expect(findItem(p, text.id)).toEqual({ item: text, kind: 'texts', index: 0 });
+    expect(findItem(p, 'missing')).toBeNull();
+    expect(findItem(p, null)).toBeNull();
+
+    p.main.splice(0, 1);
+    expect(findItem(p, b.id)).toEqual({ item: b, kind: 'main', index: 0 });
+    p.main.length = 0;
+    expect(findItem(p, b.id)).toBeNull();
+    p.overlays.push(b);
+    expect(findItem(p, b.id)).toEqual({ item: b, kind: 'overlays', index: 0 });
+  });
+
+  it('picks the main clip under a time, preferring the later of two overlapping clips', () => {
+    const p = newProject('t');
+    const a = videoItem(asset(4));
+    const b = videoItem(asset(6));
+    b.transition = { type: 'fade', duration: 1 };
+    p.main.push(a, b);
+    normalize(p);
+    expect(mainIndexAt(p.main, 0)).toBe(0);
+    expect(mainIndexAt(p.main, 3.5)).toBe(1);
+    expect(mainIndexAt(p.main, 8.5)).toBe(1);
+    expect(mainIndexAt(p.main, 9.5)).toBe(-1);
+    expect(mainIndexAt(p.main, 20)).toBe(-1);
+    expect(mainIndexAt([], 1)).toBe(-1);
   });
 });

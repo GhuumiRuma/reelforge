@@ -7,6 +7,7 @@
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import type { Project, VideoItem } from '../types';
 import { readBackgroundRemoval } from '../lib/background';
+import { errorMessage } from '../lib/errors';
 import { hasMakeup } from '../lib/magicMirror';
 import { MakeupFrames, makeupReady, prepareMakeup } from './magicMirror';
 import { canvasSize, projectDuration } from '../lib/layout';
@@ -523,7 +524,7 @@ export class PreviewEngine {
         .catch((error) => {
           if (!this.failedMattes.has(key)) return;
           console.warn('Background cutout failed', error);
-          this.opts.onBackgroundError?.(error instanceof Error ? error.message : 'Could not remove this background.');
+          this.opts.onBackgroundError?.(errorMessage(error, 'Could not remove this background.'));
         });
     }
     return frame;

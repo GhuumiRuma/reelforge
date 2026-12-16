@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { subjectMatte, SUBJECT_SAMPLE_RATE, subjectMatteKey } from '../engine/background';
+import { errorMessage } from '../lib/errors';
 import { uid } from '../lib/util';
 import { Sheet, Toggle } from './common';
 import { confirmDialog } from './dialog';
@@ -45,7 +46,7 @@ export function CameraSnippet({ onClose, onTake }: {
         release();
         setError(e instanceof Error && e.name === 'NotAllowedError'
           ? 'Allow camera and microphone access, then reopen the recorder.'
-          : e instanceof Error ? e.message : 'Could not open the camera.');
+          : errorMessage(e, 'Could not open the camera.'));
         setPhase('failed');
       }
     }
@@ -102,7 +103,7 @@ export function CameraSnippet({ onClose, onTake }: {
         timer = setTimeout(() => void sample(), 1000 / SUBJECT_SAMPLE_RATE);
       } catch (e) {
         if (ctl.signal.aborted) return;
-        setError(e instanceof Error ? e.message : 'Live cutout failed.');
+        setError(errorMessage(e, 'Live cutout failed.'));
         toggle(false);
       }
     }
@@ -139,7 +140,7 @@ export function CameraSnippet({ onClose, onTake }: {
       recorder.current = rec;
       setPhase('recording');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not start recording.');
+      setError(errorMessage(e, 'Could not start recording.'));
     }
   }
 

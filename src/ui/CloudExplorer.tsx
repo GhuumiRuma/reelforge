@@ -24,6 +24,7 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { afterClosing, useBack } from '../lib/back';
+import { isAbortError } from '../lib/abort';
 import {
   breadcrumbs,
   displayName,
@@ -52,6 +53,7 @@ import {
   signedCloudUrl, connectionLabel, type CloudConnection,
 } from '../lib/cloudAccess';
 import { downloadSummary, downloadToDevice, fetchAsFiles, overallFraction, type TransferProgress } from '../lib/cloudTransfer';
+import { plural } from '../lib/format';
 import { haptic } from '../lib/haptics';
 import { goHome, openStudioSource } from '../lib/route';
 import { ago, formatBytes } from '../lib/util';
@@ -106,12 +108,9 @@ const readPrefs = (): Prefs => {
 const labelOf = connectionLabel;
 const targetOf = (connection: CloudConnection | null) => connection?.provider === 'streamstudio-library'
   ? `${connection.serviceAddress}|${connection.tenantId}|${connection.clientId}` : connection?.containerUrl;
-const isAbort = (error: unknown) => (error as { name?: string } | null)?.name === 'AbortError';
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** What to tell the person when a transfer stops: cancelled part-way, or failed. */
 function stopText(error: unknown, progress: TransferProgress | null, verb: string): string {
-  if (isAbort(error)) {
+  if (isAbortError(error)) {
     return progress && progress.finished > 0 ? `Stopped after ${progress.finished} of ${progress.count}` : `${verb} cancelled`;
   }
   return error instanceof Error && error.message ? error.message : `${verb} failed. Try again.`;
@@ -342,7 +341,7 @@ export function CloudExplorer() {
       }
       if (result.missing.length > 0 && mounted.current) refresh();
     } catch (error) {
-      toast(stopText(error, latest.current, 'Download'), isAbort(error) ? 'info' : 'error');
+      toast(stopText(error, latest.current, 'Download'), isAbortError(error) ? 'info' : 'error');
     } finally {
       untrack();
     }
@@ -389,7 +388,7 @@ export function CloudExplorer() {
       const cloudActivityKeys = usable.filter((file) => !missingPaths.has(file.path)).map((file) => cloudActivityKey(conn, file));
       navigating = await startProject(fetched, { replace: true, cloudActivityKeys });
     } catch (error) {
-      toast(stopText(error, latest.current, 'Fetching'), isAbort(error) ? 'info' : 'error');
+      toast(stopText(error, latest.current, 'Fetching'), isAbortError(error) ? 'info' : 'error');
     } finally {
       untrack();
       if (!navigating && mounted.current) setLeaving(false);

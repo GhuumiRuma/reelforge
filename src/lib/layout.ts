@@ -141,19 +141,35 @@ export function allItems(p: Project): Item[] {
   return [...p.main, ...p.overlays, ...p.texts, ...p.audios];
 }
 
+/** Where an item was last found in a project object, kept so repeated lookups skip the scan. */
+const itemSpots = new WeakMap<object, Map<string, { kind: TrackKind; index: number }>>();
+
 /**
  * Finds an item and its owning track/index anywhere in the project.
  * Missing or null IDs return `null`, allowing stale UI selections to fail safely.
+ *
+ * Every selector and drag callback asks for the same selected item on each store update. The last
+ * spot found is remembered per project object and trusted only while that slot still holds the ID,
+ * so edits made in place (drafts, or projects that are not frozen) never return a stale answer.
  */
 export function findItem(
   p: Project,
   id: string | null | undefined,
 ): { item: Item; kind: TrackKind; index: number } | null {
   if (!id) return null;
+  const spots = itemSpots.get(p);
+  const spot = spots?.get(id);
+  if (spot) {
+    const item = (p[spot.kind] as Item[])[spot.index];
+    if (item?.id === id) return { item, kind: spot.kind, index: spot.index };
+  }
   for (const kind of ALL_TRACKS) {
     const arr = p[kind] as Item[];
     const index = arr.findIndex((i) => i.id === id);
-    if (index >= 0) return { item: arr[index], kind, index };
+    if (index < 0) continue;
+    if (spots) spots.set(id, { kind, index });
+    else itemSpots.set(p, new Map([[id, { kind, index }]]));
+    return { item: arr[index], kind, index };
   }
   return null;
 }
@@ -240,11 +256,15 @@ export function activeMain(main: MainItem[], t: number): ActiveMain | null {
   return { a, b: null, progress: 0 };
 }
 
-/** Index of the main clip under time t (the later one while two overlap), or -1. */
+/**
+ * Index of the main clip under time t (the later one while two overlap), or -1.
+ * Main clips are ordered by start, so the scan stops at the first clip that begins after `t`.
+ */
 export function mainIndexAt(main: MainItem[], t: number): number {
   let idx = -1;
   for (let i = 0; i < main.length; i++) {
-    if (main[i].start <= t + EPS && t < itemEnd(main[i]) - EPS) idx = i;
+    if (main[i].start > t + EPS) break;
+    if (t < itemEnd(main[i]) - EPS) idx = i;
   }
   return idx;
 }

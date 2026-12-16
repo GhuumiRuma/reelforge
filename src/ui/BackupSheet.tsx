@@ -21,6 +21,7 @@ import {
   type OpenedBackup,
   type RestoreSummary,
 } from '../lib/backup';
+import { isAbortError } from '../lib/abort';
 import { markBackedUp, readLastBackup } from '../lib/backupReminder';
 import { appStore } from '../lib/backupStore';
 import { BUILD_ID } from '../lib/build';
@@ -31,6 +32,7 @@ import {
   uploadAzureBlob,
 } from '../lib/cloudStorage';
 import { holdWakeLock, pickFiles } from '../lib/device';
+import { errorMessage } from '../lib/errors';
 import { haptic } from '../lib/haptics';
 import { ago, downloadBlob, formatBytes, isNativeApp } from '../lib/util';
 import { Progress, Sheet, Toggle } from './common';
@@ -75,13 +77,10 @@ interface JobContext {
   show(progress: number | null, label?: string): void;
 }
 
-/** Detects cancellation without depending on the concrete AbortError realm. */
-const isAbort = (e: unknown) => (e as { name?: string } | null)?.name === 'AbortError';
-
 /** Converts storage/background failures into actionable, user-facing backup messages. */
 function describe(e: unknown): string {
   if (e instanceof BackupError) return e.message;
-  const msg = e instanceof Error ? e.message : String(e ?? '');
+  const msg = errorMessage(e);
   const name = (e as { name?: string } | null)?.name;
   if (name === 'QuotaExceededError' || /quota|no space|not enough space|ENOSPC|disk full|storage full/i.test(msg)) {
     return 'There isn’t enough free space on this phone. Free some up and try again.';
@@ -280,7 +279,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         haptic('medium');
         return { kind: 'saved', saved: { ...built, where, shared: false, uploaded } };
       } catch (e) {
-        if (isAbort(e)) return { kind: 'home' };
+        if (isAbortError(e)) return { kind: 'home' };
         console.error(e);
         return {
           kind: 'error',
@@ -303,7 +302,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         if (result === 'shared') markDone();
         return { kind: 'saved', saved: { ...saved, shared: saved.shared || result === 'shared' } };
       } catch (e) {
-        if (isAbort(e)) return { kind: 'saved', saved };
+        if (isAbortError(e)) return { kind: 'saved', saved };
         console.error(e);
         return { kind: 'error', title: 'Couldn’t share the backup', message: describe(e), retry: { kind: 'share', saved }, shareInstead: null };
       }
@@ -320,7 +319,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         haptic('medium');
         return { kind: 'restored', opened, name, summary };
       } catch (e) {
-        if (isAbort(e)) return { kind: 'restored', opened, name, summary: null };
+        if (isAbortError(e)) return { kind: 'restored', opened, name, summary: null };
         console.error(e);
         return {
           kind: 'error',

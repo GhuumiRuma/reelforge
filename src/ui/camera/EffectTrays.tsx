@@ -4,6 +4,7 @@ import { effectsOf, effectsVersion, onEffectsChanged } from '../../engine/live/e
 import type { EffectKind, EffectOf } from '../../engine/live/effects';
 import { newSticker } from '../../engine/live/state';
 import type { StickerLive } from '../../engine/live/state';
+import { formatPercent } from '../../lib/format';
 import { Slider } from '../common';
 import { tileArt } from './preview';
 import { Tile, Tiles, Tray } from './Tray';
@@ -14,8 +15,6 @@ export function useEffects<K extends EffectKind>(kind: K): EffectOf<K>[] {
   return useMemo(() => effectsOf(kind), [kind, version]);
 }
 
-const percent = (v: number) => `${Math.round(v * 100)}%`;
-
 export function LooksTray({ look, amount, onLook, onAmount }: { look: string; amount: number; onLook: (id: string) => void; onAmount: (value: number) => void }) {
   const looks = useEffects('look');
   return (
@@ -25,7 +24,7 @@ export function LooksTray({ look, amount, onLook, onAmount }: { look: string; am
           <Tile key={def.id} label={def.name} selected={def.id === look} onClick={() => onLook(def.id)} art={tileArt(def)} />
         ))}
       </Tiles>
-      {look !== 'none' && <Slider label="Strength" value={amount} min={0} max={1} step={0.01} format={percent} onChange={onAmount} />}
+      {look !== 'none' && <Slider label="Strength" value={amount} min={0} max={1} step={0.01} format={formatPercent} onChange={onAmount} />}
     </Tray>
   );
 }

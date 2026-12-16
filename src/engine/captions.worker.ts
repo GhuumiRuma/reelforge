@@ -4,6 +4,7 @@
  * limits, and converts model word timestamps back to project-relative seconds.
  */
 import { env, pipeline } from '@huggingface/transformers';
+import { errorMessage } from '../lib/errors';
 
 /** Whisper model sizes accepted by the lazy pipeline loader. */
 export type CaptionModel = 'tiny' | 'base';
@@ -172,6 +173,6 @@ async function run(req: CaptionRequest) {
 self.onmessage = (e: MessageEvent<CaptionRequest>) => {
   if (e.data?.type !== 'run') return;
   run(e.data).catch((err: unknown) => {
-    post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+    post({ type: 'error', message: errorMessage(err) });
   });
 };

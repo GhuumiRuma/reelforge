@@ -1,6 +1,7 @@
 import { Droplet, ImagePlus, Images, Pipette } from 'lucide-react';
 import type { CutoutStatus } from '../../engine/live/session';
 import type { GreenMode, GreenState } from '../../engine/live/state';
+import { formatPercent } from '../../lib/format';
 import { Progress, Segmented, Slider, Swatches } from '../common';
 import { useEffects } from './EffectTrays';
 import { tileArt } from './preview';
@@ -14,8 +15,6 @@ const MODES: { value: GreenMode; label: string }[] = [
   { value: 'color', label: 'Green screen' },
   { value: 'subject', label: 'Auto green screen' },
 ];
-
-const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 export interface GreenTrayProps {
   green: GreenState;
@@ -99,19 +98,19 @@ export function GreenTray({ green, backdrop, cutout, mediaName, onGreen, onBackd
           <summary>Fine-tune</summary>
           {green.mode === 'color' ? (
             <>
-              <Slider label="Strength" value={green.similarity} min={0.05} max={0.6} step={0.01} format={percent} onChange={(similarity) => onGreen({ similarity })} />
+              <Slider label="Strength" value={green.similarity} min={0.05} max={0.6} step={0.01} format={formatPercent} onChange={(similarity) => onGreen({ similarity })} />
               <Slider
                 label="Edge softness"
                 value={green.smoothness}
                 min={0}
                 max={0.4}
                 step={0.01}
-                format={(v) => (v === 0 ? 'Off' : percent(v / 0.4))}
+                format={(v) => (v === 0 ? 'Off' : formatPercent(v / 0.4))}
                 onChange={(smoothness) => onGreen({ smoothness })}
               />
             </>
           ) : (
-            <Slider label="Edge softness" value={green.feather} min={0.01} max={0.49} step={0.01} format={percent} onChange={(feather) => onGreen({ feather })} />
+            <Slider label="Edge softness" value={green.feather} min={0.01} max={0.49} step={0.01} format={formatPercent} onChange={(feather) => onGreen({ feather })} />
           )}
         </details>
       )}

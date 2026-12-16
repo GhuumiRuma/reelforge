@@ -9,6 +9,7 @@ import { Compositor } from '../gl';
 import { TextCache } from '../scene';
 import { textItem } from '../../lib/defaults';
 import { acquireWakeLock } from '../../lib/device';
+import { errorMessage } from '../../lib/errors';
 import { kindOf } from '../../lib/media';
 import { TEXT_PRESETS } from '../../lib/text';
 import { clamp, uid } from '../../lib/util';
@@ -213,7 +214,7 @@ export class LiveSession {
     try {
       this.comp = new Compositor(canvas, { preserve: true });
     } catch (error) {
-      throw new LiveError('webgl', error instanceof Error ? error.message : 'WebGL is not available.');
+      throw new LiveError('webgl', errorMessage(error, 'WebGL is not available.'));
     }
     this.canvas = canvas;
     host.appendChild(canvas);
@@ -754,7 +755,7 @@ export class LiveSession {
         this.matteCtl = null;
         this.matteFailed = true;
         this.matte = null;
-        this.cb.onCutout({ phase: 'error', progress: null, message: error instanceof Error ? error.message : 'The cutout stopped.' });
+        this.cb.onCutout({ phase: 'error', progress: null, message: errorMessage(error, 'The cutout stopped.') });
       }
     };
     void step();

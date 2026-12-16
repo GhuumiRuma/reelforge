@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { prepareMakeup } from '../engine/magicMirror';
 import { markLibraryChanged } from '../lib/db';
+import { errorMessage } from '../lib/errors';
 import {
   DEFAULT_MAKEUP, hasMakeup, MAKEUP_FEATURES, normalizeMakeup, readMakeupPresets, saveMakeupPresets,
   type Makeup, type MakeupPreset,
@@ -69,7 +70,7 @@ export function MagicMirror({
       if (active.current) onApply(draft);
     } catch (error) {
       console.error(error);
-      if (active.current) toast(error instanceof Error ? error.message : 'Could not load MagicMirror.', 'error');
+      if (active.current) toast(errorMessage(error, 'Could not load MagicMirror.'), 'error');
     } finally {
       if (active.current) setLoading(false);
     }
