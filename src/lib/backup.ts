@@ -29,7 +29,7 @@ import {
 } from '../types';
 import { isBackgroundRemoval } from './background';
 import { projectMediaIds, type ClipRecord } from './db';
-import { MAKEUP_PRESETS_KEY, normalizeMakeup } from './magicMirror';
+import { isMakeup, MAKEUP_PRESETS_KEY, normalizeMakeup } from './magicMirror';
 
 /** File suffix recognized as ReelForge's portable backup container. */
 export const BACKUP_EXTENSION = '.rfbackup';
@@ -427,11 +427,24 @@ function isItem(v: unknown): boolean {
   if (v.backgroundRemoval !== undefined && !isBackgroundRemoval(v.backgroundRemoval)) return false;
   if (v.makeup !== undefined) {
     if (v.type !== 'video' && v.type !== 'image') return false;
-    const makeup = normalizeMakeup(v.makeup);
-    if (!makeup) return false;
-    v.makeup = makeup;
+    if (!normalizeMakeup(v.makeup)) return false;
   }
   return !USES_MEDIA.includes(v.type) || isId(v.mediaId);
+}
+
+/** Migrates legacy makeup without changing the validated source used for integrity hashing. */
+export function normalizeProjectMakeup(project: Project): Project {
+  const track = (items: Project['main']) => items.map((item) => {
+    if ((item.type !== 'video' && item.type !== 'image') || item.makeup === undefined || isMakeup(item.makeup)) return item;
+    const makeup = normalizeMakeup(item.makeup);
+    return makeup ? { ...item, makeup } : item;
+  });
+  const main = track(project.main);
+  const overlays = track(project.overlays);
+  return main.every((item, index) => item === project.main[index])
+    && overlays.every((item, index) => item === project.overlays[index])
+    ? project
+    : { ...project, main, overlays };
 }
 
 /** Validates the optional image branding attached to a project document. */
@@ -652,7 +665,8 @@ export async function restoreBackup(opened: OpenedBackup, store: BackupStore, op
   onProgress?.(0.99, 'Restoring projects…');
   for (const p of index.projects) {
     check();
-    const restored = p.folderId && !folderIds.has(p.folderId) ? { ...p, folderId: null } : p;
+    const migrated = normalizeProjectMakeup(p);
+    const restored = p.folderId && !folderIds.has(p.folderId) ? { ...migrated, folderId: null } : migrated;
     const existing = await store.getProject(restored.id);
     if (!existing) {
       await store.saveProject(restored);

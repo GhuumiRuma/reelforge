@@ -1,5 +1,5 @@
 import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../types';
-import { isAsset, isClipMeta, isFolder, isProject, SETTING_KEYS } from './backup';
+import { isAsset, isClipMeta, isFolder, isProject, normalizeProjectMakeup, SETTING_KEYS } from './backup';
 import { NATIVE_LIBRARY_CHUNK_PREFIX, NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX } from './nativePaths';
 
 export const LIBRARY_SNAPSHOT_VERSION = 2;
@@ -193,7 +193,9 @@ export async function parseLibraryManifest(text: string): Promise<LibrarySnapsho
     createdAt: raw.createdAt,
     build: raw.build,
     recordsHash: raw.recordsHash,
-    records,
+    records: records.map((record) => record.kind === 'project' && !record.deleted
+      ? { ...record, value: normalizeProjectMakeup(record.value) }
+      : record),
     settings,
   };
 }

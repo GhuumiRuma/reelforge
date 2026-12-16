@@ -10,6 +10,7 @@ import {
   backupFileName,
   estimateBackup,
   isProject,
+  normalizeProjectMakeup,
   openBackup,
   restoreBackup,
   writeBackup,
@@ -326,7 +327,10 @@ describe('restoring a backup', () => {
 
     expect(isProject(restored)).toBe(true);
     expect(image.makeup).toMatchObject(legacy);
-    expect(image.makeup?.foundation.amount).toBe(0);
+    expect(image.makeup).not.toHaveProperty('foundation');
+    const migrated = normalizeProjectMakeup(restored);
+    expect(migrated.main[0]).toHaveProperty('makeup.foundation.amount', 0);
+    expect(image.makeup).not.toHaveProperty('foundation');
   });
 
   it('brings back projects, files, clips, folders and settings on an empty phone', async () => {

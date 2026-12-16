@@ -67,6 +67,10 @@ function paintStroke(ctx: CanvasRenderingContext2D, points: Point[], color: stri
 function paintMakeup(ctx: CanvasRenderingContext2D, points: Point[], makeup: Makeup) {
   const { width, height } = ctx.canvas;
   const at = (index: number) => ({ x: points[index].x * width, y: points[index].y * height });
+  const leftFace = at(234);
+  const rightFace = at(454);
+  const faceWidth = Math.hypot(leftFace.x - rightFace.x, leftFace.y - rightFace.y);
+  const strokeWidth = (fraction: number) => Math.max(0.5, faceWidth * fraction);
   const average = (indices: number[]) => {
     const values = indices.map(at);
     return {
@@ -89,12 +93,16 @@ function paintMakeup(ctx: CanvasRenderingContext2D, points: Point[], makeup: Mak
     const radiusX = (face.maxX - face.minX) * 0.55;
     const radiusY = (face.maxY - face.minY) * 0.58;
     const center = { x: (face.minX + face.maxX) / 2, y: (face.minY + face.maxY) / 2 };
-    const tint = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, Math.max(radiusX, radiusY));
+    ctx.save();
+    ctx.translate(center.x, center.y);
+    ctx.scale(radiusX, radiusY);
+    const tint = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
     tint.addColorStop(0, makeup.foundation.color);
     tint.addColorStop(1, `${makeup.foundation.color}00`);
     ctx.globalAlpha = makeup.foundation.amount * 0.3;
     ctx.fillStyle = tint;
-    ctx.fillRect(center.x - radiusX, center.y - radiusY, radiusX * 2, radiusY * 2);
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
   }
   if (makeup.contour.amount) {
     for (const { cheek, side } of EYES) {
@@ -107,12 +115,9 @@ function paintMakeup(ctx: CanvasRenderingContext2D, points: Point[], makeup: Mak
   }
   if (makeup.highlight.amount) {
     const forehead = average([10, 151, 9]);
-    const nose = average([27, 30, 33]);
+    const nose = average([168, 6, 4, 1]);
     const lipTop = average([61, 291, 0]);
     const highlightColor = makeup.highlight.color;
-    const left = at(234);
-    const right = at(454);
-    const faceWidth = Math.hypot(left.x - right.x, left.y - right.y);
     paintSoftBlend(ctx, forehead, faceWidth * 0.18, highlightColor, makeup.highlight.amount * 0.42);
     paintSoftBlend(ctx, nose, faceWidth * 0.12, highlightColor, makeup.highlight.amount * 0.5);
     paintSoftBlend(ctx, lipTop, faceWidth * 0.14, highlightColor, makeup.highlight.amount * 0.45);
@@ -140,25 +145,25 @@ function paintMakeup(ctx: CanvasRenderingContext2D, points: Point[], makeup: Mak
       ctx.fill();
     }
     if (makeup.browSides.amount) {
-      paintStroke(ctx, brow.map(at), makeup.browSides.color, makeup.browSides.amount * 0.8, 4);
+      paintStroke(ctx, brow.map(at), makeup.browSides.color, makeup.browSides.amount * 0.8, strokeWidth(0.016));
     }
     if (makeup.brows.amount) {
       const brows = [...brow.map(at)];
-      paintStroke(ctx, brows, makeup.brows.color, makeup.brows.amount * 0.8, 3);
+      paintStroke(ctx, brows, makeup.brows.color, makeup.brows.amount * 0.8, strokeWidth(0.012));
     }
     if (makeup.eyeliner.amount) {
-      paintStroke(ctx, lid.map(at), makeup.eyeliner.color, makeup.eyeliner.amount * 0.8, 2.5);
+      paintStroke(ctx, lid.map(at), makeup.eyeliner.color, makeup.eyeliner.amount * 0.8, strokeWidth(0.01));
     }
     if (makeup.waterline.amount) {
-      paintStroke(ctx, lowerLid.map(at), makeup.waterline.color, makeup.waterline.amount * 0.7, 1.8);
+      paintStroke(ctx, lowerLid.map(at), makeup.waterline.color, makeup.waterline.amount * 0.7, strokeWidth(0.007));
     }
     if (makeup.lashes.amount) {
       const lashes = [lid[0], lid[1], lid[2], lid[3], lid[4], lid[5], lid[6], lid[7], lid[8]];
-      paintStroke(ctx, lashes.map(at), makeup.lashes.color, makeup.lashes.amount * 0.9, 2.2);
+      paintStroke(ctx, lashes.map(at), makeup.lashes.color, makeup.lashes.amount * 0.9, strokeWidth(0.009));
     }
     if (makeup.lowerLashes.amount) {
       const lower = lowerLid.map(at);
-      paintStroke(ctx, lower, makeup.lowerLashes.color, makeup.lowerLashes.amount * 0.75, 1.8);
+      paintStroke(ctx, lower, makeup.lowerLashes.color, makeup.lowerLashes.amount * 0.75, strokeWidth(0.007));
     }
     if (makeup.blush.amount) {
       const center = at(cheek);

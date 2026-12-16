@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newProject } from './defaults';
+import { imageItem, newProject } from './defaults';
 import { LIBRARY_CHUNK_PREFIX, compareLibraryVersions, createLibraryManifest, parseLibraryManifest, sha256Hex } from './librarySnapshot';
 
 describe('the versioned recovery manifest', () => {
@@ -21,6 +21,7 @@ describe('the versioned recovery manifest', () => {
       build: 'test',
       writer: 'stable',
     });
+
     const changed = structuredClone(manifest);
     changed.records[0] = { kind: 'project', id: project.id, deleted: true, version };
     await expect(parseLibraryManifest(JSON.stringify(changed))).rejects.toThrow('integrity check failed');
@@ -28,6 +29,41 @@ describe('the versioned recovery manifest', () => {
     const settings = structuredClone(manifest);
     settings.settings['rf-theme'] = 'light';
     await expect(parseLibraryManifest(JSON.stringify(settings))).rejects.toThrow('integrity check failed');
+  });
+
+  it('checks legacy project hashes before migrating makeup', async () => {
+    const project = newProject('Legacy');
+    const image = imageItem({
+      id: 'photo',
+      name: 'photo.jpg',
+      kind: 'image',
+      mime: 'image/jpeg',
+      size: 1,
+      duration: 0,
+      width: 100,
+      height: 100,
+      hasAudio: false,
+      canDecodeVideo: true,
+      canDecodeAudio: false,
+      createdAt: 1,
+    });
+    image.makeup = {
+      lips: { color: '#aa2244', amount: 0.7 },
+      blush: { color: '#ee7788', amount: 0.4 },
+      eyeshadow: { color: '#7755aa', amount: 0.3 },
+    } as NonNullable<typeof image.makeup>;
+    project.main.push(image);
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: project.id, deleted: false, version, value: project }],
+      {},
+      { build: 'test', writer: 'stable' },
+    );
+
+    const parsed = await parseLibraryManifest(JSON.stringify(manifest));
+    const record = parsed.records[0]!;
+    if (record.deleted || record.kind !== 'project') throw new Error('Expected project');
+    expect(record.value.main[0]).toHaveProperty('makeup.foundation.amount', 0);
+    expect(image.makeup).not.toHaveProperty('foundation');
   });
 
   it('rejects malformed chunk paths before filesystem access', async () => {
