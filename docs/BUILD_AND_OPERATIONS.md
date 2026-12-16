@@ -22,9 +22,18 @@ a second alias, `@experimental-private`. It resolves to
 `src/experimental/private/index.ts` (cloned from that repository and ignored by Git)
 only for `--mode experimental` when the folder exists, and to the all-null stub
 `privateOff.ts` otherwise. `experimental.yml` clones it with the read-only deploy
-key in the `PRIVATE_OVERLAY_KEY` secret of the `experimental` environment, runs its
-tests and fails if the key is missing. Pull requests and `upgrade-e2e` build
-Experimental without it, so neither compiles nor tests the downloaders.
+key in the `PRIVATE_OVERLAY_KEY` secret of the `experimental` environment and fails
+if the key is missing or the clone has no top-level `index.ts`. Actions logs are
+public here, so the private tests and the web build write their output to a file and
+the log shows only a verdict and Vitest's totals; Vitest's GitHub reporter is off so
+it can't copy failures into the job summary. Reproduce a failure locally with the
+clone in `src/experimental/private`. The clone's commit is recorded as `PRIVATE_SHA`
+before its `.git` folder is removed. `buildId()` in `vite.config.ts` appends it to the
+build ID (`<public commit, 12>+<private commit, 7>`), so an app update that changes
+only the private code still gets the update backup reminder, and the uploaded details
+JSON carries the full hash as `privateCommit` next to `commit`. Pull requests and
+`upgrade-e2e` build Experimental without it, so neither compiles nor tests the
+downloaders.
 
 `rf-legal-files` emits the repository's license and third-party notices into every
 bundle. The PWA's navigation fallback explicitly excludes those files, so they open

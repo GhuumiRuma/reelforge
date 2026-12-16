@@ -7,6 +7,11 @@ export interface ExperimentalFeature {
   name: string;
   /** One or two sentences: what it does and how to try it. */
   description: string;
+  /**
+   * The `Experimental` slot this feature needs. The sheet leaves the feature out of builds where that slot is null,
+   * such as an experimental build of a checkout without the private downloaders.
+   */
+  requires?: keyof Experimental;
 }
 
 /** Requested output kind, quality ceiling, cancellation, and progress reporting for a YouTube download. */

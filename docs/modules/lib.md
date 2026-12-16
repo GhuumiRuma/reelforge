@@ -114,7 +114,8 @@ describes how those contracts cooperate.
   `readLastBackup`, `markBackedUp`, `checkReminder`,
   `reminderForThisLaunch`, `answerReminder`.
 - **`build.ts`** — build-time `BUILD_ID`, falling back to `dev` for local and
-  unbuilt environments.
+  unbuilt environments. The Experimental release appends `+` and the first
+  seven characters of the private downloaders' commit to the public commit.
 
 ### Media and saved clips
 

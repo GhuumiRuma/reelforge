@@ -85,8 +85,14 @@ jobs:
           GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
             git clone --quiet --depth 1 git@github.com:GhuumiRuma/reelforge-private.git src/experimental/private
           rm -f "$key"
+          # The build's identity includes the private commit: the public one stays the same when only the private code changes.
+          private_sha="$(git -C src/experimental/private rev-parse HEAD)"
+          echo "PRIVATE_SHA=$private_sha" >> "$GITHUB_ENV"
           rm -rf src/experimental/private/.git
-          echo "Private code: $(ls src/experimental/private | tr '\n' ' ')"
+          # Without index.ts the build would fall back to the empty stub and ship an app that can't download. This log is
+          # public, so it says nothing about what the folder holds.
+          [ -f src/experimental/private/index.ts ] || { echo "::error::The private repository has no index.ts at its top level, so the build would have no downloaders."; exit 1; }
+          echo "Fetched the private Experimental code."
 
       - name: Signing key
         if: steps.settings.outputs.build == 'true'
@@ -122,9 +128,27 @@ jobs:
         if: steps.settings.outputs.build == 'true'
         run: |
           npm ci
+          # This repository is public, so its logs are too, and failed tests and build errors quote source code. The
+          # private tests and the build write to a file instead and only a verdict is printed. Vitest's GitHub reporter
+          # would also copy failures into the job summary, so the summary file is hidden from it and the default
+          # reporter is asked for.
+          quietly() {
+            local what="$1" log="$RUNNER_TEMP/private-output.log" status=0
+            shift
+            env -u GITHUB_STEP_SUMMARY NO_COLOR=1 "$@" > "$log" 2>&1 || status=$?
+            if [ "$status" -ne 0 ]; then
+              rm -f "$log"
+              echo "::error::$what failed (exit status $status). The output is withheld because this repository is public. Reproduce it locally with the private code in src/experimental/private."
+              exit 1
+            fi
+            # Only Vitest's totals, which hold nothing but numbers.
+            grep -E '^ *(Test Files|Tests) +[0-9a-z |()]+$' "$log" || true
+            rm -f "$log"
+            echo "$what passed."
+          }
           # Fails when the folder has no tests, so a build can't go ahead without the private code.
-          npx vitest run src/experimental/private
-          npm run build:android:experimental
+          quietly "The private tests" npx vitest run --reporter=default src/experimental/private
+          quietly "The Experimental web build" npm run build:android:experimental
       - name: Build the APK
         if: steps.settings.outputs.build == 'true'
         working-directory: android
@@ -175,6 +199,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          [ -n "${PRIVATE_SHA:-}" ] || { echo "::error::The private commit wasn't recorded, so the details couldn't say which private code is in the APK."; exit 1; }
           apk=ReelForge-Experimental.apk
           details=ReelForge-Experimental.json
           version_name="1.$BUILD_NUMBER-experimental"
@@ -188,12 +213,13 @@ jobs:
             --arg versionName "$version_name" \
             --arg fileName "$versioned_apk" \
             --arg commit "$GITHUB_SHA" \
+            --arg privateCommit "$PRIVATE_SHA" \
             --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson size "$size" \
             --arg sha256 "$sha256" \
             --arg certSha256 "$CERT_SHA256" \
             --arg runUrl "$RUN_URL" \
-            '{packageName: $packageName, versionCode: $versionCode, versionName: $versionName, fileName: $fileName, commit: $commit, builtAt: $builtAt, size: $size, sha256: $sha256, certSha256: $certSha256, runUrl: $runUrl}' \
+            '{packageName: $packageName, versionCode: $versionCode, versionName: $versionName, fileName: $fileName, commit: $commit, privateCommit: $privateCommit, builtAt: $builtAt, size: $size, sha256: $sha256, certSha256: $certSha256, runUrl: $runUrl}' \
             > "$details"
           upload() {
             az storage blob upload --auth-mode login --account-name "$AZURE_STORAGE_ACCOUNT" --container-name "$CONTAINER" \

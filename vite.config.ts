@@ -7,8 +7,17 @@ import { VitePWA } from 'vite-plugin-pwa';
 // The Android app (Capacitor) serves the build from the root; GitHub Pages serves it from /reelforge/.
 const BASE = process.env.CAPACITOR_BUILD ? '/' : '/reelforge/';
 
-// Which commit this build is made from. The app compares it with the one it last ran as, to notice an update.
-const BUILD_ID = (process.env.GITHUB_SHA ?? '').slice(0, 12) || 'dev';
+/**
+ * Which commit a build is made from. The app compares it with the one it last ran as, to notice an update. The
+ * experimental build also carries the private downloaders' commit after a `+`, because the public commit stays the
+ * same when only that code changes. Anything but a hex hash is ignored there.
+ */
+export function buildId(env: { GITHUB_SHA?: string; PRIVATE_SHA?: string } = process.env): string {
+  const commit = (env.GITHUB_SHA ?? '').slice(0, 12);
+  if (!commit) return 'dev';
+  const privateSha = (env.PRIVATE_SHA ?? '').trim();
+  return /^[0-9a-f]+$/i.test(privateSha) ? `${commit}+${privateSha.slice(0, 7)}` : commit;
+}
 
 // The Experimental features section (src/experimental) goes only into ReelForge Experimental, built with
 // `--mode experimental`. Every other build, the public website and APK included, gets src/experimental/off.ts for
@@ -98,7 +107,7 @@ function legalFiles(): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: BASE,
-  define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
+  define: { __BUILD_ID__: JSON.stringify(buildId()) },
   resolve: {
     alias: [
       {
