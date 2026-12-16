@@ -82,7 +82,8 @@ export function openStudioSource(file: File) {
     return;
   }
   pushedFromHome = true;
-  location.replace('#/studio');
+  if (current.name === 'home') location.hash = '#/studio';
+  else location.replace('#/studio');
 }
 
 export function takeStudioSource(): File | null {

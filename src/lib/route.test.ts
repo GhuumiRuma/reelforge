@@ -47,12 +47,25 @@ it('hands a recording to an already open studio without replacing its route', as
   expect(location.replace).not.toHaveBeenCalled();
 });
 
-it('opens a recording in studio when another route is active', async () => {
-  const { openStudioSource, takeStudioSource } = await load();
+it('pushes a recording over Home so Back returns to Home', async () => {
+  const { goHome, openStudioSource, takeStudioSource } = await load();
   const file = new File(['recording'], 'recording.webm', { type: 'video/webm' });
   openStudioSource(file);
-  expect(location.replace).toHaveBeenCalledWith('#/studio');
+  expect(location.hash).toBe('#/studio');
+  expect(location.replace).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event('hashchange'));
+  goHome();
+  expect(history.back).toHaveBeenCalledOnce();
   expect(takeStudioSource()).toBe(file);
+});
+
+it('replaces an intermediate route with a recording in studio', async () => {
+  const { openCloud, openStudioSource } = await load();
+  openCloud();
+  window.dispatchEvent(new Event('hashchange'));
+  openStudioSource(new File(['recording'], 'recording.webm', { type: 'video/webm' }));
+  expect(location.replace).toHaveBeenCalledWith('#/studio');
+  expect(location.hash).toBe('#/cloud');
 });
 
 it('replaces the screen that made the project, so leaving the editor goes Home', async () => {
