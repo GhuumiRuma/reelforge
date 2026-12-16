@@ -14,13 +14,14 @@ afterEach(() => {
 });
 
 it('reuses the output canvas but resets source-dependent results for each decoded frame', async () => {
+  const clip = vi.fn();
   class Canvas {
     width = 0;
     height = 0;
     getContext() {
       return {
         canvas: this, clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(),
-        lineTo: vi.fn(), closePath: vi.fn(), fill: vi.fn(), fillRect: vi.fn(), stroke: vi.fn(),
+        lineTo: vi.fn(), closePath: vi.fn(), clip, fill: vi.fn(), fillRect: vi.fn(), stroke: vi.fn(),
         save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(),
         createRadialGradient: () => ({ addColorStop: vi.fn() }),
       };
@@ -50,6 +51,7 @@ it('reuses the output canvas but resets source-dependent results for each decode
   expect(b.source).toMatchObject({ width: 1280, height: 720 });
   expect(detect).toHaveBeenCalledTimes(2);
   expect(createElement).toHaveBeenCalledTimes(2);
+  expect(clip).toHaveBeenCalledTimes(2);
 });
 
 it('draws lower-lash strokes as open paths along the lower eyelids', async () => {
@@ -57,7 +59,7 @@ it('draws lower-lash strokes as open paths along the lower eyelids', async () =>
   const moveTo = vi.fn();
   const context = {
     clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(), moveTo, lineTo: vi.fn(),
-    closePath, fill: vi.fn(), fillRect: vi.fn(), stroke: vi.fn(),
+    closePath, clip: vi.fn(), fill: vi.fn(), fillRect: vi.fn(), stroke: vi.fn(),
     save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(),
     createRadialGradient: () => ({ addColorStop: vi.fn() }),
   };

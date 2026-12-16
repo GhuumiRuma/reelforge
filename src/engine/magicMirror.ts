@@ -30,6 +30,10 @@ export function prepareMakeup(): Promise<void> {
 
 const OUTER_LIP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146];
 const INNER_LIP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
+const FACE_OVAL = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+];
 const EYES = [
   { lid: [33, 246, 161, 160, 159, 158, 157, 173, 133], brow: [70, 63, 105, 66, 107], cheek: 50, side: 234, lowerLid: [133, 155, 154, 153, 145, 144, 163, 7, 33] },
   { lid: [263, 466, 388, 387, 386, 385, 384, 398, 362], brow: [300, 293, 334, 296, 336], cheek: 280, side: 454, lowerLid: [362, 382, 381, 380, 374, 373, 390, 249, 263] },
@@ -94,6 +98,9 @@ function paintMakeup(ctx: CanvasRenderingContext2D, points: Point[], makeup: Mak
     const radiusY = (face.maxY - face.minY) * 0.58;
     const center = { x: (face.minX + face.maxX) / 2, y: (face.minY + face.maxY) / 2 };
     ctx.save();
+    ctx.beginPath();
+    closedPath(ctx, FACE_OVAL.map(at));
+    ctx.clip();
     ctx.translate(center.x, center.y);
     ctx.scale(radiusX, radiusY);
     const tint = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
