@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, normalizePath, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -14,6 +14,31 @@ const BUILD_ID = (process.env.GITHUB_SHA ?? '').slice(0, 12) || 'dev';
 // `--mode experimental`. Every other build, the public website and APK included, gets src/experimental/off.ts for
 // `@experimental`, and experimentalOnly() stops it if any other file from that folder would still end up in it.
 export const EXPERIMENTAL_MODE = 'experimental';
+
+// The downloaders (YouTube, TikTok, Instagram) aren't in this repository. They live in a private one that is cloned
+// into src/experimental/private, which Git ignores. Only an experimental build of a checkout that has that folder
+// gets them; every other build, and an experimental build without the folder, gets the all-null stub.
+const PRIVATE_INDEX = fileURLToPath(new URL('./src/experimental/private/index.ts', import.meta.url));
+const PRIVATE_STUB = fileURLToPath(new URL('./src/experimental/privateOff.ts', import.meta.url));
+
+/** Where `@experimental-private` points for a build mode. */
+export function privateFeaturesPath(mode: string, exists: (path: string) => boolean = existsSync): string {
+  return mode === EXPERIMENTAL_MODE && exists(PRIVATE_INDEX) ? PRIVATE_INDEX : PRIVATE_STUB;
+}
+
+/** Says so when an experimental build or dev server has no private code, since its downloads would just be missing. */
+function privateFeaturesNotice(): Plugin {
+  return {
+    name: 'rf-private-features-notice',
+    configResolved(config) {
+      if (config.mode === EXPERIMENTAL_MODE && privateFeaturesPath(config.mode) === PRIVATE_STUB) {
+        config.logger.warn(
+          'ReelForge Experimental has no downloaders here: src/experimental/private is missing. Clone GhuumiRuma/reelforge-private there to include them.',
+        );
+      }
+    },
+  };
+}
 
 /**
  * Prevents unreleased code from entering an ordinary production bundle.
@@ -80,12 +105,14 @@ export default defineConfig(({ mode }) => ({
         find: /^@experimental$/,
         replacement: fileURLToPath(new URL(`./src/experimental/${mode === EXPERIMENTAL_MODE ? 'index' : 'off'}.ts`, import.meta.url)),
       },
+      { find: /^@experimental-private$/, replacement: privateFeaturesPath(mode) },
     ],
   },
   plugins: [
     react(),
     legalFiles(),
     experimentalOnly(),
+    privateFeaturesNotice(),
     VitePWA({
       registerType: 'prompt',
       injectRegister: null,

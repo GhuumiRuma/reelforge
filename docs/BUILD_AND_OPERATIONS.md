@@ -16,6 +16,16 @@ code. For ordinary production builds the `rf-experimental-only` plugin fails if
 any other file from `src/experimental/` reaches Vite's module graph. This prevents
 an indirect import from bypassing the empty adapter.
 
+The YouTube, TikTok and Instagram downloaders are not in this repository. They are
+in the private `GhuumiRuma/reelforge-private` repository and reach the app through
+a second alias, `@experimental-private`. It resolves to
+`src/experimental/private/index.ts` (cloned from that repository and ignored by Git)
+only for `--mode experimental` when the folder exists, and to the all-null stub
+`privateOff.ts` otherwise. `experimental.yml` clones it with the read-only deploy
+key in the `PRIVATE_OVERLAY_KEY` secret of the `experimental` environment, runs its
+tests and fails if the key is missing. Pull requests and `upgrade-e2e` build
+Experimental without it, so neither compiles nor tests the downloaders.
+
 `rf-legal-files` emits the repository's license and third-party notices into every
 bundle. The PWA's navigation fallback explicitly excludes those files, so they open
 as plain legal documents instead of being rewritten to `index.html`.
@@ -40,7 +50,8 @@ are packaged into the APK and updated with the APK itself.
 both `src` and the Vite configuration. The path mapping for `@experimental` points
 at the full typed API during type-checking; Vite swaps the runtime implementation
 to `off.ts` for stable builds. The compile-time contract therefore stays identical
-for both adapters.
+for both adapters. `@experimental-private` maps to the cloned private folder first
+and to `privateOff.ts` second, so type-checking works with or without the clone.
 
 ## Capacitor and Android
 

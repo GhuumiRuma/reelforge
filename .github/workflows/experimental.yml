@@ -69,6 +69,25 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # The downloaders (YouTube, TikTok, Instagram) live in the private GhuumiRuma/reelforge-private repository, not in
+      # this public one. This job's environment holds a read-only deploy key for it. Without the code the build would
+      # quietly ship an Experimental app that can't download, so a missing key stops the run instead.
+      - name: Fetch the private Experimental code
+        if: steps.settings.outputs.build == 'true'
+        env:
+          OVERLAY_KEY: ${{ secrets.PRIVATE_OVERLAY_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$OVERLAY_KEY" ] || { echo "::error::The experimental environment needs the PRIVATE_OVERLAY_KEY secret: a read-only deploy key for GhuumiRuma/reelforge-private. See Experimental features in the README."; exit 1; }
+          key="$RUNNER_TEMP/overlay-key"
+          printf '%s\n' "$OVERLAY_KEY" > "$key"
+          chmod 600 "$key"
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --quiet --depth 1 git@github.com:GhuumiRuma/reelforge-private.git src/experimental/private
+          rm -f "$key"
+          rm -rf src/experimental/private/.git
+          echo "Private code: $(ls src/experimental/private | tr '\n' ' ')"
+
       - name: Signing key
         if: steps.settings.outputs.build == 'true'
         env:
@@ -103,6 +122,8 @@ jobs:
         if: steps.settings.outputs.build == 'true'
         run: |
           npm ci
+          # Fails when the folder has no tests, so a build can't go ahead without the private code.
+          npx vitest run src/experimental/private
           npm run build:android:experimental
       - name: Build the APK
         if: steps.settings.outputs.build == 'true'

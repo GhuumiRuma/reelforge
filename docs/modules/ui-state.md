@@ -541,5 +541,6 @@ inputs. Corner scale applies to larger radii in both CSS and canvas.
 | `experimental/types.ts` | `ExperimentalFeature` and build-neutral `Experimental` contract |
 | `experimental/features.ts` | ordered feature list |
 | `experimental/ExperimentalSheet.tsx` | `ExperimentalButton` and portal feature sheet |
-| `experimental/index.ts` | experimental build implementation of the alias |
+| `experimental/index.ts` | experimental build implementation of the alias; spreads `privateFeatures` from `@experimental-private` |
 | `experimental/off.ts` | public/off build implementation of the alias |
+| `experimental/privateOff.ts` | all-null stand-in for the private downloaders when `src/experimental/private` isn't cloned |
