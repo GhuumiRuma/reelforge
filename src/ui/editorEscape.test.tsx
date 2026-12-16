@@ -47,7 +47,6 @@ afterEach(() => {
 it('clears selection on Escape with the Android guard, but closes a surface first', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('window', new EventTarget());
-  vi.stubGlobal('document', { querySelector: () => null });
   vi.stubGlobal('Element', class {});
   vi.stubGlobal('HTMLElement', class {});
   const historyBack = vi.fn();
@@ -55,6 +54,7 @@ it('clears selection on Escape with the Android guard, but closes a surface firs
   const { Editor } = await import('./Editor');
   const { App } = await import('../App');
   const { pushBack } = await import('../lib/back');
+  const { openOverlay } = await import('../lib/overlay');
 
   Editor({ id: 'project' });
   harness.effects.shift(); // Skip project loading; exercise the mounted editor's handlers.
@@ -76,6 +76,14 @@ it('clears selection on Escape with the Android guard, but closes a surface firs
   };
   const closeSurface = vi.fn();
   pushBack(closeSurface);
+  const cancel = vi.fn();
+  openOverlay({ kind: 'confirm', modal: true, onClose: cancel });
+  window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'z', ctrlKey: true }));
+  expect(harness.undo).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event('popstate'));
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(closeSurface).not.toHaveBeenCalled();
+
   expect(escape().defaultPrevented).toBe(true);
   expect(closeSurface).toHaveBeenCalledOnce();
   expect(historyBack).toHaveBeenCalledOnce();

@@ -1,5 +1,5 @@
 /**
- * Promise-based modal commands. A single Zustand request is rendered by DialogHost,
+ * Promise-based modal commands. DialogHost renders the head of a FIFO queue,
  * allowing any synchronous action handler to await confirm/prompt/menu decisions
  * without creating local React dialog state.
  */
@@ -25,24 +25,18 @@ type Req =
   | { kind: 'prompt'; title: string; value: string; placeholder?: string; confirm: string; resolve: (v: string | null) => void }
   | { kind: 'menu'; title?: string; items: MenuItem[]; resolve: (v: string | null) => void };
 
-const useDialog = create<{ req: Req | null; seq: number }>(() => ({ req: null, seq: 0 }));
+const useDialog = create<{ queue: Req[]; seq: number }>(() => ({ queue: [], seq: 0 }));
 
-/** Replaces an open request, resolving the previous promise as cancelled. */
 function show(req: Req) {
-  const prev = useDialog.getState().req;
-  if (prev) cancel(prev);
-  useDialog.setState((s) => ({ req, seq: s.seq + 1 }));
-}
-
-/** Resolves a request with the cancellation value appropriate to its discriminant. */
-function cancel(r: Req) {
-  if (r.kind === 'confirm') r.resolve(false);
-  else r.resolve(null);
+  useDialog.setState(({ queue }) => ({ queue: [...queue, req] }));
 }
 
 /** Clears only the still-current request, then resolves the caller's promise. */
 function finish(r: Req, fn: () => void) {
-  if (useDialog.getState().req === r) useDialog.setState({ req: null });
+  const { queue, seq } = useDialog.getState();
+  if (queue[0] !== r) return;
+  if (queue[1]?.kind === 'prompt') primeKeyboard();
+  useDialog.setState({ queue: queue.slice(1), seq: seq + 1 });
   fn();
 }
 
@@ -53,7 +47,7 @@ export function confirmDialog(o: { title: string; message?: string; confirm?: st
 
 /** Call synchronously from a tap so the iOS keyboard can open. */
 export function promptDialog(o: { title: string; value?: string; placeholder?: string; confirm?: string }): Promise<string | null> {
-  primeKeyboard();
+  if (!useDialog.getState().queue.length) primeKeyboard();
   return new Promise((resolve) => show({ kind: 'prompt', value: '', confirm: 'Save', ...o, resolve }));
 }
 
@@ -64,7 +58,7 @@ export function menuDialog(o: { title?: string; items: MenuItem[] }): Promise<st
 
 /** Mounts the current promise request, remounting each view by request sequence. */
 export function DialogHost() {
-  const { req, seq } = useDialog();
+  const { queue: [req], seq } = useDialog();
   if (!req) return null;
   if (req.kind === 'confirm') return <ConfirmView key={seq} r={req} />;
   if (req.kind === 'prompt') return <PromptView key={seq} r={req} />;

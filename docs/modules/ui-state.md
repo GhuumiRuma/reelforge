@@ -14,7 +14,7 @@ App
 ├─ Home | Studio | Editor | Camera | CloudExplorer
 ├─ TaskPill                 (useEditor.task)
 ├─ Toasts                   (useEditor.toasts)
-└─ DialogHost               (promise-based global dialogs)
+└─ DialogHost               (queued confirmations, prompts and menus)
 
 Home
 ├─ header: ExperimentalButton? + SettingsButton
@@ -152,11 +152,12 @@ Home mounts and clear it after installation.
    preferences when the export sheet closes, and Save opens the export sheet with
    an auto-started run.
 
-The editor's global keyboard hook ignores text fields, dialogs, and sheet controls
-where appropriate. It maps Space to play/pause, Ctrl/Cmd-Z/Y to history, Ctrl/Cmd-D
-to duplicate, S to split, frame/second seeking to arrows, Home/End to duration
-bounds, Delete/Backspace to delete, and Escape to clear selection only when no
-modal back entry is active.
+The editor's global keyboard hook ignores text fields and suppresses editor
+commands while `top()?.modal` is true. It maps Space to play/pause, Ctrl/Cmd-Z/Y
+to history, Ctrl/Cmd-D to duplicate, S to split, arrows to frame/second seeking,
+Home/End to duration
+bounds, Delete/Backspace to delete, and Escape to clear selection only when
+`depth()` is zero (native-only guards do not count).
 
 ## Selection, sheets, and action flow
 
@@ -265,6 +266,12 @@ control receives focus unless the sheet specifies `initialFocus`, as the text
 editor does to keep the iOS keyboard open. Both sheet sizes are modal; the
 compact scrim is transparent so the video remains visible. The header, scrim,
 Escape and Back all honor the same busy message or close veto.
+
+`DialogHost` renders only the first request in a FIFO queue. Opening a second
+dialog does not cancel the first, reset its input or take focus. A prompt
+primes the keyboard only when it reaches the front. Only the active request
+can advance the queue and resolve its promise. Cancel returns
+`false` for `confirmDialog` and `null` for `promptDialog` and `menuDialog`.
 
 - **BackupSheet** is a discriminated state machine for estimate, save, check,
   preview, restore, share, saved, restored, and error. One AbortController at a
