@@ -10,12 +10,14 @@ import {
   Download,
   Eraser,
   FolderOpen,
+  Globe,
   Image as ImageIcon,
   LoaderCircle,
   Music,
   Pause,
   Play,
   Repeat,
+  ScreenShare,
   Scissors,
   Search,
   Smartphone,
@@ -62,7 +64,7 @@ import { acquireWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import { hasHostNetwork } from '../lib/hostNetwork';
 import { probe } from '../lib/media';
-import { anyFetch, nativeNet } from '../lib/native';
+import { anyFetch, browseNativeAssets, isNative, nativeNet } from '../lib/native';
 import { downloadSocial, parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
 import { goHome, takeStudioSource } from '../lib/route';
 import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/util';
@@ -284,14 +286,24 @@ export function Studio() {
   };
 
   useEffect(() => {
-    const file = takeStudioSource();
-    if (!file) return;
-    const ctl = new AbortController();
-    setBusy({ label: 'Opening cloud file', progress: null, ctl });
-    void openFile(file, file.name, { signal: ctl.signal, temporary: true }).then(() => {
-      setBusy((current) => (current?.ctl === ctl ? null : current));
-    });
-    return () => ctl.abort();
+    let active: AbortController | null = null;
+    const receive = () => {
+      const file = takeStudioSource();
+      if (!file) return;
+      active?.abort();
+      const ctl = new AbortController();
+      active = ctl;
+      setBusy({ label: 'Opening file', progress: null, ctl });
+      void openFile(file, file.name, { signal: ctl.signal, temporary: true }).then(() => {
+        setBusy((current) => (current?.ctl === ctl ? null : current));
+      });
+    };
+    receive();
+    window.addEventListener('reelforgeStudioSource', receive);
+    return () => {
+      window.removeEventListener('reelforgeStudioSource', receive);
+      active?.abort();
+    };
   }, []);
 
   /** Opens a local video/audio picker synchronously from the user gesture. */
@@ -445,7 +457,7 @@ export function Studio() {
         if (!live || reportedError) return;
         reportedError = true;
         console.error('Could not check background downloads', err);
-        setError('Could not check background downloads. Return to Clip studio and try again.');
+        setError('Could not check background downloads. Return to AssetAndy and try again.');
       } finally {
         ticking = false;
       }
@@ -890,7 +902,24 @@ export function Studio() {
         <button className="icon-btn" aria-label="Back" onClick={goHome}>
           <ArrowLeft size={22} />
         </button>
-        <h1>Clip studio</h1>
+        <h1>AssetAndy</h1>
+        <button className="icon-btn" aria-label="Browse for assets" disabled={!!busy} onClick={() => {
+          if (!isNative()) {
+            window.open('https://duckduckgo.com/', '_blank', 'noopener,noreferrer');
+            return;
+          }
+          void browseNativeAssets().then(({ url }) => {
+            if (url) setQuery(url);
+          }).catch((err) => {
+            console.error('Could not open asset browser', err);
+            setError('Could not open the asset browser. Try again.');
+          });
+        }}>
+          <Globe size={22} />
+        </button>
+        <button className="icon-btn" aria-label="Record screen" disabled={!!busy} onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
+          <ScreenShare size={22} />
+        </button>
         <button className="icon-btn" aria-label="Record video snippet" disabled={!!busy} onClick={() => setCamera(true)}>
           <Video size={22} />
         </button>
@@ -1115,8 +1144,8 @@ export function Studio() {
               <p className="note">
                 {native
                   ? foregroundDownload
-                    ? 'Keep Clip studio open while downloading. If a section is unavailable, the whole video may be downloaded instead. Only download videos you own or have permission to use.'
-                    : 'The download continues if you leave ReelForge or lock the screen. When it is ready, open Clip studio to make your clip. Only download videos you own or have permission to use.'
+                    ? 'Keep AssetAndy open while downloading. If a section is unavailable, the whole video may be downloaded instead. Only download videos you own or have permission to use.'
+                    : 'The download continues if you leave ReelForge or lock the screen. When it is ready, open AssetAndy to make your clip. Only download videos you own or have permission to use.'
                   : 'Downloading from YouTube works in the Android app. In a browser you can still watch and mark the times.'}
               </p>
             </>

@@ -11,6 +11,7 @@ import { DialogHost } from './ui/dialog';
 import { Editor } from './ui/Editor';
 import { Home } from './ui/Home';
 import { Studio } from './ui/Studio';
+import { ScreenRecorder } from './ui/ScreenRecorder';
 
 /**
  * Selects the active top-level screen and mounts feedback UI shared by every route.
@@ -39,6 +40,7 @@ export function App() {
   return (
     <>
       <Screen route={route} />
+      <ScreenRecorder />
       <TaskPill />
       <Toasts />
       <DialogHost />

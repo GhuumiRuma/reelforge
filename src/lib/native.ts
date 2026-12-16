@@ -48,6 +48,7 @@ interface NativeHttpPlugin {
 interface NativeSystemPlugin {
   openAppSettings(): Promise<void>;
   background(): Promise<void>;
+  browseAssets(): Promise<{ url?: string }>;
 }
 
 const libraryPlugin = registerPlugin<NativeLibraryPlugin>('ReelForgeLibrary');
@@ -62,6 +63,9 @@ export const openNativeAppSettings = (): Promise<void> => systemPlugin.openAppSe
 
 /** Leaves the app running in the background when Back is pressed on Home. */
 export const backgroundNativeApp = (): Promise<void> => systemPlugin.background();
+
+/** Opens an isolated browser and returns the page the user chose, if any. */
+export const browseNativeAssets = (): Promise<{ url?: string }> => systemPlugin.browseAssets();
 
 /**
  * Colors the status and navigation bar icons for the app's theme: light icons over the dark app,

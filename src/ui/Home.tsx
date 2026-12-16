@@ -305,8 +305,8 @@ export function Home() {
         <button className="new-project alt" onClick={openStudio}>
           <Scissors size={26} aria-hidden />
           <span>
-            <b>Clip studio</b>
-            <small>{isNativeApp() || hasHostNetwork() ? 'YouTube, links and files' : 'Links and files'}</small>
+            <b>AssetAndy</b>
+            <small>{isNativeApp() || hasHostNetwork() ? 'Find and clip assets' : 'Collect links and files'}</small>
           </span>
         </button>
         <button className="new-project alt wide" onClick={openCloud}>

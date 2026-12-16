@@ -3,13 +3,32 @@ package io.github.monicariverawork.reelforge;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
+import android.app.Activity;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.ActivityCallback;
 
 @CapacitorPlugin(name = "ReelForgeSystem")
 public final class ReelForgeSystemPlugin extends Plugin {
+    @PluginMethod
+    public void browseAssets(PluginCall call) {
+        startActivityForResult(call, new Intent(getActivity(), AssetBrowserActivity.class), "browserResult");
+    }
+
+    @ActivityCallback
+    private void browserResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        JSObject data = new JSObject();
+        if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+            data.put("url", result.getData().getStringExtra("url"));
+        }
+        call.resolve(data);
+    }
+
     @PluginMethod
     public void openAppSettings(PluginCall call) {
         Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,

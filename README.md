@@ -51,9 +51,13 @@ Tap **New project** to select one or more saved clips, images, or GIFs. **Add fr
 
 Open **MagicMirror** on Home to save named looks with foundation, blush, contour, highlight, brows, eye, lash, and lip makeup. In the camera, open **MagicMirror** and apply a look before or during a take; the recorded video includes the effect. To add makeup to footage you already have, select a video or image on the timeline, tap **MagicMirror**, and apply a look. Editor makeup is non-destructive and included in preview and export. The tracker processes one face entirely on your device and leaves frames without a detected face unchanged.
 
-## Clip studio
+## AssetAndy
 
-Tap **Clip studio** on the home screen to watch, search and clip on one screen.
+Tap **AssetAndy** on the home screen to find and clip assets. This is ReelForge's existing clip studio, not an integration with the separate AssetAndy project, which is still planned.
+
+The globe opens a DuckDuckGo-powered browser inside the Android app. Tap **Use link** to bring the current page address back to the search box, then submit it; supported video and direct media links can be collected as described below. Other websites may not provide a usable media link. In the web version the globe opens DuckDuckGo in a separate tab; copy and paste a link back into ReelForge.
+
+The screen button starts screen sharing and recording in browsers that support it. Choose the tab, window or screen in the system prompt; audio depends on the browser and selected source. The floating **Stop and use** button remains available while navigating ReelForge, and opens the result in AssetAndy. Android's embedded app does not currently support this recorder or an overlay outside ReelForge: use the phone's screen recorder and import its file instead. Screen recordings may contain sensitive information; only record content you have permission to use.
 
 To record a snippet, tap the video-camera button and allow camera and microphone access. Switch on **Auto cutout** before or during recording to preview the person against a plain background. Tap **Stop and use video** to trim and save the take. The cutout setting applies to the whole clip and stays editable; the original picture and sound are preserved. For footage you already recorded, open the file and choose **Remove background → Auto**.
 
