@@ -25,6 +25,13 @@ describe('download count carried across releases', () => {
     expect(section(workflow, 'concurrency')).toContain("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}");
   });
 
+  it('tags the newest main and retries, because a tag on an older commit that changed a workflow file is refused', () => {
+    expect(publish).not.toContain('--target');
+    expect(publish).toContain('for attempt in 1 2 3; do');
+    expect(publish.indexOf('gh release delete')).toBeLessThan(publish.indexOf('gh release create'));
+    expect(publish).toContain('exit 1');
+  });
+
   it('accepts the marker the script writes and nothing else', () => {
     const pattern = publish.match(/grep -Eqx '([^']+)'/)?.[1];
     expect(pattern).toBeTruthy();

@@ -182,7 +182,11 @@ must be checked against the deployed broker after operator setup.
 3. assemble the release APK;
 4. inspect the finished APK's signer with `apksigner`;
 5. upload the APK as a workflow artifact; and
-6. on `main`, replace the `android-latest` release.
+6. on `main`, replace the `android-latest` release. The release is created without a
+   target commit, so its tag lands on the newest `main`: GitHub refuses (403, the
+   workflow token has no `workflows` permission) a tag on an older commit that changed a
+   workflow file, and `main` often moves while a build runs. The notes name the commit
+   that was built. Each of three tries deletes any half-made release first.
 
 APK version code/name come from the Actions run number. Public releases require the
 permanent signing key because Android's package updater accepts only the same
