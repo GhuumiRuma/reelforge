@@ -58,7 +58,8 @@ function paintSoftBlend(ctx: CanvasRenderingContext2D, center: Point, radius: nu
 
 function paintStroke(ctx: CanvasRenderingContext2D, points: Point[], color: string, alpha: number, width: number) {
   ctx.beginPath();
-  path(ctx, points);
+  ctx.moveTo(points[0].x, points[0].y);
+  for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
   ctx.globalAlpha = alpha;
   ctx.lineWidth = width;
   ctx.lineJoin = 'round';
