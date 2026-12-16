@@ -2,6 +2,7 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { probe } from '../lib/media';
 import { anyFetch } from '../lib/native';
+import { searchYouTube } from '../lib/youtube';
 import { Studio } from './Studio';
 
 const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[] }));
@@ -34,7 +35,11 @@ vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: () => new Fi
 vi.mock('../lib/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
 vi.mock('../lib/hostNetwork', () => ({ hasHostNetwork: () => false }));
 const net = vi.hoisted(() => ({ youtube: false }));
-vi.mock('../lib/youtube', async (original) => ({ ...await original<typeof import('../lib/youtube')>(), canUseYouTubeApi: () => net.youtube }));
+vi.mock('../lib/youtube', async (original) => ({
+  ...await original<typeof import('../lib/youtube')>(),
+  canUseYouTubeApi: () => net.youtube,
+  searchYouTube: vi.fn(async () => []),
+}));
 vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null, Segmented: () => null }));
 
 interface Props {
@@ -84,6 +89,42 @@ it('only plays a YouTube link outside ReelForge Experimental, even on a device t
   const download = find((node) => node.type === 'button' && node.props.className === 'primary-btn block');
   expect(download.disabled).toBe(true);
   expect(nodes.some((node) => typeof node.props.children === 'string' && node.props.children.includes('doesn’t download from YouTube'))).toBe(true);
+});
+
+it('does not download a TikTok link outside ReelForge Experimental, even on a device that could', async () => {
+  net.youtube = true;
+  vi.mocked(probe).mockReturnValue(new Promise(() => {}));
+  render();
+  find((node) => node.type === 'input').onChange!({ target: { value: 'https://www.tiktok.com/@a/video/7000000000000000000' } });
+  render();
+  await (find((node) => node.type === 'form').onSubmit!({ preventDefault: () => {} }) as unknown as Promise<void>);
+  render();
+  const texts = nodes.map((node) => node.props.children).filter((child): child is string => typeof child === 'string');
+  expect(texts.some((text) => text.includes('isn’t a YouTube video or a media file'))).toBe(true);
+  expect(texts.some((text) => text.includes('Opening the TikTok post'))).toBe(false);
+});
+
+it.each([true, false])('treats a TikTok link pasted without https:// as an unsupported link, not a search (native: %s)', async (native) => {
+  net.youtube = native;
+  render();
+  find((node) => node.type === 'input').onChange!({ target: { value: 'tiktok.com/@a/video/7000000000000000000' } });
+  render();
+  await (find((node) => node.type === 'form').onSubmit!({ preventDefault: () => {} }) as unknown as Promise<void>);
+  render();
+  const texts = nodes.map((node) => node.props.children).filter((child): child is string => typeof child === 'string');
+  expect(texts.some((text) => text.includes('isn’t a YouTube video or a media file'))).toBe(true);
+  expect(texts.some((text) => text.includes('Searching YouTube works'))).toBe(false);
+  expect(searchYouTube).not.toHaveBeenCalled();
+  expect(anyFetch).not.toHaveBeenCalled();
+});
+
+it('still searches YouTube for an ordinary phrase on a device that can', async () => {
+  net.youtube = true;
+  render();
+  find((node) => node.type === 'input').onChange!({ target: { value: 'AC/DC live' } });
+  render();
+  await (find((node) => node.type === 'form').onSubmit!({ preventDefault: () => {} }) as unknown as Promise<void>);
+  expect(searchYouTube).toHaveBeenCalledWith('AC/DC live');
 });
 
 it.each([false, true])('clears only the completed cloud probe after cancellation (new task: %s)', async (newTask) => {

@@ -217,6 +217,17 @@ export function isDirectMediaUrl(text: string): boolean {
   }
 }
 
+/**
+ * Whether text is a link pasted without `http(s)://`, such as `example.com/a/b`, rather than a search.
+ *
+ * It has no spaces, a dotted host whose last label starts with a letter (so `v1.2/x` and IP
+ * addresses are not links), an optional port, and a `/` after the host. Single-label hosts like
+ * `localhost:8080/x`, a bare `example.com` and `a/b` stay searches.
+ */
+export function looksLikeLink(text: string): boolean {
+  return /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?::\d{1,5})?\/\S*$/i.test(text.trim());
+}
+
 // ---------------------------------------------------------------------------
 // Library
 

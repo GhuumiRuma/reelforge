@@ -464,10 +464,17 @@ inputs. Corner scale applies to larger radii in both CSS and canvas.
 - Public/non-experimental builds resolve it to `off.ts`, where `HomeButton` is
   `null`.
 - The `Experimental` and `ExperimentalFeature` interfaces keep the alias contract
-  identical. `FEATURES` is curated in the sheet, currently empty, and should list
-  only behavior that is ready to try.
+  identical. `FEATURES` is curated in `features.ts` and should list only behavior
+  that is ready to try. A feature can name the `Experimental` slot it needs in
+  `requires`; `availableFeatures(FEATURES, slots)` drops it when that slot is
+  null.
+- The YouTube, TikTok and Instagram downloaders come from the private checkout
+  through `@experimental-private`, so an experimental build without
+  `src/experimental/private` (such as local `dev:experimental`) leaves them out of
+  the sheet instead of advertising downloads it can't do. The cloud library
+  quick-connect feature needs no slot and is always listed.
 - `ExperimentalButton` portals `ExperimentalSheet` to `document.body`, explains
-  build/project isolation, lists features, and reports the build ID.
+  build/project isolation, lists the available features, and reports the build ID.
 
 ## File, component, and action index
 
@@ -538,8 +545,9 @@ inputs. Corner scale applies to larger radii in both CSS and canvas.
 
 | File | Main exports and responsibilities |
 | --- | --- |
-| `experimental/types.ts` | `ExperimentalFeature` and build-neutral `Experimental` contract |
-| `experimental/features.ts` | ordered feature list |
-| `experimental/ExperimentalSheet.tsx` | `ExperimentalButton` and portal feature sheet |
-| `experimental/index.ts` | experimental build implementation of the alias |
+| `experimental/types.ts` | `ExperimentalFeature` (with its optional `requires` slot) and build-neutral `Experimental` contract |
+| `experimental/features.ts` | ordered feature list; `availableFeatures` drops features whose slot is null |
+| `experimental/ExperimentalSheet.tsx` | `ExperimentalButton` and portal feature sheet; lists `availableFeatures(FEATURES, privateFeatures)` |
+| `experimental/index.ts` | experimental build implementation of the alias; spreads `privateFeatures` from `@experimental-private` |
 | `experimental/off.ts` | public/off build implementation of the alias |
+| `experimental/privateOff.ts` | all-null stand-in for the private downloaders when `src/experimental/private` isn't cloned |

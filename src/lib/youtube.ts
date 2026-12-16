@@ -4,8 +4,8 @@
  * watching through YouTube's own player is available.
  *
  * This module never downloads a video and never asks for YouTube's player code, so it has nothing to
- * unscramble stream addresses with. Downloading lives in src/experimental/youtubeDownload.ts and reaches the rest
- * of the app only through `@experimental`.
+ * unscramble stream addresses with. Downloading lives in a private repository (see src/experimental/README.md) and
+ * reaches the rest of the app only through `@experimental`.
  */
 import type { Innertube } from 'youtubei.js/agnostic';
 import { hasHostNetwork } from './hostNetwork';
