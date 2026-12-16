@@ -29,7 +29,7 @@ import {
 } from '../types';
 import { isBackgroundRemoval } from './background';
 import { projectMediaIds, type ClipRecord } from './db';
-import { isMakeup, MAKEUP_PRESETS_KEY } from './magicMirror';
+import { MAKEUP_PRESETS_KEY, normalizeMakeup } from './magicMirror';
 
 /** File suffix recognized as ReelForge's portable backup container. */
 export const BACKUP_EXTENSION = '.rfbackup';
@@ -425,7 +425,12 @@ function isItem(v: unknown): boolean {
   if (!isObj(v) || !isId(v.id) || !isStr(v.type) || !ITEM_TYPES.includes(v.type)) return false;
   if (!isNum(v.start) || !isNum(v.duration)) return false;
   if (v.backgroundRemoval !== undefined && !isBackgroundRemoval(v.backgroundRemoval)) return false;
-  if (v.makeup !== undefined && ((v.type !== 'video' && v.type !== 'image') || !isMakeup(v.makeup))) return false;
+  if (v.makeup !== undefined) {
+    if (v.type !== 'video' && v.type !== 'image') return false;
+    const makeup = normalizeMakeup(v.makeup);
+    if (!makeup) return false;
+    v.makeup = makeup;
+  }
   return !USES_MEDIA.includes(v.type) || isId(v.mediaId);
 }
 

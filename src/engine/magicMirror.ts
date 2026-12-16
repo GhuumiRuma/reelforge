@@ -1,6 +1,6 @@
 import type { FaceLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
 import type { Makeup } from '../lib/magicMirror';
-import { hasMakeup, MAKEUP_FEATURES } from '../lib/magicMirror';
+import { MAKEUP_FEATURES, normalizeMakeup } from '../lib/magicMirror';
 import loader from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js?url';
 import binary from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm?url';
 import fallbackLoader from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.js?url';
@@ -37,8 +37,7 @@ const EYES = [
 
 type Point = Pick<NormalizedLandmark, 'x' | 'y'>;
 
-
-function path(ctx: CanvasRenderingContext2D, points: Point[]) {
+function closedPath(ctx: CanvasRenderingContext2D, points: Point[]) {
   ctx.moveTo(points[0].x, points[0].y);
   for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
   ctx.closePath();
@@ -111,14 +110,17 @@ function paintMakeup(ctx: CanvasRenderingContext2D, points: Point[], makeup: Mak
     const nose = average([27, 30, 33]);
     const lipTop = average([61, 291, 0]);
     const highlightColor = makeup.highlight.color;
-    paintSoftBlend(ctx, forehead, Math.min(width, height) * 0.12, highlightColor, makeup.highlight.amount * 0.42);
-    paintSoftBlend(ctx, nose, Math.min(width, height) * 0.1, highlightColor, makeup.highlight.amount * 0.5);
-    paintSoftBlend(ctx, lipTop, Math.min(width, height) * 0.09, highlightColor, makeup.highlight.amount * 0.45);
+    const left = at(234);
+    const right = at(454);
+    const faceWidth = Math.hypot(left.x - right.x, left.y - right.y);
+    paintSoftBlend(ctx, forehead, faceWidth * 0.18, highlightColor, makeup.highlight.amount * 0.42);
+    paintSoftBlend(ctx, nose, faceWidth * 0.12, highlightColor, makeup.highlight.amount * 0.5);
+    paintSoftBlend(ctx, lipTop, faceWidth * 0.14, highlightColor, makeup.highlight.amount * 0.45);
   }
   if (makeup.lips.amount) {
     ctx.beginPath();
-    path(ctx, OUTER_LIP.map(at));
-    path(ctx, INNER_LIP.map(at));
+    closedPath(ctx, OUTER_LIP.map(at));
+    closedPath(ctx, INNER_LIP.map(at));
     ctx.fillStyle = makeup.lips.color;
     ctx.globalAlpha = makeup.lips.amount * 0.72;
     ctx.fill('evenodd');
@@ -132,7 +134,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, points: Point[], makeup: Mak
         return { x: eye.x + (above.x - eye.x) * amount, y: eye.y + (above.y - eye.y) * amount };
       });
       ctx.beginPath();
-      path(ctx, [...lid.map(at), ...top.reverse()]);
+      closedPath(ctx, [...lid.map(at), ...top.reverse()]);
       ctx.fillStyle = makeup.eyeshadow.color;
       ctx.globalAlpha = makeup.eyeshadow.amount * 0.58;
       ctx.fill();
@@ -194,7 +196,8 @@ export class MakeupFrames {
   constructor(private readonly onError?: (error: unknown) => void) {}
 
   apply<T extends Frame>(key: string, frame: T, makeup: Makeup | undefined, time?: number): T {
-    if (!tracker || !hasMakeup(makeup)) return frame;
+    const paint = normalizeMakeup(makeup);
+    if (!tracker || !paint || !MAKEUP_FEATURES.some((part) => paint[part].amount > 0)) return frame;
     const input = frame.source;
     if (input instanceof ImageData) return frame;
     try {
@@ -208,7 +211,7 @@ export class MakeupFrames {
         this.entries.set(key, entry);
       }
       entry.used = true;
-      const signature = MAKEUP_FEATURES.map((part) => `${makeup[part].color}/${makeup[part].amount}`).join(':');
+      const signature = MAKEUP_FEATURES.map((part) => `${paint[part].color}/${paint[part].amount}`).join(':');
       if (entry.version !== frame.version) {
         const step = time !== undefined && entry.sampledAt !== undefined ? time - entry.sampledAt : Infinity;
         if (step < 0 || step >= 0.08) {
@@ -241,7 +244,7 @@ export class MakeupFrames {
         const ctx = output.getContext('2d')!;
         ctx.clearRect(0, 0, width, height);
         ctx.drawImage(input, 0, 0, width, height);
-        paintMakeup(ctx, entry.face, makeup);
+        paintMakeup(ctx, entry.face, paint);
         entry.frame = { source: output, version: `makeup:${++paintVersion}` };
       }
       return { ...frame, ...entry.frame };

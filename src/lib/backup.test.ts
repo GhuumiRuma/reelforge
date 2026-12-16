@@ -9,6 +9,7 @@ import {
   SETTING_KEYS,
   backupFileName,
   estimateBackup,
+  isProject,
   openBackup,
   restoreBackup,
   writeBackup,
@@ -313,6 +314,21 @@ describe('estimating a backup', () => {
 });
 
 describe('restoring a backup', () => {
+  it('normalizes legacy makeup while validating a restored project', () => {
+    const legacy = {
+      lips: { color: '#aa2244', amount: 0.7 },
+      blush: { color: '#ee7788', amount: 0.4 },
+      eyeshadow: { color: '#7755aa', amount: 0.3 },
+    };
+    const image = imageItem(asset('photo', 'image'));
+    image.makeup = legacy as NonNullable<typeof image.makeup>;
+    const restored = project('legacy', 'Legacy makeup', 1, (p) => p.main.push(image));
+
+    expect(isProject(restored)).toBe(true);
+    expect(image.makeup).toMatchObject(legacy);
+    expect(image.makeup?.foundation.amount).toBe(0);
+  });
+
   it('brings back projects, files, clips, folders and settings on an empty phone', async () => {
     const src = seeded();
     const opened = await openBackup((await backUp(src)).blob);

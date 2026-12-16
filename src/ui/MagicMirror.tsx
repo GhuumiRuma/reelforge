@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { prepareMakeup } from '../engine/magicMirror';
 import { markLibraryChanged } from '../lib/db';
 import {
-  DEFAULT_MAKEUP, hasMakeup, isMakeup, MAKEUP_FEATURES, readMakeupPresets, saveMakeupPresets,
+  DEFAULT_MAKEUP, hasMakeup, MAKEUP_FEATURES, normalizeMakeup, readMakeupPresets, saveMakeupPresets,
   type Makeup, type MakeupPreset,
 } from '../lib/magicMirror';
 import { toast } from '../state/store';
@@ -30,7 +30,7 @@ export function MagicMirror({
   value?: Makeup;
   onApply?: (makeup: Makeup | undefined) => void;
 }) {
-  const [draft, setDraft] = useState(() => isMakeup(value) ? value : DEFAULT_MAKEUP);
+  const [draft, setDraft] = useState(() => normalizeMakeup(value) ?? DEFAULT_MAKEUP);
   const [presets, setPresets] = useState<MakeupPreset[]>([]);
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
