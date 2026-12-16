@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { abortError, throwIfAborted } from './abort';
 
 export interface MicrosoftStorageSettings {
   tenantId: string;
@@ -31,12 +32,12 @@ export type IdentityErrorCode = 'NETWORK' | 'SIGNED_OUT';
 
 export async function signInMicrosoft(settings: MicrosoftStorageSettings, signal?: AbortSignal): Promise<void> {
   if (!supportsMicrosoftStorage()) throw new Error('Microsoft storage sign-in is available in the Android app.');
-  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+  throwIfAborted(signal);
   let cancel = () => {};
   const cancelled = new Promise<never>((_, reject) => {
     cancel = () => {
       void identity.signOut().then(
-        () => reject(new DOMException('Cancelled', 'AbortError')),
+        () => reject(abortError()),
         (error: unknown) => reject(error),
       );
     };
@@ -50,10 +51,10 @@ export async function signInMicrosoft(settings: MicrosoftStorageSettings, signal
       }),
       cancelled,
     ]);
-    if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(signal);
   } catch (error) {
     if (signal?.aborted || (error as { code?: string } | null)?.code === 'CANCELLED') {
-      throw new DOMException('Cancelled', 'AbortError');
+      throw abortError();
     }
     throw error;
   } finally {

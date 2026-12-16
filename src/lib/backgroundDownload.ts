@@ -7,6 +7,8 @@
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { LibraryAssetKind } from '../types';
+import { throwIfAborted } from './abort';
+import { base64ToBytes } from './bytes';
 import { uid } from './util';
 
 export type BackgroundDownloadStatus = 'pending' | 'downloading' | 'completed' | 'failed';
@@ -117,14 +119,6 @@ export async function discardBackgroundDownload(id: string): Promise<void> {
   await native.discard({ id });
 }
 
-/** Decodes plugin-returned base64 into an owned ArrayBuffer-backed array. */
-function fromBase64(value: string): Uint8Array<ArrayBuffer> {
-  const text = atob(value);
-  const bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-  return bytes;
-}
-
 /**
  * Reads a completed DownloadManager result in bounded bridge chunks.
  *
@@ -143,10 +137,10 @@ export async function readBackgroundDownload(
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     let offset = 0;
     for (;;) {
-      if (options.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+      throwIfAborted(options.signal, 'Cancelled');
       const next = await native.readChunk({ id: job.id, key: part.key, offset, length: READ_CHUNK });
       if (next.data) {
-        const bytes = fromBase64(next.data);
+        const bytes = base64ToBytes(next.data);
         chunks.push(bytes);
         offset += bytes.byteLength;
         options.onProgress?.(finished + offset, overall || Math.max(0, next.size));

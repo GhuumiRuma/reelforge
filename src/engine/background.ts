@@ -3,6 +3,7 @@
  * image pixels into a bounded preview-size request, transfers that request to a
  * lazy worker, and caches the returned grayscale mattes for scene composition.
  */
+import { abortError } from '../lib/abort';
 import type { BackgroundRequest, BackgroundWorkerMessage } from './background.worker';
 
 /** Remote model identifier used by the worker; changing it should also bump the cache version. */
@@ -284,7 +285,7 @@ export function subjectMatte(
   const version = `cutout:${key}`;
   const task = new Promise<SubjectMatte>((resolve, reject) => {
     if (options.signal?.aborted) {
-      reject(new DOMException('Cancelled', 'AbortError'));
+      reject(abortError());
       return;
     }
     let input: ReturnType<typeof framePixels>;
@@ -298,7 +299,7 @@ export function subjectMatte(
     const onAbort = () => {
       options.signal?.removeEventListener('abort', onAbort);
       pending.delete(id);
-      reject(new DOMException('Cancelled', 'AbortError'));
+      reject(abortError());
     };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     const finishResolve = (matte: SubjectMatte) => {

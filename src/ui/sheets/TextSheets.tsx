@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import type { Project, TextItem, TextStyle, Word } from '../../types';
 import { DEFAULT_CAPTION_OPTIONS } from '../../engine/captions';
 import { DEFAULT_TEXT_STYLE } from '../../lib/defaults';
+import { formatPercent } from '../../lib/format';
 import { deleteItem } from '../../lib/layout';
 import { CAPTION_PRESETS, closestWeight, ensureFont, FONTS, TEXT_PRESETS } from '../../lib/text';
 import { rgba } from '../../lib/util';
@@ -459,7 +460,7 @@ export function TextStyleSheet({ item, onClose }: { item: TextItem; onClose: () 
             min={0}
             max={1}
             step={0.01}
-            format={off((v) => `${Math.round(v * 100)}%`)}
+            format={off(formatPercent)}
             onChange={(v) => set({ bgOpacity: v })}
             {...gesture}
           />
@@ -538,7 +539,7 @@ export function TextStyleSheet({ item, onClose }: { item: TextItem; onClose: () 
             min={0.3}
             max={1}
             step={0.01}
-            format={(v) => `${Math.round(v * 100)}%`}
+            format={formatPercent}
             onChange={(v) => set({ maxWidth: v })}
             {...gesture}
           />

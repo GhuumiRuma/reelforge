@@ -1,3 +1,4 @@
+import { throwIfAborted } from '../lib/abort';
 import { parseLibrarySetup, validateSettings, type LibrarySettings } from '../lib/cloudLibrary';
 import { CloudStorageError } from '../lib/cloudStorage';
 import { isNativeApp } from '../lib/util';
@@ -14,9 +15,6 @@ const MAX_REPLY = 4 * 1024;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOT_READY = 'This library needs its latest update. Run the Azure setup again with -Update, or paste the whole setup code from Stream Studio.';
 
-const stop = (signal?: AbortSignal) => {
-  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-};
 const looksLikeCode = (text: string) => text.includes(PREFIX) || /^\s*(Directory ID|App ID|Library address):/m.test(text);
 
 /** Whether a pasted or scanned text is a whole Stream Studio setup code. */
@@ -72,7 +70,7 @@ async function readSmall(response: Response): Promise<string | null> {
 export async function resolveLibrarySetup(text: string, signal?: AbortSignal): Promise<LibrarySettings> {
   if (looksLikeCode(text)) return parseLibrarySetup(text);
   const address = libraryAddress(text);
-  stop(signal);
+  throwIfAborted(signal);
   const unreachable = (cause?: unknown) => new CloudStorageError(
     `Couldn't reach the library at ${address.host}. Check the address and your connection, or paste the whole setup code from Stream Studio.`,
     { code: 'network', cause },
@@ -88,16 +86,16 @@ export async function resolveLibrarySetup(text: string, signal?: AbortSignal): P
       ? await (await import('../lib/native')).nativeFetchLimited(url, init, MAX_REPLY)
       : await fetch(url, init);
   } catch (error) {
-    stop(signal);
+    throwIfAborted(signal);
     throw unreachable(error);
   }
-  stop(signal);
+  throwIfAborted(signal);
   if (response.status === 404) throw new CloudStorageError(NOT_READY, { code: 'not-found' });
   if (!response.ok) throw unreachable();
   let body: string | null;
   try { body = await readSmall(response); }
-  catch (error) { stop(signal); throw unreachable(error); }
-  stop(signal);
+  catch (error) { throwIfAborted(signal); throw unreachable(error); }
+  throwIfAborted(signal);
   if (body === null) throw notALibrary();
   let raw: { version?: unknown; tenantId?: unknown; clientId?: unknown } | null;
   try { raw = JSON.parse(body); } catch { throw notALibrary(); }

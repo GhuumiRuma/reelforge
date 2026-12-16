@@ -27,6 +27,7 @@ import {
   type MediaAsset,
   type Project,
 } from '../types';
+import { throwIfAborted } from './abort';
 import { isBackgroundRemoval } from './background';
 import { projectMediaIds, type ClipRecord } from './db';
 import { isMakeup, MAKEUP_PRESETS_KEY, normalizeMakeup } from './magicMirror';
@@ -152,9 +153,6 @@ export class BackupError extends Error {
   }
 }
 
-/** Constructs the standard cancellation failure used throughout backup/restore progress points. */
-const abortError = () => new DOMException('Cancelled', 'AbortError');
-
 /** `ReelForge-backup-2026-07-14-1530.rfbackup`; the time keeps two backups on one day apart. */
 export function backupFileName(files: boolean, at = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -268,7 +266,7 @@ export interface BackupEstimate {
 /** What a backup would hold right now, without writing anything. */
 export async function estimateBackup(store: BackupStore, files: boolean, signal?: AbortSignal): Promise<BackupEstimate> {
   const g = await gather(store, files, () => {
-    if (signal?.aborted) throw abortError();
+    throwIfAborted(signal);
   });
   return { projects: g.projects.length, media: g.mediaIds.length, clips: g.clipIds.length, missing: g.missing, bytes: g.bytes };
 }
@@ -283,7 +281,7 @@ export async function estimateBackup(store: BackupStore, files: boolean, signal?
 export async function writeBackup(store: BackupStore, sink: BackupSink, opts: BackupOptions): Promise<BackupSummary> {
   const { signal, onProgress } = opts;
   const check = () => {
-    if (signal?.aborted) throw abortError();
+    throwIfAborted(signal);
   };
 
   check();
@@ -599,7 +597,7 @@ export async function restoreBackup(opened: OpenedBackup, store: BackupStore, op
   const { index, source } = opened;
   const { signal, onProgress } = opts;
   const check = () => {
-    if (signal?.aborted) throw abortError();
+    throwIfAborted(signal);
   };
   const summary: RestoreSummary = {
     projects: { added: 0, updated: 0, kept: 0 },

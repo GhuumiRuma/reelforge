@@ -5,6 +5,7 @@
  */
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input, canEncodeAudio, type WrappedAudioBuffer } from 'mediabunny';
 import type { AudioItem, Project, VideoItem } from '../types';
+import { throwIfAborted } from '../lib/abort';
 import { itemEnd, projectDuration, transitionOverlap } from '../lib/layout';
 import { decodeWholeAudio, getAsset, getBlob, loadAssets } from '../lib/media';
 
@@ -411,7 +412,7 @@ export async function renderMix(
   try {
     const win = sampleRate * 10;
     for (let off = 0; off < total; off += win) {
-      if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      throwIfAborted(opts.signal, 'Aborted');
       const n = Math.min(win, total - off);
       const data = await mixer.mix(from + off / sampleRate, n);
       if (data) for (let c = 0; c < channels; c++) out[c].set(data[c], off);

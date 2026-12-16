@@ -1,7 +1,9 @@
 import { CloudUpload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { isAbortError } from '../lib/abort';
 import { readLibraryConnection, uploadLibraryReel } from '../lib/cloudLibrary';
 import { holdWakeLock } from '../lib/device';
+import { errorMessage } from '../lib/errors';
 import { toast } from '../state/store';
 import { Progress } from './common';
 
@@ -35,8 +37,8 @@ export function ReelUploadButton({ file, onBusy }: { file: File; onBusy: (busy: 
       });
       if (alive.current) { setSaved(true); toast('Video uploaded to Reels', 'success'); }
     } catch (caught) {
-      if (alive.current && (caught as { name?: string })?.name !== 'AbortError') {
-        setError(caught instanceof Error ? caught.message : 'Upload failed. Try again.');
+      if (alive.current && !isAbortError(caught)) {
+        setError(errorMessage(caught, 'Upload failed. Try again.'));
       }
     } finally {
       release();

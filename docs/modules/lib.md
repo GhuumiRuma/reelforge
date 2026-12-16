@@ -26,7 +26,7 @@ describes how those contracts cooperate.
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
 | Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
 | External media adapters | `social.ts`, `youtube.ts`, `route.ts` | Parse/extract public posts and YouTube results, download on Android, and expose hash routes (home, Studio, editor, camera, cloud files) |
-| General utilities | `util.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names |
+| General utilities | `util.ts`, `abort.ts`, `bytes.ts`, `errors.ts`, `format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
 
 ## File and public-API index
 
@@ -184,6 +184,15 @@ describes how those contracts cooperate.
   `ago`, `hexToRgb`, `rgba`, `debounce`, `isIOS`, `isAndroid`,
   `isStandalone`, `nextFrame`, `sleep`, `even`, `deepClone`, `isNativeApp`,
   `downloadBlob`, `safeFileName`, `splitExtension`, `numberedName`.
+- **`abort.ts`** — `abortError(message = 'Cancelled')`, `throwIfAborted(signal, message?)`,
+  `isAbortError(error)`. Use these instead of building `DOMException('…', 'AbortError')` or
+  comparing `error.name` by hand; the name check works across realms and workers.
+- **`bytes.ts`** — `bytesToBase64`, `base64ToBytes` (throws on invalid input, like `atob`),
+  `bytesToHex`. `bytesToBase64` fills one preallocated array instead of building a string per
+  32 KiB slice, so a 3 MiB Capacitor chunk encodes in about 11 ms instead of about 210 ms.
+- **`errors.ts`** — `errorMessage(error, fallback?)`: an `Error`'s message, else the fallback,
+  else the thrown value as text (`''` for `null`/`undefined`).
+- **`format.ts`** — `formatPercent(fraction)` and `plural(n, one, many?)`.
 
 ## Main data flows
 

@@ -3,6 +3,7 @@
  * project can be started from them. Files come one after another so a phone never holds several
  * big ones at once, and a file that has vanished from the container is skipped, not fatal.
  */
+import { throwIfAborted } from './abort';
 import { displayName, mimeFor, saveNames } from './cloudBrowse';
 import { CloudStorageError, type CloudFile } from './cloudStorage';
 import { downloadCloudFile, type CloudConnection } from './cloudAccess';
@@ -78,7 +79,7 @@ async function fetchEach<T>(
   };
 
   for (const [index, file] of files.entries()) {
-    if (options.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    throwIfAborted(options.signal);
     const base = { index, count: files.length, name: displayName(file.name), size: file.size, doneBytes, allBytes, finished: kept.length };
     emit({ ...base, received: 0, total: file.size }, true);
     try {

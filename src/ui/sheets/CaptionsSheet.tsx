@@ -16,8 +16,11 @@ import {
   type CaptionOptions,
   type CaptionProgress,
 } from '../../engine/captions';
+import { isAbortError } from '../../lib/abort';
 import { projectMediaIds } from '../../lib/db';
 import { acquireWakeLock, shareFile } from '../../lib/device';
+import { errorMessage } from '../../lib/errors';
+import { plural } from '../../lib/format';
 import { haptic } from '../../lib/haptics';
 import { getAsset, loadAssets } from '../../lib/media';
 import { CAPTION_PRESETS } from '../../lib/text';
@@ -152,13 +155,13 @@ export function CaptionsSheet({ onClose }: { onClose: () => void }) {
         added = items.length;
       });
       haptic('medium');
-      toast(`Added ${added} caption${added === 1 ? '' : 's'}`, 'success');
+      toast(`Added ${plural(added, 'caption')}`, 'success');
       if (alive.current) onClose();
     } catch (e) {
       if (ctl.current !== ac) return;
       ctl.current = null;
-      if ((e as Error)?.name === 'AbortError') setRun({ kind: 'idle' });
-      else setRun({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
+      if (isAbortError(e)) setRun({ kind: 'idle' });
+      else setRun({ kind: 'error', message: errorMessage(e) });
     } finally {
       void wake?.release().catch(() => undefined);
     }

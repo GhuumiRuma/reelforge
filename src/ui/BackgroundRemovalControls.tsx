@@ -7,12 +7,11 @@ import { LoaderCircle, Pipette } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { BackgroundRemoval } from '../types';
 import { getBackgroundStatus, subscribeBackgroundStatus } from '../engine/background';
+import { formatPercent } from '../lib/format';
 import { formatBytes } from '../lib/util';
 import { gesture, Segmented, Slider, Swatches } from './common';
 
 const KEY_COLORS = ['#00ff00', '#00b140', '#0047bb', '#0000ff'];
-/** Formats slider fractions for user-facing percentage labels. */
-const pct = (value: number) => `${Math.round(value * 100)}%`;
 /** Gives a zero setting an explicit Off label while retaining a normal range formatter. */
 const off = (format: (value: number) => string) => (value: number) => (value <= 0 ? 'Off' : format(value));
 
@@ -75,7 +74,7 @@ export function BackgroundRemovalControls({
             min={0.05}
             max={1}
             step={0.01}
-            format={pct}
+            format={formatPercent}
             disabled={disabled}
             onChange={(similarity) => onChange({ mode: 'color', similarity })}
             {...gesture}
@@ -86,7 +85,7 @@ export function BackgroundRemovalControls({
             min={0}
             max={0.4}
             step={0.01}
-            format={off((amount) => pct(amount / 0.4))}
+            format={off((amount) => formatPercent(amount / 0.4))}
             disabled={disabled}
             onChange={(smoothness) => onChange({ mode: 'color', smoothness })}
             {...gesture}
@@ -106,7 +105,7 @@ export function BackgroundRemovalControls({
             min={0.01}
             max={0.49}
             step={0.01}
-            format={pct}
+            format={formatPercent}
             disabled={disabled}
             onChange={(feather) => onChange({ mode: 'subject', feather })}
             {...gesture}

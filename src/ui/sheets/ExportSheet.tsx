@@ -16,7 +16,9 @@ import {
   type ExportResolution,
   type ExportSettings,
 } from '../../engine/export';
+import { isAbortError } from '../../lib/abort';
 import { canEncodeVideo, shareFile } from '../../lib/device';
+import { errorMessage } from '../../lib/errors';
 import { haptic } from '../../lib/haptics';
 import { projectDuration } from '../../lib/layout';
 import { downloadBlob, formatBytes, formatDuration, formatTime, isAndroid, isIOS, safeFileName } from '../../lib/util';
@@ -72,7 +74,7 @@ function formatEta(s: number | null): string {
 
 /** Rewrites background/memory failures into recoverable user guidance. */
 function friendlyError(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e);
+  const msg = errorMessage(e);
   if (/reclaim|background|inactiv/i.test(msg)) return 'Saving stopped because ReelForge went into the background. Keep it open and try again.';
   if (/memory|allocation|quota/i.test(msg)) return 'Your phone ran out of memory. Try a lower resolution or a shorter video.';
   return msg || 'Something went wrong while saving.';
@@ -171,7 +173,7 @@ export function ExportSheet({ onClose, autoStart }: { onClose: () => void; autoS
     } catch (e) {
       if (runId.current !== id) return;
       ctl.current = null;
-      if ((e as Error)?.name === 'AbortError') setView({ kind: 'settings' });
+      if (isAbortError(e)) setView({ kind: 'settings' });
       else setView({ kind: 'error', message: friendlyError(e) });
     }
   };

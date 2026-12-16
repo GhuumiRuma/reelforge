@@ -21,6 +21,7 @@ import {
   type WrappedCanvas,
 } from 'mediabunny';
 import type { ImageItem, Project, VideoItem } from '../types';
+import { throwIfAborted } from '../lib/abort';
 import { readBackgroundRemoval } from '../lib/background';
 import { hasMakeup } from '../lib/magicMirror';
 import { MakeupFrames, prepareMakeup } from './magicMirror';
@@ -371,9 +372,12 @@ class OfflineFrames implements FrameProvider {
       this.readyImages.set(item.id, frame);
     }
     // Release decoders of clips that are finished.
+    const visuals = new Map<string, { start: number; duration: number }>();
+    for (const it of p.main) if (!visuals.has(it.id)) visuals.set(it.id, it);
+    for (const it of p.overlays) if (!visuals.has(it.id)) visuals.set(it.id, it);
     for (const [id, s] of this.sources) {
       if (this.requests.has(id)) continue;
-      const it = [...p.main, ...p.overlays].find((x) => x.id === id);
+      const it = visuals.get(id);
       if (!it || it.start + it.duration <= t) {
         s.dispose();
         this.sources.delete(id);
@@ -381,7 +385,7 @@ class OfflineFrames implements FrameProvider {
       }
     }
     for (const id of this.readyImages.keys()) {
-      const it = [...p.main, ...p.overlays].find((x) => x.id === id);
+      const it = visuals.get(id);
       if (!it || it.start + it.duration <= t) this.readyImages.delete(id);
     }
   }
@@ -455,11 +459,6 @@ export async function canExport(p: Project, s: ExportSettings): Promise<boolean>
   return (await pickVideoCodec(w, h, s.fps, videoBitrate(p, s)).catch(() => null)) !== null;
 }
 
-/** Creates the stable cancellation exception expected by export callers. */
-function abortError() {
-  return new DOMException('Export cancelled', 'AbortError');
-}
-
 /**
  * Renders a project snapshot to an in-memory MP4 by interleaving audio-ahead
  * mixing with exact-timestamp video frames.
@@ -494,7 +493,7 @@ export async function exportVideo(
   if (!vcodec) throw new Error(`This device cannot encode ${W}×${H} video at ${fps} fps. Try a lower resolution or frame rate.`);
   const acodec = await pickAudioCodec();
   await preloadResources(p);
-  if (signal?.aborted) throw abortError();
+  throwIfAborted(signal, 'Export cancelled');
 
   const wake = await acquireWakeLock();
   const canvas = makeCanvas(W, H);
@@ -541,7 +540,7 @@ export async function exportVideo(
     const total = Math.max(1, Math.round(duration * fps));
     const t0 = performance.now();
     for (let i = 0; i < total; i++) {
-      if (signal?.aborted) throw abortError();
+      throwIfAborted(signal, 'Export cancelled');
       const t = Math.min(i / fps, duration - 0.001);
       await pushAudio(t + 1);
       await frames.prepare(p, t, W, H, texts);

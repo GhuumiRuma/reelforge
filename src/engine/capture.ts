@@ -4,6 +4,7 @@
  * GIFs are deliberately bounded to keep mobile memory and main-thread work predictable. Each frame
  * has a local palette so changing video colors do not collapse into an early frame's color range.
  */
+import { throwIfAborted } from '../lib/abort';
 import { cropPixels, type CropRect } from '../lib/clip';
 import { canvasToBlob, loadVideoElement, seekElement } from '../lib/media';
 import { ClipError } from './clip';
@@ -28,7 +29,7 @@ export interface CaptureResult {
 }
 
 function cancelled(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+  throwIfAborted(signal);
 }
 
 function frameBox(video: HTMLVideoElement, crop?: CropRect, maxEdge = Infinity) {

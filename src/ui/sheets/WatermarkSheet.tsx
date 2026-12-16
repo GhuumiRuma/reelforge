@@ -9,6 +9,7 @@ import {
   type WatermarkPosition,
 } from '../../types';
 import { pickFiles } from '../../lib/device';
+import { formatPercent } from '../../lib/format';
 import { haptic } from '../../lib/haptics';
 import { getBlob, getImage, loadAssets } from '../../lib/media';
 import { useEditor } from '../../state/store';
@@ -180,7 +181,7 @@ export function WatermarkSheet({ onClose }: { onClose: () => void }) {
               min={WATERMARK_SIZE_MIN}
               max={WATERMARK_SIZE_MAX}
               step={0.01}
-              format={(value) => `${Math.round(value * 100)}%`}
+              format={formatPercent}
               disabled={!watermark.enabled || busy}
               {...gesture}
               onChange={(size) =>
@@ -198,7 +199,7 @@ export function WatermarkSheet({ onClose }: { onClose: () => void }) {
               min={WATERMARK_OPACITY_MIN}
               max={1}
               step={0.01}
-              format={(value) => `${Math.round(value * 100)}%`}
+              format={formatPercent}
               disabled={!watermark.enabled || busy}
               {...gesture}
               onChange={(opacity) =>

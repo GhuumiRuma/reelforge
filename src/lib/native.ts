@@ -4,6 +4,8 @@
  * so the same build runs everywhere.
  */
 import { Capacitor, CapacitorHttp, registerPlugin, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { throwIfAborted } from './abort';
+import { base64ToBytes, bytesToBase64 } from './bytes';
 import { hostNetwork, type HostNetwork, type HostResponse } from './hostNetwork';
 import type { SocialNet } from './social';
 import {
@@ -76,24 +78,6 @@ export async function nativeSystemBars(theme: 'light' | 'dark'): Promise<void> {
   await SystemBars.setStyle({ style: theme === 'light' ? SystemBarsStyle.Light : SystemBarsStyle.Dark });
 }
 
-/**
- * Encodes bytes for Capacitor plugins in bounded chunks.
- * Chunking avoids spreading huge `String.fromCharCode` argument lists onto the JavaScript stack.
- */
-function toBase64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
-/** Decodes plugin-returned base64 into an owned ArrayBuffer-backed byte array. */
-function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
-  const s = atob(b64);
-  const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
-  return out;
-}
-
 /** A request as plain data, for networking outside the web view. Bodies must be text (JSON, form data as a string). */
 async function describe(input: RequestInfo | URL, init?: RequestInit) {
   const req = new Request(input, init);
@@ -116,7 +100,7 @@ async function describe(input: RequestInfo | URL, init?: RequestInit) {
  */
 export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const { url, method, headers, body } = await describe(input, init);
-  if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  throwIfAborted(init?.signal, 'Aborted');
   const res = await CapacitorHttp.request({
     url,
     method,
@@ -128,7 +112,7 @@ export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit):
     readTimeout: 60_000,
     disableRedirects: init?.redirect === 'error' || init?.redirect === 'manual',
   });
-  if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  throwIfAborted(init?.signal, 'Aborted');
   // Asked for an arraybuffer, CapacitorHttp sends the body as base64, except error bodies and anything
   // labelled JSON: those come back as text, parsed when it is valid JSON. Some of YouTube's JSON starts
   // with ")]}'", so it stays text.
@@ -139,7 +123,7 @@ export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit):
     typeof data === 'string'
       ? text
         ? new TextEncoder().encode(data)
-        : fromBase64(data)
+        : base64ToBytes(data)
       : data instanceof ArrayBuffer
         ? new Uint8Array(data)
         : new TextEncoder().encode(typeof data === 'object' ? JSON.stringify(data) : String(data ?? ''));
@@ -155,9 +139,9 @@ export async function nativeFetchLimited(input: RequestInfo | URL, init: Request
   if (method !== 'GET' || !Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes > 4096) {
     throw new TypeError('A bounded native GET requires a response limit from 0 to 4096 bytes.');
   }
-  if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  throwIfAborted(init?.signal, 'Aborted');
   const res = await httpPlugin.getLimited({ url, headers, maxBytes });
-  if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  throwIfAborted(init?.signal, 'Aborted');
   const nullBody = res.tooLarge || res.status === 204 || res.status === 304;
   const response = new Response(nullBody ? null : res.data, { status: res.status, headers: res.headers });
   Object.defineProperty(response, 'url', { value: res.url || url });
@@ -170,7 +154,7 @@ export async function nativeFetchLimited(input: RequestInfo | URL, init: Request
  */
 async function hostFetch(host: HostNetwork, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const { url, method, headers, body, signal } = await describe(input, init);
-  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  throwIfAborted(signal, 'Aborted');
   const res = await host.request({ url, method, headers, body }, signal);
   return toResponse(res, url, method);
 }
@@ -207,14 +191,14 @@ function toResponse(res: HostResponse, url: string, method: string): Response {
  * ReelForge backups and source-media files.
  */
 export async function nativePut(input: RequestInfo | URL, blob: Blob, init: RequestInit = {}): Promise<Response> {
-  if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  throwIfAborted(init.signal, 'Aborted');
   const url = input instanceof Request ? input.url : String(input);
   const headers: Record<string, string> = {};
   new Headers(init.headers).forEach((value, key) => {
     headers[key] = value;
   });
-  const data = toBase64(new Uint8Array(await blob.arrayBuffer()));
-  if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const data = bytesToBase64(new Uint8Array(await blob.arrayBuffer()));
+  throwIfAborted(init.signal, 'Aborted');
   const res = await CapacitorHttp.request({
     url,
     method: 'PUT',
@@ -226,7 +210,7 @@ export async function nativePut(input: RequestInfo | URL, blob: Blob, init: Requ
     connectTimeout: 20_000,
     readTimeout: 60_000,
   });
-  if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  throwIfAborted(init.signal, 'Aborted');
   return new Response(typeof res.data === 'string' ? res.data : '', { status: res.status, headers: res.headers });
 }
 
@@ -257,7 +241,7 @@ export const nativeNet: SocialNet = {
       return { status: res.status, url: res.url || url, headers: lowerCased(res.headers), text };
     }
     if (!isNative()) throw new TypeError('Only an app can reach this site, not a browser.');
-    if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    throwIfAborted(init.signal, 'Aborted');
     const res = await CapacitorHttp.request({
       url,
       method: init.method ?? 'GET',
@@ -268,7 +252,7 @@ export const nativeNet: SocialNet = {
       connectTimeout: 20_000,
       readTimeout: 60_000,
     });
-    if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    throwIfAborted(init.signal, 'Aborted');
     const data: unknown = res.data;
     return { status: res.status, url: res.url || url, headers: lowerCased(res.headers ?? {}), text: typeof data === 'string' ? data : JSON.stringify(data ?? '') };
   },
@@ -299,24 +283,21 @@ export interface WriteOptions {
 async function writeNative(blob: Blob, path: string, directory: 'cache' | 'documents', opts: WriteOptions = {}): Promise<string> {
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   const dir = directory === 'cache' ? Directory.Cache : Directory.Documents;
-  const stopIfCancelled = () => {
-    if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-  };
   try {
-    stopIfCancelled();
+    throwIfAborted(opts.signal);
     if (blob.size === 0) {
       await Filesystem.writeFile({ path, data: '', directory: dir, recursive: true });
       opts.onProgress?.(0);
     } else {
       for (let off = 0; off < blob.size; off += WRITE_CHUNK) {
-        stopIfCancelled();
-        const data = toBase64(new Uint8Array(await blob.slice(off, off + WRITE_CHUNK).arrayBuffer()));
+        throwIfAborted(opts.signal);
+        const data = bytesToBase64(new Uint8Array(await blob.slice(off, off + WRITE_CHUNK).arrayBuffer()));
         if (off === 0) await Filesystem.writeFile({ path, data, directory: dir, recursive: true });
         else await Filesystem.appendFile({ path, data, directory: dir });
         opts.onProgress?.(Math.min(blob.size, off + WRITE_CHUNK));
       }
     }
-    stopIfCancelled();
+    throwIfAborted(opts.signal);
   } catch (e) {
     // A file that stops part-way would sit there looking like a finished one.
     await Filesystem.deleteFile({ path, directory: dir }).catch(() => undefined);
@@ -440,11 +421,11 @@ export async function nativeReadRange(path: string, offset: number, length: numb
   // but a legacy one-file backup can exceed 2 GiB, so only those long offsets need the native bridge.
   if (offset > NATIVE_INT32_MAX) {
     const result = await libraryPlugin.readRange({ path, offset, length });
-    return fromBase64(result.data);
+    return base64ToBytes(result.data);
   }
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   const result = await Filesystem.readFile({ path, directory: Directory.Documents, offset, length });
-  return result.data instanceof Blob ? new Uint8Array(await result.data.arrayBuffer()) : fromBase64(String(result.data));
+  return result.data instanceof Blob ? new Uint8Array(await result.data.arrayBuffer()) : base64ToBytes(String(result.data));
 }
 
 /** Reads a bounded text file as independent chunks, never materializing a larger recovery snapshot. */

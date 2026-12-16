@@ -5,6 +5,7 @@
  */
 import { ALL_FORMATS, AudioBufferSource, BlobSource, BufferTarget, Input, Mp4OutputFormat, Output, Quality } from 'mediabunny';
 import type { MediaAsset, Project, VideoItem } from '../types';
+import { isAbortError, throwIfAborted } from '../lib/abort';
 import { audioItem, newProject } from '../lib/defaults';
 import { itemEnd, MIN_DUR, sourceTime } from '../lib/layout';
 import { getBlob } from '../lib/media';
@@ -114,7 +115,7 @@ export async function encodeSoundbite(asset: MediaAsset, start: number, end: num
     try {
       return new File([await encodeM4a(p, frames, aac, opts)], `${opts.name}.m4a`, { type: M4A_TYPE });
     } catch (e) {
-      if (opts.signal?.aborted || e instanceof NoSoundError || (e as Error)?.name === 'AbortError') throw e;
+      if (opts.signal?.aborted || e instanceof NoSoundError || isAbortError(e)) throw e;
       console.warn('AAC encoding failed, saving WAV instead', e);
     }
   }
@@ -143,7 +144,7 @@ async function mixBite(
   try {
     let heard = false;
     for (let off = 0; off < frames; ) {
-      if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+      throwIfAborted(opts.signal);
       const n = Math.min(rate, frames - off);
       const data = await mixer.mix(off / rate, n);
       heard ||= data !== null;

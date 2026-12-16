@@ -1,3 +1,4 @@
+import { isAbortError, throwIfAborted } from './abort';
 import { BUILD_ID } from './build';
 import { appStore } from './backupStore';
 import {
@@ -15,6 +16,7 @@ import {
   listLocalLibraryRecords,
   mergeLocalLibraryRecord,
 } from './db';
+import { errorMessage } from './errors';
 import {
   LIBRARY_CHANGED_EVENT,
   LIBRARY_CHUNK_BYTES,
@@ -108,16 +110,11 @@ function remember(key: string, value: string): void {
   }
 }
 
-function check(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-}
-
 function progress(options: LibrarySyncOptions, phase: LibrarySyncProgress['phase'], value: number, label: string): void {
   options.onProgress?.({ phase, progress: Math.min(1, Math.max(0, value)), label });
 }
 
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
+const errorText = errorMessage;
 const RETRY_DELAYS_MS = [150, 600];
 
 /** Retries a flaky Documents read (Android can briefly refuse to open a file another process is scanning). */
@@ -126,8 +123,8 @@ async function retried<T>(work: () => Promise<T>, signal?: AbortSignal): Promise
     try {
       return await work();
     } catch (error) {
-      if (isAbort(error) || attempt >= RETRY_DELAYS_MS.length) throw error;
-      check(signal);
+      if (isAbortError(error) || attempt >= RETRY_DELAYS_MS.length) throw error;
+      throwIfAborted(signal);
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     }
   }
@@ -175,7 +172,7 @@ async function readManifestGroup(
   const seen = new Set<string>();
   let failure: unknown = null;
   for (let index = 0; index < paths.length; index++) {
-    check(options.signal);
+    throwIfAborted(options.signal);
     const path = paths[index]!;
     try {
       const text = await retried(() => nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES), options.signal);
@@ -190,7 +187,7 @@ async function readManifestGroup(
         manifests.push(manifest);
       }
     } catch (error) {
-      if (isAbort(error)) throw error;
+      if (isAbortError(error)) throw error;
       // One unreadable or damaged head must not hide the others; they are merged by record version.
       console.warn(`Skipping an unreadable recovery manifest: ${path}`, error);
       failure ??= error;
@@ -243,7 +240,7 @@ async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOption
 
   try {
     for (const chunk of ref.chunks) {
-      check(options.signal);
+      throwIfAborted(options.signal);
       const bytes = await retried(() => nativeReadRange(chunk.path, 0, chunk.size), options.signal);
       if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
         throw new Error(`The recovery chunk ${chunk.path} failed its integrity check.`);
@@ -360,7 +357,7 @@ async function planBlobReference(
 ): Promise<LibraryBlobRef> {
   const chunks: LibraryBlobRef['chunks'] = [];
   for (let offset = 0; offset < blob.size; offset += LIBRARY_CHUNK_BYTES) {
-    check(options.signal);
+    throwIfAborted(options.signal);
     const end = Math.min(blob.size, offset + LIBRARY_CHUNK_BYTES);
     const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer());
     const sha256 = await sha256Hex(bytes);
@@ -460,14 +457,14 @@ async function publishSnapshot(
   let copied = 0;
   const snapshot: LibrarySnapshotRecord[] = [];
   for (let index = 0; index < records.length; index++) {
-    check(options.signal);
+    throwIfAborted(options.signal);
     const record = records[index]!;
     snapshot.push(await snapshotRecord(record, previous.get(recordKey(record)), options, pending));
   }
   const required = [...pending.values()].reduce((total, chunk) => total + chunk.size, 0);
   await requireRecoverySpace(required);
   for (const chunk of pending.values()) {
-    check(options.signal);
+    throwIfAborted(options.signal);
     const bytes = new Uint8Array(await chunk.blob.slice(chunk.offset, chunk.offset + chunk.size).arrayBuffer());
     if ((await sha256Hex(bytes)) !== chunk.sha256) throw new Error('A library file changed while the recovery copy was being prepared.');
     await ensureChunk(bytes, chunk.sha256);
@@ -525,7 +522,7 @@ async function planLegacyBlob(
 ): Promise<LibraryBlobRef> {
   const chunks: LibraryBlobRef['chunks'] = [];
   for (let offset = 0; offset < ref.size; offset += LIBRARY_CHUNK_BYTES) {
-    check(options.signal);
+    throwIfAborted(options.signal);
     const size = Math.min(LIBRARY_CHUNK_BYTES, ref.size - offset);
     const sourceOffset = ref.offset + offset;
     const bytes = await nativeReadRange(path, sourceOffset, size);
@@ -632,7 +629,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
   await requireRecoverySpace(requiredBytes);
   let copied = 0;
   for (const chunk of missing) {
-    check(options.signal);
+    throwIfAborted(options.signal);
     const bytes = await nativeReadRange(NATIVE_LIBRARY_LEGACY_FILE, chunk.offset, chunk.size);
     if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
       throw new Error('A previous recovery file changed while its chunks were being prepared.');
@@ -716,13 +713,13 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if (recovery) {
     const local = new Map((await listLocalLibraryRecords()).map((record) => [recordKey(record), record]));
     for (const record of recovery.records) {
-      check(options.signal);
+      throwIfAborted(options.signal);
       const current = local.get(recordKey(record));
       if (current || record.deleted) continue;
       try {
         if (await mergeSnapshotRecord(record, options)) restored++;
       } catch (error) {
-        if (isAbort(error)) throw error;
+        if (isAbortError(error)) throw error;
         // A damaged file costs only its own record; everything else is still restored.
         console.warn(`Could not restore ${record.kind} ${record.id}`, error);
         skipped++;
@@ -766,7 +763,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   try {
     published = await publishSnapshot(records, recovery?.records ?? [], options);
   } catch (error) {
-    if (isAbort(error) || restored === 0) throw error;
+    if (isAbortError(error) || restored === 0) throw error;
     console.error('Could not refresh the recovery copy after restoring from it.', error);
     return { restored, mirrored: false, records: records.length, warning: friendlyError(error) };
   }

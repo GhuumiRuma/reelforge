@@ -1,6 +1,7 @@
 import { CloudUpload, FolderOpen, Link, Unplug } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
+import { isAbortError } from '../lib/abort';
 import { supportsMicrosoftStorage } from '../lib/azureIdentity';
 import {
   connectLibrary, disconnectLibrary, isLibrarySettingsTrusted, parseLibrarySetup, readLibraryConnection,
@@ -8,6 +9,7 @@ import {
 } from '../lib/cloudLibrary';
 import { readCloudConnection } from '../lib/cloudStorage';
 import { holdWakeLock, pickFiles } from '../lib/device';
+import { errorMessage } from '../lib/errors';
 import { formatBytes } from '../lib/util';
 import { toast } from '../state/store';
 import { DirectStorageAccountSheet } from './DirectStorageAccountSheet';
@@ -15,7 +17,6 @@ import { Progress, Sheet, Toggle } from './common';
 import { confirmDialog } from './dialog';
 
 interface Props { onClose: () => void; onBrowse?: () => void }
-const aborted = (error: unknown) => (error as { name?: string })?.name === 'AbortError';
 
 /** Setup-code-first connection to the same catalog as StreamStudio, with direct Azure kept separate. */
 export function StorageAccountSheet({ onClose, onBrowse }: Props) {
@@ -40,7 +41,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
     void restoreLibraryConnection().then((restored) => {
       if (alive.current && !controller.current) setConnection(restored);
     }).catch((caught: unknown) => {
-      if (alive.current) setError(caught instanceof Error ? caught.message : 'Could not restore the library sign-in. Sign in again.');
+      if (alive.current) setError(errorMessage(caught, 'Could not restore the library sign-in. Sign in again.'));
     });
     return () => { alive.current = false; controller.current?.abort(); };
   }, []);
@@ -54,8 +55,8 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
     const release = holdWakeLock();
     try { await work(abort.signal); }
     catch (caught) {
-      if (alive.current && !aborted(caught)) {
-        setError(caught instanceof Error ? caught.message : 'Could not finish. Try again.');
+      if (alive.current && !isAbortError(caught)) {
+        setError(errorMessage(caught, 'Could not finish. Try again.'));
         if ((caught as { code?: string })?.code === 'signed-out') setConnection(readLibraryConnection());
       }
     } finally {
@@ -106,7 +107,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
         }
         toast('Videos uploaded to Reels', 'success');
       });
-    }).catch((caught: unknown) => setError(caught instanceof Error ? caught.message : 'Could not choose videos. Try again.'));
+    }).catch((caught: unknown) => setError(errorMessage(caught, 'Could not choose videos. Try again.')));
   };
 
   if (legacy) return <DirectStorageAccountSheet onClose={() => setLegacy(false)} onBrowse={onBrowse} />;

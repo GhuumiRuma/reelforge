@@ -1,7 +1,7 @@
 import { Check, CloudUpload as CloudUploadIcon, FileUp, FolderOpen, Link, RotateCw, ShieldCheck, Unplug } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { isAbortError } from '../lib/abort';
 import {
-  CloudStorageError,
   connectMicrosoftStorage,
   containerLabel,
   disconnectCloudStorage,
@@ -18,6 +18,7 @@ import {
 } from '../lib/cloudStorage';
 import { supportsMicrosoftStorage } from '../lib/azureIdentity';
 import { holdWakeLock, pickFiles } from '../lib/device';
+import { errorMessage } from '../lib/errors';
 import { haptic } from '../lib/haptics';
 import { formatBytes } from '../lib/util';
 import { toast } from '../state/store';
@@ -38,9 +39,7 @@ interface UploadState {
 }
 
 const errorText = (error: unknown): string =>
-  error instanceof CloudStorageError ? error.message : error instanceof Error ? error.message : 'Could not finish the connection. Try again.';
-
-const isAbort = (error: unknown) => (error as { name?: string } | null)?.name === 'AbortError';
+  errorMessage(error, 'Could not finish the connection. Try again.');
 
 const expires = (time: number) =>
   new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -120,7 +119,7 @@ export function DirectStorageAccountSheet({ onClose, onBrowse }: Props) {
       }
       haptic('light');
     } catch (caught) {
-      if (!isAbort(caught) && mounted.current) setError(errorText(caught));
+      if (!isAbortError(caught) && mounted.current) setError(errorText(caught));
     } finally {
       controller.current = null;
       if (mounted.current) setBusy(null);
@@ -178,7 +177,7 @@ export function DirectStorageAccountSheet({ onClose, onBrowse }: Props) {
     } catch (caught) {
       if (mounted.current) {
         setUploaded([...carried, ...completed]);
-        if (!isAbort(caught)) {
+        if (!isAbortError(caught)) {
           setError(errorText(caught));
           setPending(files.slice(index));
           // The sign-in ended: show the sign-in, and the files wait for it to come back.

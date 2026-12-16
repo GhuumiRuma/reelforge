@@ -1,3 +1,4 @@
+import { abortError, isAbortError, throwIfAborted } from './abort';
 import { isNativeApp } from './util';
 import {
   keepMicrosoftSignIn,
@@ -116,11 +117,6 @@ export class CloudStorageError extends Error {
     this.name = 'CloudStorageError';
     this.code = options?.code;
   }
-}
-
-/** Stops work at a cancellation boundary without relying on a concrete DOMException realm. */
-function stopIfCancelled(signal?: AbortSignal) {
-  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 }
 
 /** Restricts all storage connections to HTTPS Azure Blob container endpoints. */
@@ -272,7 +268,7 @@ export async function connectMicrosoftStorage(
 ): Promise<AzureMicrosoftConnection> {
   const checked = checkMicrosoftSettings(settings);
   const tenantId = checked.tenantId || await discoverStorageTenant(checked.containerUrl, signal);
-  stopIfCancelled(signal);
+  throwIfAborted(signal);
   if (!tenantId) {
     throw new CloudStorageError('ReelForge couldn\u2019t find which Microsoft directory signs in to this storage account. Check the container URL, or enter the Directory (tenant) ID under Advanced.');
   }
@@ -280,9 +276,9 @@ export async function connectMicrosoftStorage(
   epoch++;
   await signInMicrosoft(connection, signal);
   try {
-    stopIfCancelled(signal);
+    throwIfAborted(signal);
     await testCloudConnection(connection, signal);
-    stopIfCancelled(signal);
+    throwIfAborted(signal);
     clearSavedConnection();
     try {
       // An empty tenant is saved as typed, so a later container in another directory is looked up again.
@@ -295,7 +291,7 @@ export async function connectMicrosoftStorage(
       throw new CloudStorageError('The browser blocked saving connection details. Allow site storage and try again.', { cause: error });
     }
     connection.remembered = options.staySignedIn && await keepMicrosoftSignIn();
-    stopIfCancelled(signal);
+    throwIfAborted(signal);
     microsoftConnection = connection;
     notifyCloudConnectionChanged();
     return connection;
@@ -476,7 +472,7 @@ async function azureFailure(response: Response, connection: AzureBlobConnection,
 }
 
 async function request(url: URL, init: RequestInit = {}): Promise<Response> {
-  stopIfCancelled(init.signal ?? undefined);
+  throwIfAborted(init.signal);
   try {
     if (isNativeApp()) {
       const { nativeFetch } = await import('./native');
@@ -484,7 +480,7 @@ async function request(url: URL, init: RequestInit = {}): Promise<Response> {
     }
     return await fetch(url, init);
   } catch (e) {
-    if ((e as { name?: string } | null)?.name === 'AbortError') throw e;
+    if (isAbortError(e)) throw e;
     const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
     if (!isNativeApp() && e instanceof TypeError && !offline) {
       throw new CloudStorageError(
@@ -520,12 +516,12 @@ export async function testCloudConnection(connection: AzureBlobConnection, signa
   });
   if (response.ok) {
     await response.body?.cancel().catch(() => {});
-    stopIfCancelled(signal);
+    throwIfAborted(signal);
     return;
   }
   const code = await azureErrorCode(response);
   // A cancelled body read leaves no code, which must not pass as an authorized 404.
-  stopIfCancelled(signal);
+  throwIfAborted(signal);
   // Any other 404 means Azure authorized the read and simply has no such blob.
   if (response.status === 404 && code !== 'ContainerNotFound') return;
   throw explainAzureCode(code, connection) ?? responseError(response.status, connection);
@@ -580,7 +576,7 @@ function blockId(index: number): string {
 const DROPPED = 'The connection to Azure dropped and didn\u2019t come back. Check the connection and try again.';
 
 async function putBlock(connection: AzureBlobConnection, url: URL, chunk: Blob, signal?: AbortSignal): Promise<void> {
-  stopIfCancelled(signal);
+  throwIfAborted(signal);
   const headers = {
     ...await authorizationHeaders(connection),
     'Content-Type': chunk.type || 'application/octet-stream', 'x-ms-version': API_VERSION,
@@ -594,12 +590,12 @@ async function putBlock(connection: AzureBlobConnection, url: URL, chunk: Blob, 
       response = await request(url, { method: 'PUT', headers, body: chunk, signal });
     }
   } catch (e) {
-    if ((e as { name?: string } | null)?.name === 'AbortError' || e instanceof CloudStorageError) throw e;
+    if (isAbortError(e) || e instanceof CloudStorageError) throw e;
     // Reading the picked file failed (it was moved, or access to it ended); sending it again can't help.
     if (e instanceof DOMException) throw new CloudStorageError('ReelForge could not read this file any more. Choose it again and retry.', { cause: e });
     throw new CloudStorageError(DROPPED, { cause: e, code: 'network' });
   }
-  stopIfCancelled(signal);
+  throwIfAborted(signal);
   if (!response.ok) throw await azureFailure(response, connection, 'upload');
 }
 
@@ -611,7 +607,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const stop = () => {
       clearTimeout(timer);
-      reject(new DOMException('Cancelled', 'AbortError'));
+      reject(abortError());
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', stop);
@@ -640,7 +636,7 @@ function whenReachable(signal?: AbortSignal): Promise<void> {
     };
     const stop = () => {
       cleanup();
-      reject(new DOMException('Cancelled', 'AbortError'));
+      reject(abortError());
     };
     const cleanup = () => {
       document.removeEventListener('visibilitychange', check);
@@ -713,7 +709,7 @@ export async function uploadAzureBlobAt(
   }, options);
 
   for (let index = 0; index < blocks; index++) {
-    stopIfCancelled(options.signal);
+    throwIfAborted(options.signal);
     const chunk = blob.slice(index * BLOCK_BYTES, Math.min(blob.size, (index + 1) * BLOCK_BYTES));
     const id = blockId(index);
     ids.push(id);
@@ -725,7 +721,7 @@ export async function uploadAzureBlobAt(
     options.onProgress?.({ uploaded, total: blob.size, block: index + 1, blocks });
   }
 
-  stopIfCancelled(options.signal);
+  throwIfAborted(options.signal);
   const body = `<?xml version="1.0" encoding="utf-8"?><BlockList>${ids.map((id) => `<Latest>${id}</Latest>`).join('')}</BlockList>`;
   const commitUrl = new URL(target);
   commitUrl.searchParams.set('comp', 'blocklist');
@@ -918,7 +914,7 @@ export function parseBlobList(xml: string, prefix = ''): Omit<CloudListing, 'pre
  * below the prefix. The caller pages through `nextMarker`.
  */
 export async function listAzureBlobs(connection: AzureBlobConnection, options: ListOptions = {}): Promise<CloudListing> {
-  stopIfCancelled(options.signal);
+  throwIfAborted(options.signal);
   if (!canListCloudFiles(connection)) {
     throw new CloudStorageError(
       'This connection can\u2019t list files yet. Generate the container SAS with the List permission too, then reconnect.',
@@ -959,7 +955,7 @@ async function streamBlob(connection: AzureBlobConnection, url: URL, options: Do
   let received = 0;
   try {
     for (;;) {
-      stopIfCancelled(options.signal);
+      throwIfAborted(options.signal);
       const { done, value } = await reader.read();
       if (done) break;
       queued.push(value);
@@ -988,7 +984,7 @@ async function fetchRanges(connection: AzureBlobConnection, url: URL, options: D
   let received = 0;
   let total = options.size ?? 0;
   for (;;) {
-    stopIfCancelled(options.signal);
+    throwIfAborted(options.signal);
     const last = (total > 0 ? Math.min(total, received + DOWNLOAD_CHUNK) : received + DOWNLOAD_CHUNK) - 1;
     const response = await request(url, {
       headers: { ...await requestHeaders(connection), Range: `bytes=${received}-${last}` },
@@ -1015,7 +1011,7 @@ async function fetchRanges(connection: AzureBlobConnection, url: URL, options: D
 
 /** Downloads one blob with progress. Cancelling rejects with an `AbortError` and keeps nothing. */
 export async function downloadAzureBlob(connection: AzureBlobConnection, name: string, options: DownloadOptions = {}): Promise<Blob> {
-  stopIfCancelled(options.signal);
+  throwIfAborted(options.signal);
   if (options.size === 0) {
     options.onProgress?.({ received: 0, total: 0 });
     return new Blob([], { type: options.contentType || 'application/octet-stream' });

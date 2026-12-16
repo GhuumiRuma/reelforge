@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { BackgroundRemoval, ClipFolder, LibraryAssetKind } from '../types';
+import { isAbortError } from '../lib/abort';
 import { DEFAULT_BACKGROUND_REMOVAL, hasBackgroundRemoval } from '../lib/background';
 import {
   canBackgroundDownload,
@@ -52,6 +53,7 @@ import {
   parseYouTubeStart,
   resizeCrop,
   timeStamp,
+  uniqueName,
   youtubeAbsoluteRange,
   youtubeBackgroundRange,
   youtubeOpenedRange,
@@ -392,7 +394,7 @@ export function Studio() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       haptic('medium');
     } catch (err) {
-      if (ctl.signal.aborted || (err as Error)?.name === 'AbortError') return;
+      if (ctl.signal.aborted || isAbortError(err)) return;
       console.error('Opening the background download failed', err);
       refusedDownloadIds.current.add(job.id);
       setError((err as Error)?.message || 'The download is ready, but could not be opened.');
@@ -836,8 +838,7 @@ export function Studio() {
       }
       if (ctl.signal.aborted) return;
       const taken = (await listClips()).map((c) => c.meta.name);
-      let finalName = clipName;
-      for (let i = 2; taken.includes(finalName); i++) finalName = `${clipName} ${i}`;
+      const finalName = uniqueName(clipName, taken);
       const itemStart = staticImage ? 0 : effectiveKind === 'image' ? captureTime + (source.origin ?? 0) : range!.start + (source.origin ?? 0);
       const itemEnd = staticImage || effectiveKind === 'image' ? itemStart : range!.end + (source.origin ?? 0);
       await putClip({

@@ -3,6 +3,7 @@ import type { ClipMeta } from '../types';
 import { afterClosing } from '../lib/back';
 import { listClips } from '../lib/db';
 import { pickFiles } from '../lib/device';
+import { errorMessage } from '../lib/errors';
 import { clipFile } from '../lib/library';
 import { toast } from '../state/store';
 import { startProject } from './actions';
@@ -55,7 +56,7 @@ export function NewProjectSheet({ onClose }: { onClose: () => void }) {
       await startProject(files, { removals: choices.map((choice) => 'asset' in choice ? choice.asset.backgroundRemoval : undefined) });
     } catch (error) {
       console.error(error);
-      toast(error instanceof Error ? error.message : 'Could not open the selected files.', 'error');
+      toast(errorMessage(error, 'Could not open the selected files.'), 'error');
     } finally {
       if (active.current) setBusy(false);
     }
