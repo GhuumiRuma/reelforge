@@ -60,11 +60,11 @@ Editor
 
 Hash routes are parsed as Home, `#/studio`, `#/camera`, `#/cloud`, or `#/p/<id>`.
 `openProject` and `openStudio` push a Home entry so `goHome` can use browser
-history. `openCamera` and `openCloud` do the same. Sheets and
-dialogs register history entries independently through `useBack`: a platform Back
-or Escape closes the top surface rather than leaving the route. When a sheet is
-busy, its close handler returns `false`; `useBack` re-arms the history entry so a
-long operation cannot be abandoned accidentally.
+history. `openCamera` and `openCloud` do the same. Sheets, dialogs and screen
+handlers (`useBack`) share the stack in `lib/overlay.ts`. Platform Back and
+Escape dismiss the top surface before anything underneath. An asynchronous
+close can open a confirmation without losing its place. Returning `false`
+keeps the surface open and restores its history level if Back consumed it.
 
 The camera and the cloud explorer exist to make a project, so they start one with
 `openProject(id, { replace: true })`: the editor takes over their history entry,
@@ -143,9 +143,11 @@ Home mounts and clear it after installation.
    consumes the entry exactly once and passes the speeds to `importAndInsert`. The
    first import's undo snapshots are pruned so a brand-new project cannot be
    undone to an unusable empty state.
-4. Leaving closes the sheet and waits for its back-stack rewind to settle, flushes
-   pending persistence, and routes Home. Editor effect cleanup also closes the
-   store so no late load can publish into a later project.
+4. Once overlays have closed, Android Back cancels pointer handlers, commits
+   any active gesture and leaves without undoing edits. Escape never invokes
+   this native-only guard. Leaving waits for history cleanup, flushes pending
+   saves and routes Home. Editor effect cleanup also closes the store so no
+   late load can publish into a later project.
 5. Top-bar rename is a normal project edit. The resolution chip re-loads export
    preferences when the export sheet closes, and Save opens the export sheet with
    an auto-started run.
@@ -256,9 +258,13 @@ performed on unmount.
 
 ## Sheets and heavy operations
 
-`Sheet` centralizes dialog focus, title IDs, scrim behavior, close controls, and
-browser-back registration. It focuses its root if focus is still outside, marks
-tall sheets as modal, and turns busy close attempts into explanatory toasts.
+`Sheet` uses the same `Modal` as confirmations, prompts and menus. Each layer
+renders in a portal beside the app, makes the app or preceding layer inert,
+wraps Tab and Shift+Tab, and restores focus to its opener. The first enabled
+control receives focus unless the sheet specifies `initialFocus`, as the text
+editor does to keep the iOS keyboard open. Both sheet sizes are modal; the
+compact scrim is transparent so the video remains visible. The header, scrim,
+Escape and Back all honor the same busy message or close veto.
 
 - **BackupSheet** is a discriminated state machine for estimate, save, check,
   preview, restore, share, saved, restored, and error. One AbortController at a
@@ -501,6 +507,7 @@ inputs. Corner scale applies to larger radii in both CSS and canvas.
 | `ui/AppearanceSheet.tsx` | `AppearanceSheet`, style/accent/corner previews and controls |
 | `ui/BackgroundRemovalControls.tsx` | controlled color/subject cutout settings and model progress |
 | `ui/SettingsButton.tsx` | header settings entry point, storage status, body-portal settings flows, and the hand-off to Cloud files |
+| `ui/Modal.tsx` | Shared portal, focus handling, background isolation, scrim and overlay registration |
 | `ui/common.tsx` | `useSelected`, `updateItem`, `Sheet`, `Slider`, segmented/swatch/toggle/progress controls, preference persistence |
 | `ui/dialog.tsx` | `confirmDialog`, `promptDialog`, `menuDialog`, `DialogHost` |
 | `ui/timelineTheme.ts` | canvas palette and contrast/corner derivation |

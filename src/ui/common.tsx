@@ -4,15 +4,16 @@
  * roles and keyboard paths provide the same operations without pointer events.
  */
 import { Check, X } from 'lucide-react';
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Draft } from 'immer';
 import type { Item, Project } from '../types';
-import { useBack } from '../lib/back';
+import { closeTop, type CloseHandler } from '../lib/overlay';
 import { haptic } from '../lib/haptics';
 import { findItem } from '../lib/layout';
 import { clamp } from '../lib/util';
 import { selectedItem, toast, useEditor } from '../state/store';
+import { Modal } from './Modal';
 
 // ---------------------------------------------------------------------------
 // Store helpers
@@ -56,9 +57,10 @@ export const gesture = {
 interface SheetProps {
   title: ReactNode;
   /** Return (or resolve to) false if the sheet stays open. */
-  onClose: () => void | boolean | Promise<void | boolean>;
+  onClose: CloseHandler;
+  initialFocus?: RefObject<HTMLElement | null>;
   children: ReactNode;
-  /** tall modal sheet with a scrim (export, captions); otherwise a compact panel over the tools */
+  /** Dim the background and allow a taller panel; compact tools keep the preview visible. */
   tall?: boolean;
   /** when set, closing is blocked and this message is shown instead */
   busy?: string | false | null;
@@ -70,56 +72,37 @@ interface SheetProps {
 
 /**
  * Accessible sheet shell with focus, back-stack, scrim, and busy-close semantics.
- * Compact sheets sit above editor tools; tall sheets become modal and use `aria-modal`.
+ * Compact and tall sheets share the same close policy.
  */
-export function Sheet({ title, onClose, children, tall, busy, actions, closeIcon = 'check', bodyClassName }: SheetProps) {
-  const ref = useRef<HTMLDivElement>(null);
+export function Sheet({ title, onClose, children, tall, busy, actions, closeIcon = 'check', bodyClassName, initialFocus }: SheetProps) {
   const titleId = useId();
-  const state = useRef({ busy, onClose });
-  state.current = { busy, onClose };
-
-  /** Rejects close/back actions while work is busy, otherwise delegates cleanup to the owner. */
   const tryClose = () => {
-    const { busy: b, onClose: close } = state.current;
-    if (b) {
-      toast(b);
+    if (busy) {
+      toast(busy);
       return false;
     }
-    return close();
+    return onClose();
   };
 
-  useBack(true, tryClose);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
-  }, []);
-
   return (
-    <>
-      {tall && <div className="scrim" aria-hidden onClick={() => tryClose()} />}
-      <div
-        ref={ref}
-        className={`sheet${tall ? ' tall' : ''}`}
-        role="dialog"
-        aria-modal={tall ? true : undefined}
-        aria-labelledby={titleId}
-        tabIndex={-1}
-      >
+    <Modal kind="sheet" titleId={titleId} compact={!tall} onClose={tryClose} initialFocus={initialFocus}>
+      <div className={`sheet${tall ? ' tall' : ''}`}>
         <div className="sheet-head">
           <h2 id={titleId}>{title}</h2>
           {actions}
           <button
             className="icon-btn"
             aria-label={closeIcon === 'check' ? 'Done' : 'Close'}
-            onClick={() => tryClose()}
+            aria-describedby={busy ? `${titleId}-busy` : undefined}
+            onClick={() => void closeTop()}
           >
             {closeIcon === 'check' ? <Check size={22} /> : <X size={22} />}
           </button>
+          {busy && <span className="sr-only" role="status" id={`${titleId}-busy`}>{busy}</span>}
         </div>
         <div className={`sheet-body${bodyClassName ? ` ${bodyClassName}` : ''}`}>{children}</div>
       </div>
-    </>
+    </Modal>
   );
 }
 

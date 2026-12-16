@@ -157,7 +157,7 @@ describes how those contracts cooperate.
   **`back.ts`** keeps `pushBack`, `useBack`, `backDepth`, `settled` and
   `afterClosing` available to existing screens. Native-only guards are excluded
   from Escape depth and programmatic overlay dismissal.
-- **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
+- **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `focusOpener`, `restoreFocus`, `pickFiles`,
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`, `holdWakeLock`.
 - **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
   `nativeNet`, `WriteOptions`, `nativeShare`, `nativeSave`, `nativeSavedFileExists`.

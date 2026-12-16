@@ -610,12 +610,22 @@ p {
 
 /* ------------------------------------------------------------------ sheets */
 
+.modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
 .scrim {
   position: fixed;
   inset: 0;
   z-index: 30;
   background: var(--scrim);
   animation: fade-in 200ms ease-out;
+}
+
+.scrim.compact {
+  background: transparent;
 }
 
 .sheet {
@@ -638,7 +648,7 @@ html[data-kb] .sheet {
   padding-bottom: 0;
 }
 
-.sheet:focus-visible {
+.modal-layer:focus-visible {
   outline: none;
 }
 
@@ -1179,9 +1189,6 @@ select.input {
 /* ------------------------------------------------------------------ dialogs, toasts */
 
 .dialog-wrap {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -1220,17 +1227,12 @@ select.input {
 }
 
 .menu-sheet {
-  z-index: 61;
   max-height: calc(100dvh - var(--sat) - 32px - var(--kb));
 }
 
 .menu-sheet .list {
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-.menu-scrim {
-  z-index: 60;
 }
 
 .menu-item {

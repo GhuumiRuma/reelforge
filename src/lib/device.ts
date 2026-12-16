@@ -34,6 +34,20 @@ export function trackKeyboard() {
 }
 
 let primer: HTMLInputElement | null = null;
+let beforePrimer: HTMLElement | null = null;
+
+/** A hidden keyboard primer isn't the control that opened the next modal. */
+export function focusOpener() {
+  const active = document.activeElement;
+  if (active === primer) return beforePrimer;
+  return active instanceof HTMLElement ? active : null;
+}
+
+/** Hand the opener to a queued prompt without blurring its primed keyboard. */
+export function restoreFocus(opener: HTMLElement) {
+  if (document.activeElement === primer) beforePrimer = opener;
+  else opener.focus({ preventScroll: true });
+}
 
 /**
  * iOS only opens the keyboard for focus() calls made during a tap. Call this synchronously in the
@@ -49,7 +63,9 @@ export function primeKeyboard() {
       'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;pointer-events:none;';
     document.body.appendChild(primer);
   }
+  beforePrimer = focusOpener();
   primer.focus({ preventScroll: true });
+  primer.onblur = () => { beforePrimer = null; };
 }
 
 /**

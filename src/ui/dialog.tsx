@@ -4,10 +4,10 @@
  * without creating local React dialog state.
  */
 import { Check } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { useBack } from '../lib/back';
 import { primeKeyboard } from '../lib/device';
+import { Modal } from './Modal';
 
 export interface MenuItem {
   id: string;
@@ -74,18 +74,15 @@ export function DialogHost() {
 /** Focuses Cancel initially and routes back, scrim, and button dismissal safely. */
 function ConfirmView({ r }: { r: Extract<Req, { kind: 'confirm' }> }) {
   const id = useId();
-  const cancelRef = useRef<HTMLButtonElement>(null);
   /** Finishes this exact request with the chosen confirmation value. */
   const close = (v: boolean) => finish(r, () => r.resolve(v));
-  useBack(true, () => close(false));
-  useEffect(() => cancelRef.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="dialog-wrap" onClick={(e) => e.target === e.currentTarget && close(false)}>
-      <div className="dialog" role="alertdialog" aria-modal aria-labelledby={`${id}-t`} aria-describedby={r.message ? `${id}-m` : undefined}>
+    <Modal kind="confirm" titleId={`${id}-t`} descriptionId={r.message ? `${id}-m` : undefined} onClose={() => close(false)}>
+      <div className="dialog">
         <h2 id={`${id}-t`}>{r.title}</h2>
         {r.message && <p id={`${id}-m`}>{r.message}</p>}
         <div className="actions">
-          <button ref={cancelRef} className="text-btn" onClick={() => close(false)}>
+          <button className="text-btn" onClick={() => close(false)}>
             Cancel
           </button>
           <button className={`text-btn${r.danger ? ' danger' : ''}`} onClick={() => close(true)}>
@@ -93,7 +90,7 @@ function ConfirmView({ r }: { r: Extract<Req, { kind: 'confirm' }> }) {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -101,24 +98,13 @@ function ConfirmView({ r }: { r: Extract<Req, { kind: 'confirm' }> }) {
 function PromptView({ r }: { r: Extract<Req, { kind: 'prompt' }> }) {
   const id = useId();
   const [v, setV] = useState(r.value);
-  const input = useRef<HTMLInputElement>(null);
   /** Resolves trimmed submission or cancellation while preserving request identity. */
   const close = (val: string | null) => finish(r, () => r.resolve(val));
-  useBack(true, () => close(null));
-  useEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    el.select();
-  }, []);
   const ok = v.trim().length > 0;
   return (
-    <div className="dialog-wrap" onClick={(e) => e.target === e.currentTarget && close(null)}>
+    <Modal kind="prompt" titleId={`${id}-t`} onClose={() => close(null)}>
       <form
         className="dialog"
-        role="dialog"
-        aria-modal
-        aria-labelledby={`${id}-t`}
         onSubmit={(e) => {
           e.preventDefault();
           if (ok) close(v.trim());
@@ -126,7 +112,6 @@ function PromptView({ r }: { r: Extract<Req, { kind: 'prompt' }> }) {
       >
         <h2 id={`${id}-t`}>{r.title}</h2>
         <input
-          ref={input}
           className="input"
           value={v}
           placeholder={r.placeholder}
@@ -145,7 +130,7 @@ function PromptView({ r }: { r: Extract<Req, { kind: 'prompt' }> }) {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 
@@ -154,11 +139,9 @@ function MenuView({ r }: { r: Extract<Req, { kind: 'menu' }> }) {
   const id = useId();
   /** Resolves an item ID (or cancellation) and removes this menu from the host. */
   const close = (val: string | null) => finish(r, () => r.resolve(val));
-  useBack(true, () => close(null));
   return (
-    <>
-      <div className="scrim menu-scrim" aria-hidden onClick={() => close(null)} />
-      <div className="sheet menu-sheet" role="dialog" aria-modal aria-labelledby={r.title ? `${id}-t` : undefined} aria-label={r.title ? undefined : 'Options'}>
+    <Modal kind="menu" titleId={r.title ? `${id}-t` : undefined} onClose={() => close(null)}>
+      <div className="sheet menu-sheet">
         {r.title && (
           <div className="sheet-head">
             <h2 id={`${id}-t`}>{r.title}</h2>
@@ -185,6 +168,6 @@ function MenuView({ r }: { r: Extract<Req, { kind: 'menu' }> }) {
           </button>
         </div>
       </div>
-    </>
+    </Modal>
   );
 }
