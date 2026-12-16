@@ -171,8 +171,11 @@ describes how those contracts cooperate.
   `openCamera`, `openCloud`, `goHome`. Routing is hash based (`#/studio`,
   `#/camera`, `#/cloud`, `#/p/<id>`) and uses `useSyncExternalStore`.
 - **`youtube.ts`** — `YtVideo`, `YouTubeError`, `canUseYouTubeApi`,
-  `searchYouTube`, `DownloadOptions`, `Downloaded`, `downloadYouTube`,
-  `PreparedYouTubeDownload`, `prepareYouTubeDownload`, `youTubeDetails`.
+  `youTubeSession`, `searchYouTube`, `youTubeDetails`. Search and details only:
+  it never fetches YouTube's player code and cannot download. Downloading
+  (`downloadYouTube`, `downloadYouTubeSection`, `prepareYouTubeDownload`) is
+  `src/experimental/youtubeDownload.ts`, reached through
+  `experimental.YouTubeDownload`, which is `null` outside ReelForge Experimental.
 - **`social.ts`** — `SocialSite`, `SITE_NAMES`, `SocialLink`, `SocialError`,
   `parseSocialLink`, `tikTokId`, `instagramShortcode`, `instagramMediaId`,
   `HttpRequest`, `HttpTextResponse`, `SocialNet`, `cookieFrom`, `SocialPost`,
@@ -409,9 +412,11 @@ should be treated as sensitive.
 - `SystemBars`, share and filesystem imports are dynamic so browser builds do
   not initialize native-only packages.
 
-YouTube search/download is intentionally Android-only because browser CORS
-blocks the needed requests. `innertube` caches a session and retries session
-creation after failure. Signature code returned by the YouTube player runs in
+YouTube search is intentionally Android-only because browser CORS
+blocks the needed requests. `youTubeSession` caches a session and retries
+creation after failure; without an `evaluate` callback the session never
+fetches YouTube's player. Only the experimental downloader passes one:
+signature code returned by the YouTube player then runs in
 a zero-size iframe with `sandbox="allow-scripts"`: it has no same-origin
 permission to inspect ReelForge storage, DOM state or pages. Client formats
 are tried in compatibility order, and prefix/suffix probes reject streams that

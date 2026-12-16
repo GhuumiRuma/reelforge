@@ -5,4 +5,6 @@
  */
 import type { Experimental } from './types';
 
-export const experimental: Experimental = { HomeButton: null, LibraryConnect: null };
+export type { YouTubeDownloadedSection } from './types';
+
+export const experimental: Experimental = { YouTubeDownload: null, HomeButton: null, LibraryConnect: null };

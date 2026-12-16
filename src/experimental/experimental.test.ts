@@ -21,6 +21,7 @@ const bundle = (file: string, mode: string) =>
 describe('the Experimental features section', () => {
   it('stops every build but the experimental one that would include it', async () => {
     await expect(bundle('./features.ts', 'production')).rejects.toThrow(/only the experimental build/);
+    await expect(bundle('./youtubeDownload.ts', 'production')).rejects.toThrow(/only the experimental build/);
     await expect(bundle('./off.ts', 'production')).resolves.toBeTruthy();
     await expect(bundle('./features.ts', 'experimental')).resolves.toBeTruthy();
   });

@@ -6,6 +6,12 @@ import type { ExperimentalFeature } from './types';
  */
 export const FEATURES: readonly ExperimentalFeature[] = [
   {
+    id: 'youtube-download',
+    name: 'Download from YouTube',
+    description:
+      'In Clip studio, open a YouTube video and tap Download to clip it. ReelForge, the website and the public APK only play YouTube links and let you mark times. Only download videos you own or have permission to use.',
+  },
+  {
     id: 'library-quick-connect',
     name: 'Quicker cloud library connect',
     description:
