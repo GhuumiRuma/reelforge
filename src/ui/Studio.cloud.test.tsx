@@ -33,11 +33,13 @@ vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
 vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: () => new File(['video'], 'cloud.mp4') }));
 vi.mock('../lib/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
 vi.mock('../lib/hostNetwork', () => ({ hasHostNetwork: () => false }));
-vi.mock('../lib/youtube', async (original) => ({ ...await original<typeof import('../lib/youtube')>(), canUseYouTubeApi: () => false }));
-vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null }));
+const net = vi.hoisted(() => ({ youtube: false }));
+vi.mock('../lib/youtube', async (original) => ({ ...await original<typeof import('../lib/youtube')>(), canUseYouTubeApi: () => net.youtube }));
+vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null, Segmented: () => null }));
 
 interface Props {
   children?: ReactNode;
+  className?: string;
   'aria-label'?: string;
   disabled?: boolean;
   onClick?: () => void;
@@ -65,11 +67,24 @@ const cancel = () => find((node) => node.type === 'button' && Children.toArray(n
 beforeEach(() => {
   harness.slots = [];
   harness.effects = [];
+  net.youtube = false;
   vi.clearAllMocks();
   vi.stubGlobal('document', { activeElement: null });
-  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { scrollTo: vi.fn() }));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('only plays a YouTube link outside ReelForge Experimental, even on a device that could download', () => {
+  net.youtube = true;
+  render();
+  find((node) => node.type === 'input').onChange!({ target: { value: 'https://youtu.be/dQw4w9WgXcQ' } });
+  render();
+  find((node) => node.type === 'form').onSubmit!({ preventDefault: () => {} });
+  render();
+  const download = find((node) => node.type === 'button' && node.props.className === 'primary-btn block');
+  expect(download.disabled).toBe(true);
+  expect(nodes.some((node) => typeof node.props.children === 'string' && node.props.children.includes('doesn’t download from YouTube'))).toBe(true);
+});
 
 it.each([false, true])('clears only the completed cloud probe after cancellation (new task: %s)', async (newTask) => {
   let rejectProbe!: (error: Error) => void;

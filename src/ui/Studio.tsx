@@ -70,7 +70,8 @@ import { anyFetch, browseNativeAssets, isNative, nativeNet } from '../lib/native
 import { downloadSocial, parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
 import { goHome, takeStudioSource } from '../lib/route';
 import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/util';
-import { canUseYouTubeApi, downloadYouTube, downloadYouTubeSection, type DownloadedSection, prepareYouTubeDownload, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
+import { experimental, type YouTubeDownloadedSection } from '@experimental';
+import { canUseYouTubeApi, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
 import { toast } from '../state/store';
 import { prettyName } from './actions';
 import { BackgroundRemovalControls } from './BackgroundRemovalControls';
@@ -150,6 +151,8 @@ export function Studio() {
   const refusedDownloadIds = useRef(new Set<string>());
   const finishingDownloadIds = useRef(new Set<string>());
   const native = canUseYouTubeApi();
+  // Only ReelForge Experimental can download from YouTube; every other build plays the link and marks times.
+  const ytDownload = native ? experimental.YouTubeDownload : null;
 
   useEffect(() => {
     void listFolders().then(setFolders);
@@ -650,6 +653,7 @@ export function Studio() {
    * necessary, and reopens the result as a local crop-able file while retaining times.
    */
   const download = async () => {
+    if (!ytDownload) return;
     if (source?.type !== 'youtube' && !(source?.type === 'file' && source.youtubeId)) return;
     const id = source.type === 'youtube' ? source.id : source.youtubeId!;
     const title = source.title;
@@ -668,9 +672,9 @@ export function Studio() {
           signal: ctl.signal,
           onProgress: (p: number, label: string) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
         };
-        let got: DownloadedSection | null = null;
+        let got: YouTubeDownloadedSection | null = null;
         try {
-          got = await downloadYouTubeSection(id, opts, section.start, section.end);
+          got = await ytDownload.downloadSection(id, opts, section.start, section.end);
         } catch (err) {
           if (ctl.signal.aborted) return;
           console.warn('Section download unavailable; downloading the whole video', err);
@@ -695,7 +699,7 @@ export function Studio() {
         setBusy({ label: 'Connecting to YouTube', progress: null, ctl });
       }
       if (!canBackgroundDownload()) {
-        const got = await downloadYouTube(id, {
+        const got = await ytDownload.download(id, {
           kind: want,
           maxHeight: prefs.quality,
           signal: ctl.signal,
@@ -716,7 +720,7 @@ export function Studio() {
         }
         return;
       }
-      const got = await prepareYouTubeDownload(id, {
+      const got = await ytDownload.prepare(id, {
         kind: want,
         maxHeight: prefs.quality,
         signal: ctl.signal,
@@ -961,7 +965,7 @@ export function Studio() {
         <div className="notice" role="note">
           <Smartphone size={20} aria-hidden />
           <div className="body">
-            <b>YouTube, TikTok and Instagram downloads need the Android app</b>
+            <b>{experimental.YouTubeDownload ? 'YouTube, TikTok and Instagram downloads need the Android app' : 'TikTok and Instagram downloads need the Android app'}</b>
             <p>
               Browsers block them. Here you can watch a YouTube link and mark times, or capture a video, sound, still image or GIF from a file on this
               device with the folder button.
@@ -1138,16 +1142,18 @@ export function Studio() {
                   ))}
                 </div>
               )}
-              <button className="primary-btn block" disabled={!!busy || !native} onClick={() => void download()}>
+              <button className="primary-btn block" disabled={!!busy || !ytDownload} onClick={() => void download()}>
                 <Download size={20} aria-hidden />
                 {effectiveKind === 'audio' ? 'Download the sound to clip it' : `Download to save a ${libraryCaptureLabel(effectiveKind)}`}
               </button>
               <p className="note">
-                {native
+                {ytDownload
                   ? foregroundDownload
                     ? 'Keep AssetAndy open while downloading. If a section is unavailable, the whole video may be downloaded instead. Only download videos you own or have permission to use.'
                     : 'The download continues if you leave ReelForge or lock the screen. When it is ready, open AssetAndy to make your clip. Only download videos you own or have permission to use.'
-                  : 'Downloading from YouTube works in the Android app. In a browser you can still watch and mark the times.'}
+                  : native
+                    ? 'This version of ReelForge doesn’t download from YouTube. You can still watch it and mark the times, or open a file from your device.'
+                    : 'Downloading from YouTube works only in ReelForge Experimental on Android. Here you can still watch and mark the times.'}
               </p>
             </>
           ) : (

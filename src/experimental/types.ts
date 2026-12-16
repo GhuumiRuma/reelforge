@@ -9,11 +9,67 @@ export interface ExperimentalFeature {
   description: string;
 }
 
+/** Requested output kind, quality ceiling, cancellation, and progress reporting for a YouTube download. */
+export interface YouTubeDownloadOptions {
+  kind: 'video' | 'audio';
+  /** largest picture height to download */
+  maxHeight: number;
+  signal?: AbortSignal;
+  onProgress?: (fraction: number, label: string) => void;
+}
+
+/** A YouTube download, with separate picture/sound blobs when an adaptive stream pair was selected. */
+export interface YouTubeDownloaded {
+  /** a picture-only file, a sound-only file, or one file with both */
+  video: Blob | null;
+  audio: Blob | null;
+  title: string;
+  channel: string;
+  duration: number;
+}
+
+/** The picture and/or sound of one section, as playable fragmented MP4 files that begin at `origin`. */
+export interface YouTubeDownloadedSection extends YouTubeDownloaded {
+  /** Source time, in seconds, at which the downloaded files begin. */
+  origin: number;
+}
+
+/** One resolved direct stream; Android can hand this URL to DownloadManager without the WebView. */
+export interface PreparedYouTubeStream {
+  url: string;
+  mime: string;
+  bytes?: number;
+  /** Byte ranges of the initialization segment and segment index, which make a section downloadable. */
+  init?: { start: number; end: number };
+  index?: { start: number; end: number };
+}
+
+/** Fully resolved YouTube streams and metadata, ready for either WebView or system downloading. */
+export interface PreparedYouTubeDownload {
+  video: PreparedYouTubeStream | null;
+  audio: PreparedYouTubeStream | null;
+  title: string;
+  channel: string;
+  duration: number;
+}
+
 /**
  * Everything the rest of the app sees of the Experimental features section, through `@experimental`. The
  * experimental build gets ./index.ts and every other build gets ./off.ts, so both must give the same shape.
  */
 export interface Experimental {
+  /**
+   * Downloading from YouTube, in the Clip studio. Null outside the experimental build, where a YouTube link can be
+   * watched and its times marked, but nothing is downloaded.
+   */
+  YouTubeDownload: {
+    /** The whole video (or only its sound), downloaded in the WebView. */
+    download(id: string, options: YouTubeDownloadOptions): Promise<YouTubeDownloaded>;
+    /** Only the segments that cover `start`–`end`; throws when the stream can't be cut that way. */
+    downloadSection(id: string, options: YouTubeDownloadOptions, start: number, end: number): Promise<YouTubeDownloadedSection>;
+    /** Resolves direct stream addresses for Android's system downloader without transferring the files. */
+    prepare(id: string, options: YouTubeDownloadOptions): Promise<PreparedYouTubeDownload>;
+  } | null;
   /** The home screen header's button for the Experimental features sheet; null outside the experimental build. */
   HomeButton: ComponentType | null;
   /** Streamlined cloud library connect on the Connect cloud library sheet; null outside the experimental build. */
