@@ -37,9 +37,6 @@ const EYES = [
 
 type Point = Pick<NormalizedLandmark, 'x' | 'y'>;
 
-function asPoint(point: Point) {
-  return { x: point.x, y: point.y };
-}
 
 function path(ctx: CanvasRenderingContext2D, points: Point[]) {
   ctx.moveTo(points[0].x, points[0].y);
