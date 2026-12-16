@@ -48,6 +48,7 @@ import {
   FULL_CROP,
   isDirectMediaUrl,
   isFullCrop,
+  looksLikeLink,
   moveCrop,
   parseYouTubeId,
   parseYouTubeStart,
@@ -527,7 +528,7 @@ export function Studio() {
       await fetchLink(q);
       return;
     }
-    if (/^https?:\/\//i.test(q)) {
+    if (/^https?:\/\//i.test(q) || looksLikeLink(q)) {
       setError(
         socialDownload
           ? 'That link isn’t a YouTube, TikTok or Instagram video, or a media file. Paste one of those, or a link ending in .mp4, .mp3 and so on.'

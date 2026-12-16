@@ -47,8 +47,9 @@ describes how those contracts cooperate.
 - **`clip.ts`** — `MIN_CLIP`, `RangeCheck`/`checkClipRange`,
   `CropRect`/`CropAspect`, `FULL_CROP`, `CROP_ASPECTS`, `aspectRatio`,
   `cropForAspect`, `moveCrop`, `resizeCrop`, `isFullCrop`, `cropPixels`,
-  `parseYouTubeId`, `parseYouTubeStart`, `isDirectMediaUrl`, `KindFilter`,
-  `FolderFilter`, `filterClips`, `uniqueName`, `clipSourceRange`, `timeStamp`.
+  `parseYouTubeId`, `parseYouTubeStart`, `isDirectMediaUrl`, `looksLikeLink`,
+  `KindFilter`, `FolderFilter`, `filterClips`, `uniqueName`, `clipSourceRange`,
+  `timeStamp`.
   All operations are pure; network and encoding happen elsewhere.
 
 ### Local persistence and portable backups

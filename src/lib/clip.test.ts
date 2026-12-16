@@ -8,6 +8,7 @@ import {
   filterClips,
   isDirectMediaUrl,
   isFullCrop,
+  looksLikeLink,
   moveCrop,
   parseYouTubeId,
   parseYouTubeStart,
@@ -187,6 +188,19 @@ describe('links', () => {
     expect(isDirectMediaUrl('https://example.com/title.svg')).toBe(true);
     expect(isDirectMediaUrl('https://example.com/page')).toBe(false);
     expect(isDirectMediaUrl('file:///x.mp4')).toBe(false);
+  });
+
+  it('tells a link pasted without https:// from a search', () => {
+    for (const s of [
+      'tiktok.com/@a/video/7000000000000000000',
+      'vm.tiktok.com/ZMabc123/',
+      'www.instagram.com/reel/abc/',
+      'example.com/a/b',
+      ' example.com:8080/x?y=1 ',
+    ])
+      expect(looksLikeLink(s)).toBe(true);
+    for (const s of ['cats', 'cats and dogs', 'example.com', 'a/b', 'v1.2/x', '192.168.0.1/x', 'localhost:8080/x', 'AC/DC live', 'example.com/a b', ''])
+      expect(looksLikeLink(s)).toBe(false);
   });
 });
 
