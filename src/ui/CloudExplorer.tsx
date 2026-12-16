@@ -380,7 +380,7 @@ export function CloudExplorer() {
       await afterClosing();
       if (!mounted.current || options.signal.aborted) return;
       if (action === 'extract') {
-        openStudioSource(fetched[0]);
+        openStudioSource(fetched[0], 'cloud');
         navigating = true;
         return;
       }

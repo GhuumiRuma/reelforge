@@ -72,11 +72,12 @@ export function openProject(id: string, opts: { replace?: boolean } = {}) {
   else location.hash = `#/p/${id}`;
 }
 
-let studioSource: File | null = null;
+type StudioSource = { file: File; from: 'cloud' | 'screen' };
+let studioSource: StudioSource | null = null;
 
 /** Hands a one-time file to Studio; the file never goes into history or storage. */
-export function openStudioSource(file: File) {
-  studioSource = file;
+export function openStudioSource(file: File, from: StudioSource['from']) {
+  studioSource = { file, from };
   if (current.name === 'studio') {
     window.dispatchEvent(new Event('reelforgeStudioSource'));
     return;
@@ -86,10 +87,10 @@ export function openStudioSource(file: File) {
   else location.replace('#/studio');
 }
 
-export function takeStudioSource(): File | null {
-  const file = studioSource;
+export function takeStudioSource(): StudioSource | null {
+  const source = studioSource;
   studioSource = null;
-  return file;
+  return source;
 }
 
 /** Opens the studio hash route and records that a previous in-app history entry may be available. */

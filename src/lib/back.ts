@@ -23,6 +23,12 @@ const stack: Entry[] = [];
 let seq = 0;
 let ignore = 0;
 let ignoreTimer: ReturnType<typeof setTimeout> | null = null;
+const waitingForClear = new Set<() => void>();
+
+function notifyClear() {
+  if (stack.length || ignore) return;
+  for (const resume of waitingForClear) resume();
+}
 
 /**
  * Pushes history entries for handlers that were queued while an ignored programmatic back was
@@ -34,6 +40,7 @@ function flushPushes() {
     e.pushed = true;
     history.pushState({ rfBack: e.id }, '');
   }
+  notifyClear();
 }
 
 if (typeof window !== 'undefined') {
@@ -48,6 +55,7 @@ if (typeof window !== 'undefined') {
       return;
     }
     stack.pop()?.close();
+    notifyClear();
   });
 }
 
@@ -162,4 +170,22 @@ export async function afterClosing(): Promise<void> {
   await frame();
   await frame();
   await settled();
+}
+
+/** Defer an unsolicited route change without dismissing a busy sheet or replacing its history entry. */
+export function whenBackStackClear(run: () => void): () => void {
+  let cancelled = false;
+  const check = async () => {
+    waitingForClear.delete(check);
+    // A pop can re-arm its handler or open another dialog during React cleanup.
+    await afterClosing();
+    if (cancelled) return;
+    if (stack.length || ignore) waitingForClear.add(check);
+    else run();
+  };
+  void check();
+  return () => {
+    cancelled = true;
+    waitingForClear.delete(check);
+  };
 }

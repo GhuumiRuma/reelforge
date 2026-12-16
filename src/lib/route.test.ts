@@ -40,9 +40,9 @@ it('hands a recording to an already open studio without replacing its route', as
   const file = new File(['recording'], 'recording.webm', { type: 'video/webm' });
   const received = vi.fn();
   window.addEventListener('reelforgeStudioSource', received);
-  openStudioSource(file);
+  openStudioSource(file, 'screen');
   expect(received).toHaveBeenCalledOnce();
-  expect(takeStudioSource()).toBe(file);
+  expect(takeStudioSource()).toEqual({ file, from: 'screen' });
   expect(takeStudioSource()).toBeNull();
   expect(location.replace).not.toHaveBeenCalled();
 });
@@ -50,20 +50,20 @@ it('hands a recording to an already open studio without replacing its route', as
 it('pushes a recording over Home so Back returns to Home', async () => {
   const { goHome, openStudioSource, takeStudioSource } = await load();
   const file = new File(['recording'], 'recording.webm', { type: 'video/webm' });
-  openStudioSource(file);
+  openStudioSource(file, 'screen');
   expect(location.hash).toBe('#/studio');
   expect(location.replace).not.toHaveBeenCalled();
   window.dispatchEvent(new Event('hashchange'));
   goHome();
   expect(history.back).toHaveBeenCalledOnce();
-  expect(takeStudioSource()).toBe(file);
+  expect(takeStudioSource()).toEqual({ file, from: 'screen' });
 });
 
 it('replaces an intermediate route with a recording in studio', async () => {
   const { openCloud, openStudioSource } = await load();
   openCloud();
   window.dispatchEvent(new Event('hashchange'));
-  openStudioSource(new File(['recording'], 'recording.webm', { type: 'video/webm' }));
+  openStudioSource(new File(['recording'], 'recording.webm', { type: 'video/webm' }), 'screen');
   expect(location.replace).toHaveBeenCalledWith('#/studio');
   expect(location.hash).toBe('#/cloud');
 });

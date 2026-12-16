@@ -2,6 +2,7 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { probe } from '../lib/media';
 import { anyFetch } from '../lib/native';
+import { takeStudioSource } from '../lib/route';
 import { searchYouTube } from '../lib/youtube';
 import { Studio } from './Studio';
 
@@ -31,7 +32,7 @@ vi.mock('react', async (original) => ({
 vi.mock('../lib/media', async (original) => ({ ...await original<typeof import('../lib/media')>(), probe: vi.fn() }));
 vi.mock('../lib/native', async (original) => ({ ...await original<typeof import('../lib/native')>(), anyFetch: vi.fn() }));
 vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
-vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: () => new File(['video'], 'cloud.mp4') }));
+vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: vi.fn() }));
 vi.mock('../lib/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
 vi.mock('../lib/hostNetwork', () => ({ hasHostNetwork: () => false }));
 const net = vi.hoisted(() => ({ youtube: false }));
@@ -74,6 +75,7 @@ beforeEach(() => {
   harness.effects = [];
   net.youtube = false;
   vi.clearAllMocks();
+  vi.mocked(takeStudioSource).mockReset().mockReturnValue(null);
   vi.stubGlobal('document', { activeElement: null });
   vi.stubGlobal('window', Object.assign(new EventTarget(), { scrollTo: vi.fn() }));
 });
@@ -128,6 +130,7 @@ it('still searches YouTube for an ordinary phrase on a device that can', async (
 });
 
 it.each([false, true])('clears only the completed cloud probe after cancellation (new task: %s)', async (newTask) => {
+  vi.mocked(takeStudioSource).mockReturnValueOnce({ file: new File(['video'], 'cloud.mp4'), from: 'cloud' });
   let rejectProbe!: (error: Error) => void;
   vi.mocked(probe).mockReturnValueOnce(new Promise((_resolve, reject) => { rejectProbe = reject; }));
   vi.mocked(anyFetch).mockReturnValueOnce(new Promise(() => {}));
@@ -147,4 +150,27 @@ it.each([false, true])('clears only the completed cloud probe after cancellation
   render();
   expect(recordButton().disabled).toBe(newTask);
   if (newTask) expect(nodes.some((node) => node.props.children === 'Downloading')).toBe(true);
+});
+
+it('labels only cloud sources and switches from a still to video for a screen recording', async () => {
+  const asset = {
+    id: 'm1', name: 'still.png', mime: 'image/png', size: 10, duration: 0, width: 300, height: 150,
+    hasAudio: false, canDecodeVideo: true, canDecodeAudio: false, createdAt: 0,
+  };
+  const cloudNote = () => nodes.some(({ props }) => typeof props.children === 'string' && props.children.includes('Temporary cloud source'));
+  vi.mocked(takeStudioSource).mockReturnValueOnce({ file: new File(['image'], asset.name), from: 'cloud' });
+  vi.mocked(probe).mockResolvedValueOnce({ ...asset, kind: 'image' });
+  render();
+  await vi.waitFor(() => {
+    render();
+    expect(cloudNote()).toBe(true);
+  });
+  vi.mocked(takeStudioSource).mockReturnValueOnce({ file: new File(['video'], 'Screen recording.webm'), from: 'screen' });
+  vi.mocked(probe).mockResolvedValueOnce({ ...asset, kind: 'video', duration: 2, mime: 'video/webm' });
+  window.dispatchEvent(new Event('reelforgeStudioSource'));
+  await vi.waitFor(() => {
+    render();
+    expect(cloudNote()).toBe(false);
+    find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Save video clip'));
+  });
 });

@@ -173,7 +173,7 @@ it('opens a cloud file for extraction without starting a project or recording a 
   render();
   find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Extract clip')).onClick!();
   await settle();
-  expect(openStudioSource).toHaveBeenCalledWith(fetched[0]);
+  expect(openStudioSource).toHaveBeenCalledWith(fetched[0], 'cloud');
   expect(startProject).not.toHaveBeenCalled();
   expect(downloadToDevice).not.toHaveBeenCalled();
   expect(readCloudActivity(cloudActivityKey(source, file))).toEqual({});
