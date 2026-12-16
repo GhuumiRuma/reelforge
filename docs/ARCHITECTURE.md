@@ -209,7 +209,7 @@ terminal errors back to task/toast state.
 Import and Studio both produce ordinary media assets; the remainder of the editor
 does not depend on where footage came from. The flow is:
 
-1. accept a device file, direct URL, YouTube result or social-platform download;
+1. accept a device file, direct URL, YouTube result (or, in ReelForge Experimental, a social-platform download);
 2. inspect container/track metadata and codec capability;
 3. persist the original blob and a `MediaAsset` record;
 4. construct a timed item referencing the asset, or save a clip range to the

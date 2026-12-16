@@ -25,7 +25,7 @@ describes how those contracts cooperate.
 | Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
 | Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
-| External media adapters | `social.ts`, `youtube.ts`, `route.ts` | Parse/extract public posts and YouTube results, download on Android, and expose hash routes (home, Studio, editor, camera, cloud files) |
+| External media adapters | `youtube.ts`, `route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in ReelForge Experimental), and expose hash routes (home, Studio, editor, camera, cloud files) |
 | General utilities | `util.ts`, `abort.ts`, `bytes.ts`, `errors.ts`, `format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
 
 ## File and public-API index
@@ -159,7 +159,7 @@ describes how those contracts cooperate.
 - **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`, `holdWakeLock`.
 - **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
-  `nativeNet`, `WriteOptions`, `nativeShare`, `nativeSave`, `nativeSavedFileExists`.
+  `nativeNet`, `NativeNet`, `HttpRequest`, `HttpTextResponse`, `WriteOptions`, `nativeShare`, `nativeSave`, `nativeSavedFileExists`.
 - **`backgroundDownload.ts`** — `BackgroundDownloadPlan`,
   `BackgroundDownloadJob`, `startBackgroundDownload`,
   `listBackgroundDownloads`, `readBackgroundDownload`,
@@ -176,12 +176,9 @@ describes how those contracts cooperate.
   (`downloadYouTube`, `downloadYouTubeSection`, `prepareYouTubeDownload`) is
   `src/experimental/youtubeDownload.ts`, reached through
   `experimental.YouTubeDownload`, which is `null` outside ReelForge Experimental.
-- **`social.ts`** — `SocialSite`, `SITE_NAMES`, `SocialLink`, `SocialError`,
-  `parseSocialLink`, `tikTokId`, `instagramShortcode`, `instagramMediaId`,
-  `HttpRequest`, `HttpTextResponse`, `SocialNet`, `cookieFrom`, `SocialPost`,
-  `parseTikTokPage`, `InstagramPageInfo`, `parseInstagramPage`,
-  `parseInstagramMedia`, `SocialDownloadOptions`, `SocialDownload`,
-  `PreparedSocialDownload`, `prepareSocialDownload`, `downloadSocial`.
+  TikTok and Instagram downloading (formerly `social.ts`) is likewise
+  `src/experimental/socialDownload.ts`, reached through
+  `experimental.SocialDownload`, which is `null` outside ReelForge Experimental.
 - **`util.ts`** — `uid`, `clamp`, `lerp`, `easeInOut`, `easeOut`, `backOut`,
   `formatTime`, `formatClock`, `parseTime`, `formatDuration`, `formatBytes`,
   `ago`, `hexToRgb`, `rgba`, `debounce`, `isIOS`, `isAndroid`,
@@ -394,9 +391,10 @@ should be treated as sensitive.
   exception, so Azure checks use `GET`. A Java exception's class name arrives as
   the rejection's `code`; `UnknownHostException` names the storage host that
   couldn't be found.
-- `nativeNet` supplies text and binary requests for `social.ts`; the Android
+- `nativeNet` (a `NativeNet`, with `HttpRequest` and `HttpTextResponse`) supplies
+  text and binary requests outside browser CORS; the Android
   cookie manager retains cookies between calls so the public-site pages behave
-  like a browser session.
+  like a browser session. Only the experimental TikTok/Instagram downloader uses it.
 - Filesystem writes use 3 MiB chunks. Cancellation/error removes a partial
   native file. Sharing writes to cache and the next share removes cache copies
   older than 24 hours; retention avoids racing a receiving app that still reads
@@ -422,7 +420,9 @@ permission to inspect ReelForge storage, DOM state or pages. Client formats
 are tried in compatibility order, and prefix/suffix probes reject streams that
 allow only an initial fragment. Cancellation propagates as `AbortError`.
 
-`social.ts` supports public TikTok/Instagram posts only. It removes tracking
+`src/experimental/socialDownload.ts` supports public TikTok/Instagram posts only,
+reached through `experimental.SocialDownload` (`null` outside ReelForge
+Experimental). It removes tracking
 parameters where safe, follows short/share pages, extracts site-provided video
 URLs, retries ranged byte requests and tries alternate URL candidates. There
 is no ReelForge proxy and no explicit sign-in flow. Site pages may change;

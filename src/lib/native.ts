@@ -7,7 +7,6 @@ import { Capacitor, CapacitorHttp, registerPlugin, SystemBars, SystemBarsStyle }
 import { throwIfAborted } from './abort';
 import { base64ToBytes, bytesToBase64 } from './bytes';
 import { hostNetwork, type HostNetwork, type HostResponse } from './hostNetwork';
-import type { SocialNet } from './social';
 import {
   NATIVE_LIBRARY_MANIFEST,
   NATIVE_STORAGE_ROOT,
@@ -221,14 +220,40 @@ export function anyFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   return isNative() ? nativeFetch(input, init) : fetch(input, init);
 }
 
+/** Minimal transport request accepted by `nativeNet`. */
+export interface HttpRequest {
+  method?: 'GET' | 'POST';
+  headers?: Record<string, string>;
+  body?: string;
+  signal?: AbortSignal;
+}
+
+/** Normalized text response, after redirects and with cookie/header spelling made predictable. */
+export interface HttpTextResponse {
+  status: number;
+  /** after redirects */
+  url: string;
+  /** lower-case names; repeated headers joined with ", " */
+  headers: Record<string, string>;
+  text: string;
+}
+
+/** Cookie-keeping network access for text pages and byte ranges, outside browser CORS. */
+export interface NativeNet {
+  /** a request whose body is read as text; cookies are kept between requests */
+  text(url: string, init?: HttpRequest): Promise<HttpTextResponse>;
+  /** a request whose body is read as bytes */
+  bytes(url: string, init?: HttpRequest): Promise<Response>;
+}
+
 /**
- * Networking for TikTok and Instagram downloads in the Android app, or through the app that hosts
- * ReelForge. Both keep cookies between requests on their own, as a browser would (Android through
- * the cookie manager Capacitor installs).
+ * Networking in the Android app, or through the app that hosts ReelForge, that isn't limited by browser
+ * CORS. Both keep cookies between requests on their own, as a browser would (Android through the cookie
+ * manager Capacitor installs).
  */
-export const nativeNet: SocialNet = {
+export const nativeNet: NativeNet = {
   /**
-   * Reads a social page/API response as text through Android networking.
+   * Reads a page/API response as text through Android networking.
    *
    * Redirected URLs and normalized headers are retained. Cookies stay in Capacitor's cookie jar;
    * the caller passes no credentials or token through ReelForge servers.

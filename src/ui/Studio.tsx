@@ -66,11 +66,10 @@ import { acquireWakeLock, pickFiles } from '../lib/device';
 import { haptic } from '../lib/haptics';
 import { hasHostNetwork } from '../lib/hostNetwork';
 import { probe } from '../lib/media';
-import { anyFetch, browseNativeAssets, isNative, nativeNet } from '../lib/native';
-import { downloadSocial, parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
+import { anyFetch, browseNativeAssets, isNative } from '../lib/native';
 import { goHome, takeStudioSource } from '../lib/route';
 import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/util';
-import { experimental, type YouTubeDownloadedSection } from '@experimental';
+import { experimental, type SocialLink, type YouTubeDownloadedSection } from '@experimental';
 import { canUseYouTubeApi, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
 import { toast } from '../state/store';
 import { prettyName } from './actions';
@@ -153,6 +152,7 @@ export function Studio() {
   const native = canUseYouTubeApi();
   // Only ReelForge Experimental can download from YouTube; every other build plays the link and marks times.
   const ytDownload = native ? experimental.YouTubeDownload : null;
+  const socialDownload = experimental.SocialDownload;
 
   useEffect(() => {
     void listFolders().then(setFolders);
@@ -514,10 +514,10 @@ export function Studio() {
       openYouTube({ id, title: 'YouTube video', channel: '', duration: 0 }, parseYouTubeStart(q));
       return;
     }
-    const social = parseSocialLink(q);
-    if (social) {
+    const social = socialDownload?.parse(q);
+    if (socialDownload && social) {
       if (!native) {
-        setError(`Downloading from ${SITE_NAMES[social.site]} works in the Android app. Browsers block it.`);
+        setError(`Downloading from ${socialDownload.siteName(social.site)} works in the Android app. Browsers block it.`);
         return;
       }
       await downloadLink(social);
@@ -528,7 +528,11 @@ export function Studio() {
       return;
     }
     if (/^https?:\/\//i.test(q)) {
-      setError('That link isn’t a YouTube, TikTok or Instagram video, or a media file. Paste one of those, or a link ending in .mp4, .mp3 and so on.');
+      setError(
+        socialDownload
+          ? 'That link isn’t a YouTube, TikTok or Instagram video, or a media file. Paste one of those, or a link ending in .mp4, .mp3 and so on.'
+          : 'That link isn’t a YouTube video or a media file. Paste a YouTube link, or a link ending in .mp4, .mp3 and so on.',
+      );
       return;
     }
     if (!native) {
@@ -583,15 +587,16 @@ export function Studio() {
 
   /** Downloads a supported TikTok/Instagram post with progress and cooperative cancel. */
   const downloadLink = async (link: SocialLink) => {
+    if (!socialDownload) return;
     if (busy?.nativeJobId) await cancelBackgroundDownload(busy.nativeJobId);
     else busy?.ctl.abort();
     const ctl = new AbortController();
-    setBusy({ label: `Opening the ${SITE_NAMES[link.site]} post`, progress: null, ctl });
+    setBusy({ label: `Opening the ${socialDownload.siteName(link.site)} post`, progress: null, ctl });
     playerRef.current?.pause();
     const lock = canBackgroundDownload() ? null : await acquireWakeLock();
     try {
       if (!canBackgroundDownload()) {
-        const got = await downloadSocial(link, nativeNet, {
+        const got = await socialDownload.download(link, {
           maxHeight: prefs.quality,
           signal: ctl.signal,
           onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
@@ -603,7 +608,7 @@ export function Studio() {
         haptic('medium');
         return;
       }
-      const got = await prepareSocialDownload(link, nativeNet, {
+      const got = await socialDownload.prepare(link, {
         maxHeight: prefs.quality,
         signal: ctl.signal,
         onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
@@ -611,7 +616,7 @@ export function Studio() {
       await handoffToAndroid(
         {
           title: got.title,
-          label: `Downloading from ${SITE_NAMES[link.site]}`,
+          label: `Downloading from ${socialDownload.siteName(link.site)}`,
           parts: [
             {
               key: 'video',
@@ -628,7 +633,9 @@ export function Studio() {
     } catch (err) {
       if (ctl.signal.aborted) return;
       console.error(err);
-      setError(err instanceof SocialError ? err.message : `Couldn’t download from ${SITE_NAMES[link.site]}. Check your connection and try again.`);
+      setError(
+        socialDownload.isError(err) ? err.message : `Couldn’t download from ${socialDownload.siteName(link.site)}. Check your connection and try again.`,
+      );
     } finally {
       void lock?.release();
       setBusy((b) => (b?.ctl === ctl && !b.nativeJobId ? null : b));
@@ -945,8 +952,10 @@ export function Studio() {
           inputMode="search"
           enterKeyHint="search"
           autoComplete="off"
-          aria-label={native ? 'Search YouTube or paste a YouTube, TikTok or Instagram link' : 'Paste a YouTube or video link'}
-          placeholder={native ? 'Search YouTube or paste a TikTok, Instagram link…' : 'Paste a YouTube or video link'}
+          aria-label={
+            native ? (socialDownload ? 'Search YouTube or paste a YouTube, TikTok or Instagram link' : 'Search YouTube or paste a YouTube link') : 'Paste a YouTube or video link'
+          }
+          placeholder={native ? (socialDownload ? 'Search YouTube or paste a TikTok, Instagram link…' : 'Search YouTube or paste a link…') : 'Paste a YouTube or video link'}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -961,11 +970,17 @@ export function Studio() {
         )}
       </form>
 
-      {!native && !source && (
+      {!native && !source && (experimental.YouTubeDownload || experimental.SocialDownload) && (
         <div className="notice" role="note">
           <Smartphone size={20} aria-hidden />
           <div className="body">
-            <b>{experimental.YouTubeDownload ? 'YouTube, TikTok and Instagram downloads need the Android app' : 'TikTok and Instagram downloads need the Android app'}</b>
+            <b>
+              {experimental.YouTubeDownload && experimental.SocialDownload
+                ? 'YouTube, TikTok and Instagram downloads need the Android app'
+                : experimental.YouTubeDownload
+                  ? 'YouTube downloads need the Android app'
+                  : 'TikTok and Instagram downloads need the Android app'}
+            </b>
             <p>
               Browsers block them. Here you can watch a YouTube link and mark times, or capture a video, sound, still image or GIF from a file on this
               device with the folder button.

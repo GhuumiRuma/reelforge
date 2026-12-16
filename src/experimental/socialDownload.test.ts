@@ -9,9 +9,8 @@ import {
   parseTikTokPage,
   prepareSocialDownload,
   SocialError,
-  type HttpRequest,
-  type SocialNet,
-} from './social';
+} from './socialDownload';
+import type { HttpRequest, NativeNet } from '../lib/native';
 
 describe('parseSocialLink', () => {
   it('recognizes TikTok links', () => {
@@ -153,7 +152,7 @@ describe('Instagram', () => {
 describe('downloadSocial', () => {
   const file = new Uint8Array(20 * 1024 * 1024).map((_, i) => i % 251);
 
-  function fakeNet(refuse: string[] = []): SocialNet & { ranges: string[] } {
+  function fakeNet(refuse: string[] = []): NativeNet & { ranges: string[] } {
     const ranges: string[] = [];
     return {
       ranges,

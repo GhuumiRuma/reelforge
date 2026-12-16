@@ -12,6 +12,12 @@ export const FEATURES: readonly ExperimentalFeature[] = [
       'In Clip studio, open a YouTube video and tap Download to clip it. ReelForge, the website and the public APK only play YouTube links and let you mark times. Only download videos you own or have permission to use.',
   },
   {
+    id: 'social-download',
+    name: 'Download from TikTok and Instagram',
+    description:
+      'In the Android app, paste a TikTok or Instagram post link into Clip studio to download it and clip it. ReelForge, the website and the public APK don\'t download from either site. Only download videos you own or have permission to use.',
+  },
+  {
     id: 'library-quick-connect',
     name: 'Quicker cloud library connect',
     description:

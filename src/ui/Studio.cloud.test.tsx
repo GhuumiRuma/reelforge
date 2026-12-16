@@ -86,6 +86,19 @@ it('only plays a YouTube link outside ReelForge Experimental, even on a device t
   expect(nodes.some((node) => typeof node.props.children === 'string' && node.props.children.includes('doesn’t download from YouTube'))).toBe(true);
 });
 
+it('does not download a TikTok link outside ReelForge Experimental, even on a device that could', async () => {
+  net.youtube = true;
+  vi.mocked(probe).mockReturnValue(new Promise(() => {}));
+  render();
+  find((node) => node.type === 'input').onChange!({ target: { value: 'https://www.tiktok.com/@a/video/7000000000000000000' } });
+  render();
+  await (find((node) => node.type === 'form').onSubmit!({ preventDefault: () => {} }) as unknown as Promise<void>);
+  render();
+  const texts = nodes.map((node) => node.props.children).filter((child): child is string => typeof child === 'string');
+  expect(texts.some((text) => text.includes('isn’t a YouTube video or a media file'))).toBe(true);
+  expect(texts.some((text) => text.includes('Opening the TikTok post'))).toBe(false);
+});
+
 it.each([false, true])('clears only the completed cloud probe after cancellation (new task: %s)', async (newTask) => {
   let rejectProbe!: (error: Error) => void;
   vi.mocked(probe).mockReturnValueOnce(new Promise((_resolve, reject) => { rejectProbe = reject; }));

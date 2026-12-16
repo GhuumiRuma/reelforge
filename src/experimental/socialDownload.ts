@@ -1,25 +1,25 @@
 /**
  * TikTok and Instagram downloads for the Android app, and for an app that hosts ReelForge and brings
- * its own networking (see hostNetwork.ts). Browsers block these requests (CORS).
+ * its own networking (see hostNetwork.ts). Browsers block these requests (CORS). Only ReelForge Experimental
+ * includes this file; the public app doesn't download from these sites.
  *
  * Both sites change their pages from time to time, which can break downloading until this file is
  * updated. Only public posts work; nothing here signs in.
  */
 
-import { isAbortError, throwIfAborted } from './abort';
-
-/** Supported public-social download adapters. */
-export type SocialSite = 'tiktok' | 'instagram';
+import { isAbortError, throwIfAborted } from '../lib/abort';
+import { nativeNet, type NativeNet } from '../lib/native';
+import type {
+  Experimental,
+  PreparedSocialDownload,
+  SocialDownloadOptions,
+  SocialDownloaded,
+  SocialLink,
+  SocialSite,
+} from './types';
 
 /** Human-readable adapter names used in progress and error UI. */
 export const SITE_NAMES: Record<SocialSite, string> = { tiktok: 'TikTok', instagram: 'Instagram' };
-
-/** Parsed public post identity normalized enough for the matching network extractor. */
-export interface SocialLink {
-  site: SocialSite;
-  /** the link as https, without tracking junk the sites don't need */
-  url: string;
-}
 
 /** Expected public-post/network parsing failure whose message is suitable for download UI. */
 export class SocialError extends Error {}
@@ -84,37 +84,6 @@ export function instagramMediaId(shortcode: string): string {
 
 // ---------------------------------------------------------------------------
 // Networking (supplied by the caller so the extractors can be tested)
-
-/** Minimal transport request accepted by the injectable native social-network adapter. */
-export interface HttpRequest {
-  method?: 'GET' | 'POST';
-  headers?: Record<string, string>;
-  body?: string;
-  signal?: AbortSignal;
-}
-
-/** Normalized text response, after redirects and with cookie/header spelling made predictable. */
-export interface HttpTextResponse {
-  status: number;
-  /** after redirects */
-  url: string;
-  /** lower-case names; repeated headers joined with ", " */
-  headers: Record<string, string>;
-  text: string;
-}
-
-/**
- * Network boundary for TikTok/Instagram extraction.
- *
- * Keeping transport injectable allows parser tests to use fixtures. The Android implementation
- * preserves the platform cookie jar and bypasses browser CORS; no ReelForge-hosted proxy is used.
- */
-export interface SocialNet {
-  /** a request whose body is read as text; cookies are kept between requests */
-  text(url: string, init?: HttpRequest): Promise<HttpTextResponse>;
-  /** a request whose body is read as bytes */
-  bytes(url: string, init?: HttpRequest): Promise<Response>;
-}
 
 /** Browser identity expected by public site desktop page endpoints. */
 const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -225,7 +194,7 @@ export function parseTikTokPage(html: string, maxHeight = 1080): Omit<SocialPost
  * Redirect pages may need one canonical-ID retry. Errors distinguish site refusal from page schema
  * failures and extraction privacy is limited to a public post request using Android's cookie jar.
  */
-async function resolveTikTok(link: SocialLink, net: SocialNet, signal?: AbortSignal, maxHeight?: number): Promise<SocialPost> {
+async function resolveTikTok(link: SocialLink, net: NativeNet, signal?: AbortSignal, maxHeight?: number): Promise<SocialPost> {
   let page = await net.text(link.url, { headers: PAGE_HEADERS, signal });
   // Short links can land on a page without the video; open the full link instead.
   if (!/__UNIVERSAL_DATA_FOR_REHYDRATION__/.test(page.text) || !/itemStruct/.test(page.text)) {
@@ -313,7 +282,7 @@ export function parseInstagramMedia(json: unknown, index = 1): Omit<SocialPost, 
  * Share links may redirect or expose an `og:url`, and login/rate-limit/schema responses become
  * explicit user-facing errors. Requests stay on Instagram and depend on its public/ephemeral state.
  */
-async function resolveInstagram(link: SocialLink, net: SocialNet, signal?: AbortSignal): Promise<SocialPost> {
+async function resolveInstagram(link: SocialLink, net: NativeNet, signal?: AbortSignal): Promise<SocialPost> {
   let page = await net.text(link.url, { headers: PAGE_HEADERS, signal });
   let code = instagramShortcode(page.url) ?? instagramShortcode(link.url);
   // Share links redirect to the post, or name it in the page.
@@ -375,30 +344,6 @@ async function resolveInstagram(link: SocialLink, net: SocialNet, signal?: Abort
 // ---------------------------------------------------------------------------
 // Download
 
-/** Public download limits, cancellation, and progress reporting. */
-export interface SocialDownloadOptions {
-  /** largest picture height to choose, when the site offers several */
-  maxHeight?: number;
-  signal?: AbortSignal;
-  onProgress?: (fraction: number | null, label: string) => void;
-}
-
-/** Successfully downloaded social bytes and their display metadata. */
-export interface SocialDownload {
-  /** an MP4 with picture and sound */
-  blob: Blob;
-  title: string;
-  author: string;
-}
-
-/** A resolved public post whose direct candidate URLs can be handed to Android DownloadManager. */
-export interface PreparedSocialDownload {
-  title: string;
-  author: string;
-  videoUrls: string[];
-  headers: Record<string, string>;
-}
-
 /** Range-request chunk size used to balance progress granularity and mobile request overhead. */
 const CHUNK = 8 * 1024 * 1024;
 
@@ -409,7 +354,7 @@ const CHUNK = 8 * 1024 * 1024;
  * proxy. Cancellation aborts immediately; individual URL/network failures fall through to other
  * candidates, and a terminal `SocialError` reports the best last HTTP status or connection hint.
  */
-export async function downloadSocial(link: SocialLink, net: SocialNet, o: SocialDownloadOptions = {}): Promise<SocialDownload> {
+export async function downloadSocial(link: SocialLink, net: NativeNet, o: SocialDownloadOptions = {}): Promise<SocialDownloaded> {
   const post = await prepareSocialDownload(link, net, o);
   const name = SITE_NAMES[link.site];
   let lastStatus = 0;
@@ -432,7 +377,7 @@ export async function downloadSocial(link: SocialLink, net: SocialNet, o: Social
 /** Resolves a TikTok or Instagram post to direct URLs without transferring its video. */
 export async function prepareSocialDownload(
   link: SocialLink,
-  net: SocialNet,
+  net: NativeNet,
   o: SocialDownloadOptions = {},
 ): Promise<PreparedSocialDownload> {
   const name = SITE_NAMES[link.site];
@@ -441,7 +386,7 @@ export async function prepareSocialDownload(
 }
 
 /** Downloads a file in pieces so progress can be shown; null when the host sent nothing usable. */
-async function fetchRanges(url: string, headers: Record<string, string>, net: SocialNet, o: SocialDownloadOptions, label: string): Promise<Blob | null> {
+async function fetchRanges(url: string, headers: Record<string, string>, net: NativeNet, o: SocialDownloadOptions, label: string): Promise<Blob | null> {
   const parts: Blob[] = [];
   let got = 0;
   let total = 0;
@@ -491,3 +436,12 @@ function cleanTitle(text: string | undefined | null): string {
   const t = words || firstLine;
   return t.length > 80 ? `${t.slice(0, 77).trimEnd()}…` : t;
 }
+
+/** The experimental build's TikTok and Instagram downloading, bound to the Android app's networking. */
+export const socialDownload: NonNullable<Experimental['SocialDownload']> = {
+  parse: parseSocialLink,
+  siteName: (site) => SITE_NAMES[site],
+  isError: (error): error is Error => error instanceof SocialError,
+  download: (link, options) => downloadSocial(link, nativeNet, options),
+  prepare: (link, options) => prepareSocialDownload(link, nativeNet, options),
+};
