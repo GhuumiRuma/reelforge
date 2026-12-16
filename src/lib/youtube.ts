@@ -34,22 +34,26 @@ export interface YouTubeSessionOptions {
   evaluate?: (code: string) => Promise<Record<string, unknown>>;
 }
 
-/** Shared lazy Innertube sessions; one without the player, one with it. A failed session is dropped so the next action can retry. */
-const sessions: { plain: Promise<Innertube> | null; player: Promise<Innertube> | null } = { plain: null, player: null };
+/**
+ * Shared lazy Innertube sessions; one without the player, one with it (`ready` once it has started). A failed
+ * session is dropped so the next action can retry.
+ */
+const sessions: { plain: Promise<Innertube> | null; player: Promise<Innertube> | null; ready: Innertube | null } = { plain: null, player: null, ready: null };
 
 /**
  * Creates or returns the YouTube client.
  *
  * `youtubei.js` supplies page/session state and `anyFetch` performs requests through Capacitor or a
  * host app. Without `evaluate`, no player is fetched: search and details need none. With it, the session
- * can also read stream addresses. A caller that doesn't need the player reuses one that already exists.
+ * can also read stream addresses. A caller that doesn't need the player reuses the player session only once
+ * it has started, so it never waits on or fails with one that is still starting.
  */
 export function youTubeSession({ evaluate }: YouTubeSessionOptions = {}): Promise<Innertube> {
   if (!canUseYouTubeApi()) {
     return Promise.reject(new YouTubeError(evaluate ? 'Searching and downloading from YouTube works in the Android app.' : 'Searching YouTube works in the Android app.'));
   }
   const key = evaluate ? 'player' : 'plain';
-  const existing = sessions.player ?? sessions[key];
+  const existing = evaluate ? sessions.player : sessions.ready ? Promise.resolve(sessions.ready) : sessions.plain;
   if (existing) return existing;
   const created = (async () => {
     const { Innertube, Platform } = await import('youtubei.js/web');
@@ -68,9 +72,14 @@ export function youTubeSession({ evaluate }: YouTubeSessionOptions = {}): Promis
     }
   })();
   sessions[key] = created;
-  created.catch(() => {
-    if (sessions[key] === created) sessions[key] = null;
-  });
+  created.then(
+    (client) => {
+      if (key === 'player' && sessions.player === created) sessions.ready = client;
+    },
+    () => {
+      if (sessions[key] === created) sessions[key] = null;
+    },
+  );
   return created;
 }
 
