@@ -33,6 +33,28 @@ it('pushes the camera and the cloud files on top of Home', async () => {
   expect(location.hash).toBe('#/cloud');
 });
 
+it('hands a recording to an already open studio without replacing its route', async () => {
+  const { openStudio, openStudioSource, takeStudioSource } = await load();
+  openStudio();
+  window.dispatchEvent(new Event('hashchange'));
+  const file = new File(['recording'], 'recording.webm', { type: 'video/webm' });
+  const received = vi.fn();
+  window.addEventListener('reelforgeStudioSource', received);
+  openStudioSource(file);
+  expect(received).toHaveBeenCalledOnce();
+  expect(takeStudioSource()).toBe(file);
+  expect(takeStudioSource()).toBeNull();
+  expect(location.replace).not.toHaveBeenCalled();
+});
+
+it('opens a recording in studio when another route is active', async () => {
+  const { openStudioSource, takeStudioSource } = await load();
+  const file = new File(['recording'], 'recording.webm', { type: 'video/webm' });
+  openStudioSource(file);
+  expect(location.replace).toHaveBeenCalledWith('#/studio');
+  expect(takeStudioSource()).toBe(file);
+});
+
 it('replaces the screen that made the project, so leaving the editor goes Home', async () => {
   const { openCamera, openProject, goHome } = await load();
   openCamera();

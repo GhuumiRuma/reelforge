@@ -2715,6 +2715,22 @@ select.input {
   align-items: center;
 }
 
+.screen-recording {
+  position: fixed;
+  z-index: 100;
+  right: calc(12px + var(--sar));
+  bottom: calc(12px + var(--sab));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: calc(12px * var(--rs));
+  box-shadow: var(--shadow-pop);
+}
+
 .clips-search > svg,
 .studio-search > svg {
   position: absolute;

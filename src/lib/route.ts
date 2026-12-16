@@ -74,9 +74,13 @@ export function openProject(id: string, opts: { replace?: boolean } = {}) {
 
 let studioSource: File | null = null;
 
-/** Replaces a cloud route with a one-time Studio source; the file never goes into history or storage. */
+/** Hands a one-time file to Studio; the file never goes into history or storage. */
 export function openStudioSource(file: File) {
   studioSource = file;
+  if (current.name === 'studio') {
+    window.dispatchEvent(new Event('reelforgeStudioSource'));
+    return;
+  }
   pushedFromHome = true;
   location.replace('#/studio');
 }

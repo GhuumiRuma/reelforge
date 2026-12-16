@@ -67,6 +67,7 @@ beforeEach(() => {
   harness.effects = [];
   vi.clearAllMocks();
   vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('window', new EventTarget());
 });
 afterEach(() => vi.unstubAllGlobals());
 
