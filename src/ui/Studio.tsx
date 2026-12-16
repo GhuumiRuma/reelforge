@@ -109,7 +109,7 @@ type Source =
       quality?: number;
       /** the TikTok or Instagram post it came from */
       sourceUrl?: string;
-      temporary?: boolean;
+      temporaryCloudFile?: boolean;
       /** seconds of the original video that this file's zero corresponds to, for a section download */
       origin?: number;
     };
@@ -247,7 +247,7 @@ export function Studio() {
   const openFile = async (
     blob: Blob,
     title: string,
-    { recorded, keepTimes, signal, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean }; signal?: AbortSignal; temporary?: boolean } = {},
+    { recorded, keepTimes, signal, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean }; signal?: AbortSignal; temporaryCloudFile?: boolean } = {},
   ) => {
     try {
       const type = fileMime(blob.type, title);
@@ -294,13 +294,18 @@ export function Studio() {
   useEffect(() => {
     let active: AbortController | null = null;
     const receive = () => {
-      const file = takeStudioSource();
-      if (!file) return;
+      const incoming = takeStudioSource();
+      if (!incoming) return;
+      const { file, from } = incoming;
       active?.abort();
       const ctl = new AbortController();
       active = ctl;
       setBusy({ label: 'Opening file', progress: null, ctl });
-      void openFile(file, file.name, { signal: ctl.signal, temporary: true }).then(() => {
+      void openFile(file, file.name, {
+        signal: ctl.signal,
+        temporaryCloudFile: from === 'cloud',
+        recorded: from === 'screen' ? { cutout: false } : undefined,
+      }).then(() => {
         setBusy((current) => (current?.ctl === ctl ? null : current));
       });
     };
@@ -1027,7 +1032,7 @@ export function Studio() {
             </small>
           </div>
 
-          {source.type === 'file' && source.temporary && <p className="note">Temporary cloud source. Only extracts you save are kept.</p>}
+          {source.type === 'file' && source.temporaryCloudFile && <p className="note">Temporary cloud source. Only extracts you save are kept.</p>}
 
           {!staticImage && (
             <>

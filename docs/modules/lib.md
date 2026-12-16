@@ -154,7 +154,7 @@ describes how those contracts cooperate.
 
 ### Platform, routing and external services
 
-- **`back.ts`** — `pushBack`, `useBack`, `backDepth`, `settled`, `afterClosing`;
+- **`back.ts`** — `pushBack`, `useBack`, `backDepth`, `settled`, `afterClosing`, `whenBackStackClear`;
   maintains a stack over browser history so the top sheet consumes Android/iOS
   back. A screen that closes a sheet and then navigates awaits `afterClosing()`
   first, so the sheet's history entry is gone before the route changes.
@@ -170,7 +170,7 @@ describes how those contracts cooperate.
 - **`haptics.ts`** — `haptic`, using Vibration on Android and a hidden native
   switch compatibility path on iOS.
 - **`route.ts`** — `Route`, `parseRoute`, `useRoute`, `openProject`, `openStudio`,
-  `openCamera`, `openCloud`, `goHome`. Routing is hash based (`#/studio`,
+  `openStudioSource`, `takeStudioSource`, `openCamera`, `openCloud`, `goHome`. Routing is hash based (`#/studio`,
   `#/camera`, `#/cloud`, `#/p/<id>`) and uses `useSyncExternalStore`.
 - **`youtube.ts`** — `YtVideo`, `YouTubeError`, `canUseYouTubeApi`,
   `youTubeSession`, `searchYouTube`, `youTubeDetails`. Search and details only:
@@ -445,7 +445,9 @@ callers close sheets and await `afterClosing()` before navigating.
 `back.ts` layers modal entries onto browser history independently of route
 hashes. It ignores `popstate` events caused by its own programmatic rewinds and
 queues new pushes until those asynchronous events settle. `useBack` rearms an
-entry if the close callback returns `false`.
+entry if the close callback returns `false`. `whenBackStackClear` defers a
+callback until all targets have closed and history has settled, without
+closing anything itself. Its return value cancels the pending callback.
 
 `device.ts` adapts viewport keyboard height to CSS, primes iOS keyboard focus
 inside the original tap, exposes hidden file input results and chooses

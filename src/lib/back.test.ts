@@ -43,3 +43,23 @@ it('does not re-arm an unmounted sheet after a pending close is canceled', async
   await Promise.resolve();
   expect(backDepth()).toBe(0);
 });
+
+it('waits through a refused Back and cancels an abandoned handoff', async () => {
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frame(0));
+  const { useBack, afterClosing, whenBackStackClear } = await import('./back');
+  const ready = vi.fn();
+  const abandoned = vi.fn();
+  const close = vi.fn().mockReturnValueOnce(false);
+  useBack(true, close);
+  whenBackStackClear(ready);
+  const cancel = whenBackStackClear(abandoned);
+  await afterClosing();
+  back();
+  await afterClosing();
+  expect(ready).not.toHaveBeenCalled();
+  cancel();
+  back();
+  await afterClosing();
+  expect(ready).toHaveBeenCalledOnce();
+  expect(abandoned).not.toHaveBeenCalled();
+});

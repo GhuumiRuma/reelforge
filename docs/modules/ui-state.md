@@ -12,6 +12,7 @@ this module, but their observable inputs and effects are called out where releva
 ```text
 App
 ├─ Home | Studio | Editor | Camera | CloudExplorer
+├─ ScreenRecorder           (capture and pending recording across routes)
 ├─ TaskPill                 (useEditor.task)
 ├─ Toasts                   (useEditor.toasts)
 └─ DialogHost               (promise-based global dialogs)
@@ -74,6 +75,12 @@ sheets and awaits `afterClosing()` from `lib/back.ts`, which resolves once the
 closed sheets and dialogs have unmounted and given their entries back.
 `SettingsButton` does the same before it calls `openCloud` from the storage
 sheet's "Browse files" button.
+
+`ScreenRecorder` stops the capture tracks immediately but waits for
+`whenBackStackClear` before handing the file to AssetAndy. This keeps an
+active export and its finished-video sheet mounted. `openStudioSource`
+passes a file and its origin in memory, once: `screen` starts in video mode,
+while only `cloud` displays the temporary cloud source notice.
 
 ## Stores and ownership
 

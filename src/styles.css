@@ -2719,11 +2719,12 @@ select.input {
   position: fixed;
   z-index: 100;
   right: calc(12px + var(--sar));
+  max-width: calc(100% - 24px - var(--sal) - var(--sar));
   bottom: calc(12px + var(--sab));
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 4px;
+  padding: 2px 2px 2px 12px;
   color: var(--text);
   background: var(--raised);
   border: 1px solid var(--line);
@@ -2802,8 +2803,22 @@ select.input {
 
 .studio-head h1 {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 17px;
   font-weight: 700;
+}
+
+@media (max-width: 350px) {
+  .studio-head {
+    gap: 0;
+  }
+
+  .studio-head h1 {
+    font-size: 16px;
+  }
 }
 
 .home-tabs {
