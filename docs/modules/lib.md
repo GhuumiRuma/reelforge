@@ -114,7 +114,8 @@ describes how those contracts cooperate.
   `readLastBackup`, `markBackedUp`, `checkReminder`,
   `reminderForThisLaunch`, `answerReminder`.
 - **`build.ts`** — build-time `BUILD_ID`, falling back to `dev` for local and
-  unbuilt environments.
+  unbuilt environments. The Experimental release appends `+` and the first
+  seven characters of the private downloaders' commit to the public commit.
 
 ### Media and saved clips
 
@@ -174,11 +175,11 @@ describes how those contracts cooperate.
   `youTubeSession`, `searchYouTube`, `youTubeDetails`. Search and details only:
   it never fetches YouTube's player code and cannot download. Downloading
   (`downloadYouTube`, `downloadYouTubeSection`, `prepareYouTubeDownload`) is
-  `src/experimental/youtubeDownload.ts`, reached through
-  `experimental.YouTubeDownload`, which is `null` outside ReelForge Experimental.
+  not in this repository: it is `youtubeDownload.ts` in the private
+  `reelforge-private` repository, reached through `experimental.YouTubeDownload`,
+  which is `null` outside ReelForge Experimental.
   TikTok and Instagram downloading (formerly `social.ts`) is likewise
-  `src/experimental/socialDownload.ts`, reached through
-  `experimental.SocialDownload`, which is `null` outside ReelForge Experimental.
+  `socialDownload.ts` there, reached through `experimental.SocialDownload`.
 - **`util.ts`** — `uid`, `clamp`, `lerp`, `easeInOut`, `easeOut`, `backOut`,
   `formatTime`, `formatClock`, `parseTime`, `formatDuration`, `formatBytes`,
   `ago`, `hexToRgb`, `rgba`, `debounce`, `isIOS`, `isAndroid`,
@@ -420,7 +421,7 @@ permission to inspect ReelForge storage, DOM state or pages. Client formats
 are tried in compatibility order, and prefix/suffix probes reject streams that
 allow only an initial fragment. Cancellation propagates as `AbortError`.
 
-`src/experimental/socialDownload.ts` supports public TikTok/Instagram posts only,
+`socialDownload.ts` in the private `reelforge-private` repository supports public TikTok/Instagram posts only,
 reached through `experimental.SocialDownload` (`null` outside ReelForge
 Experimental). It removes tracking
 parameters where safe, follows short/share pages, extracts site-provided video
