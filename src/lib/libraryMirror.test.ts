@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => ({
   texts: new Map<string, string>(),
   binary: new Map<string, Uint8Array<ArrayBuffer>>(),
   unreadable: new Set<string>(),
+  permissionDenied: new Set<string>(),
   nullReads: new Set<string>(),
   mtimes: new Map<string, number>(),
   nextMtime: 1,
@@ -60,6 +61,7 @@ vi.mock('./native', () => ({
     };
   },
   nativeReadText: async (path: string) => {
+    if (fake.permissionDenied.has(path)) throw new Error(`EACCES: Could not read ${path}`);
     if (fake.unreadable.has(path)) throw new Error(`Could not read ${path}`);
     if (fake.nullReads.has(path)) return null;
     return fake.texts.get(path) ?? null;
@@ -146,6 +148,7 @@ describe('the chunked native recovery mirror', () => {
     fake.texts.clear();
     fake.binary.clear();
     fake.unreadable.clear();
+    fake.permissionDenied.clear();
     fake.nullReads.clear();
     fake.mtimes.clear();
     fake.nextMtime = 1;
@@ -264,6 +267,19 @@ describe('the chunked native recovery mirror', () => {
       permissionRequired: true,
     });
     expect(fake.permissionChecks).toBe(1);
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('requests recovery permission again when Android reports EACCES during a manifest read', async () => {
+    fake.permission = 'granted';
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, '{}');
+    fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      restored: 0,
+      mirrored: false,
+      permissionRequired: true,
+    });
     expect(fake.writes).toEqual([]);
   });
 

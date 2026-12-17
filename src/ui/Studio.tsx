@@ -935,7 +935,7 @@ export function Studio() {
         }}>
           <Globe size={22} />
         </button>
-        <button className="icon-btn" aria-label="Record screen" disabled={!!busy} onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
+        <button className="icon-btn" aria-label="Record screen" title={isNative() ? 'Use your device screen recorder and import the file' : 'Record screen'} disabled={!!busy || isNative()} onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
           <ScreenShare size={22} />
         </button>
         <button className="icon-btn" aria-label="Record video snippet" disabled={!!busy} onClick={() => setCamera(true)}>

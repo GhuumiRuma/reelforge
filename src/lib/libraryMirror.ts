@@ -132,7 +132,14 @@ async function retried<T>(work: () => Promise<T>, signal?: AbortSignal): Promise
 
 /** Keeps a message readable in a toast by shortening the long storage paths Android puts in errors. */
 const friendlyError = (error: unknown): string =>
-  errorText(error).replace(/(?:file:\/\/)?\/storage\/[^\s'",]+\/(Documents\/ReelForge\/[^\s'",]*)/g, '$1').replace(/Documents\/ReelForge\/Library\/[^\s'",]*\//g, 'Documents/ReelForge/…/');
+  isDocumentsPermissionError(error)
+    ? 'Documents access is denied. Choose Allow recovery copy, or enable Files and media access in Android settings.'
+    : errorText(error).replace(/(?:file:\/\/)?\/storage\/[^\s'",]+\/(Documents\/ReelForge\/[^\s'",]*)/g, '$1').replace(/Documents\/ReelForge\/Library\/[^\s'",]*\//g, 'Documents/ReelForge/…/');
+
+function isDocumentsPermissionError(error: unknown): boolean {
+  const text = errorText(error);
+  return /\bEACCES\b|permission denied|not allowed to access|external storage/i.test(text);
+}
 const recordKey = (record: LocalLibraryRecord | LibrarySnapshotRecord) => libraryRecordKey(record.kind, record.id);
 const kindOrder: Record<LibrarySnapshotRecord['kind'], number> = { folder: 0, media: 1, clip: 2, project: 3 };
 
@@ -691,7 +698,16 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if ((await nativeDocumentsPermission()) !== 'granted') {
     return { restored: 0, mirrored: false, records: 0, permissionRequired: true };
   }
-  const recoveryRead = await readRecoveryManifests(options);
+  let recoveryRead: Awaited<ReturnType<typeof readRecoveryManifests>>;
+  try {
+    recoveryRead = await readRecoveryManifests(options);
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    if (isDocumentsPermissionError(error)) {
+      return { restored: 0, mirrored: false, records: 0, permissionRequired: true };
+    }
+    throw error;
+  }
   if (recoveryRead?.complete !== false) {
     const interrupted = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
     await Promise.all(
@@ -740,6 +756,14 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if (incomplete) {
     // A readable subset can be restored, but publishing it could erase records hidden by unreadable heads.
     const records = (await listLocalLibraryRecords()).length;
+    if (isDocumentsPermissionError(recoveryRead?.failure)) {
+      return {
+        restored,
+        mirrored: false,
+        records,
+        permissionRequired: true,
+      };
+    }
     return {
       restored,
       mirrored: false,

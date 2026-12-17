@@ -4,7 +4,7 @@ import { toast } from '../state/store';
 
 let ScreenRecorder: typeof import('./ScreenRecorder').ScreenRecorder;
 
-const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[] }));
+const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[], native: false }));
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useRef: (initial: unknown) => {
@@ -26,6 +26,7 @@ vi.mock('react', async (original) => ({
 }));
 vi.mock('../lib/route', () => ({ openStudioSource: vi.fn() }));
 vi.mock('../state/store', () => ({ toast: vi.fn() }));
+vi.mock('../lib/native', () => ({ isNative: () => harness.native }));
 
 class MockRecorder {
   state = 'inactive';
@@ -52,6 +53,7 @@ beforeEach(async () => {
   vi.resetModules();
   harness.slots = [];
   harness.effects = [];
+  harness.native = false;
   vi.clearAllMocks();
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('history', { pushState: vi.fn(), back: vi.fn() });
@@ -103,6 +105,16 @@ it('stops capture immediately but keeps the export mounted until the sheet has c
 
 it('explains when screen capture is unavailable', () => {
   vi.stubGlobal('navigator', {});
+  render();
+  window.dispatchEvent(new Event('reelforgeRecordScreen'));
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('not available'), 'error');
+  expect(openStudioSource).not.toHaveBeenCalled();
+});
+
+it('does not offer unavailable screen capture in the native app', () => {
+  harness.native = true;
+  vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: vi.fn(async () => ({})) } });
+  vi.stubGlobal('MediaRecorder', MockRecorder);
   render();
   window.dispatchEvent(new Event('reelforgeRecordScreen'));
   expect(toast).toHaveBeenCalledWith(expect.stringContaining('not available'), 'error');

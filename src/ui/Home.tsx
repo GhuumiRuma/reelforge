@@ -267,7 +267,7 @@ export function Home() {
           <ShieldCheck size={20} aria-hidden />
           <div className="body">
             <b>Allow Documents to protect your library</b>
-            <p>Older Android versions need permission to keep the recovery copy in Documents/ReelForge. ReelForge will only ask when you choose Allow.</p>
+            <p>ReelForge needs Documents access to keep the recovery copy in Documents/ReelForge. It will only ask when you choose Allow.</p>
             <button className="secondary-btn" disabled={allowingRecovery} onClick={() => void allowRecovery()}>
               {allowingRecovery ? 'Opening permission…' : 'Allow recovery copy'}
             </button>

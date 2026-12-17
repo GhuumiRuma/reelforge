@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { backRewinding, backTargetDepth, whenBackStackClear } from '../lib/back';
 import { openStudioSource } from '../lib/route';
+import { isNative } from '../lib/native';
 import { toast } from '../state/store';
 
 /** Lives above routes so a recording can continue while navigating inside ReelForge. */
@@ -15,7 +16,7 @@ export function ScreenRecorder() {
     let cancelHandoff: (() => void) | undefined;
     const start = () => {
       if (starting.current || recorder.current || cancelHandoff) return;
-      if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
+      if (isNative() || !navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
         toast('Screen recording is not available on this device. Use your device screen recorder and import the file.', 'error');
         return;
       }
