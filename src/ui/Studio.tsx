@@ -929,6 +929,11 @@ export function Studio() {
         <button className="icon-btn" aria-label="Record screen" disabled={!!busy} onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
           <ScreenShare size={22} />
         </button>
+        {recordingOnly && source && (
+          <button className="icon-btn" aria-label="Import a screen recording" disabled={!!busy} onClick={fromDevice}>
+            <FolderOpen size={22} />
+          </button>
+        )}
         {!recordingOnly && (
           <>
             <button className="icon-btn" aria-label="Browse for assets" disabled={!!busy} onClick={() => {

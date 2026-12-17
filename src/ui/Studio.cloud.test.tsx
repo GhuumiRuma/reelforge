@@ -99,7 +99,7 @@ it('rejects cloud sources in public AssetAndy', () => {
   expect(probe).not.toHaveBeenCalled();
 });
 
-it('opens a screen recording as a video clip', async () => {
+it('opens a screen recording as a video clip and lets the user import another', async () => {
   const asset = {
     id: 'm1', name: 'Screen recording.webm', mime: 'video/webm', size: 10, duration: 2, width: 300, height: 150,
     hasAudio: false, canDecodeVideo: true, canDecodeAudio: false, createdAt: 0, kind: 'video' as const,
@@ -110,5 +110,17 @@ it('opens a screen recording as a video clip', async () => {
   await vi.waitFor(() => {
     render();
     find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Save video clip'));
+  });
+
+  const next = new File(['video'], 'Second recording.webm', { type: asset.mime });
+  vi.mocked(pickFiles).mockResolvedValueOnce([next]);
+  vi.mocked(probe).mockResolvedValueOnce({ ...asset, name: next.name });
+  const picker = find((node) => node.type === 'button' && node.props['aria-label'] === 'Import a screen recording');
+  expect(picker.disabled).toBeFalsy();
+  picker.onClick!();
+  expect(pickFiles).toHaveBeenCalledWith('video/*', false);
+  await vi.waitFor(() => {
+    render();
+    find((node) => node.type === 'b' && node.props.children === 'Second recording');
   });
 });

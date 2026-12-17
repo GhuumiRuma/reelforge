@@ -55,7 +55,7 @@ Open **MagicMirror** on Home to save named looks with foundation, blush, contour
 
 Tap **AssetAndy** on the home screen to collect and clip assets. Public builds use screen recordings: record a tab, window or screen in a supported browser, then mark the moments you want to save. The floating **Stop and use** button stops recording and opens it in AssetAndy.
 
-If in-app screen recording is unavailable, use your device's screen recorder and choose **Import a screen recording**. AssetAndy imports video only. Screen recordings can contain sensitive or third-party material; only record content you own or have permission to use. Screen recording does not change the permissions or terms that apply to the material.
+If in-app screen recording is unavailable, use your device's screen recorder and choose **Import a screen recording**. To open another recording, tap the folder button in the AssetAndy header. The picker accepts video files only. Screen recordings can contain sensitive or third-party material; only record content you own or have permission to use. Screen recording does not change the permissions or terms that apply to the material.
 
 Play the recording and tap **Now** to mark the start and end, or enter the times. Choose a crop shape, name the clip, select a folder and save it to your library. ReelForge Experimental is a separate build with additional collection features.
 
@@ -89,7 +89,7 @@ Once a storage account is connected (see [Back up and restore](#back-up-and-rest
 - **Pick files:** tap the circle on a file to select it, and once anything is selected, tapping any file adds or removes it. With nothing selected, tapping a file opens its details, with a preview of photos, video and audio that loads only when you ask for it.
 - **Download:** **Download** saves the selection to the device: to `Documents/ReelForge/Cloud` in the Android app, never replacing a file that is already there, and as ordinary browser downloads in a browser. Keep ReelForge open while it runs; progress and **Cancel** stay on screen.
 - **Start project:** with videos or photos selected, **Start project** fetches them and opens a new project with each as a clip.
-- **Extract in Clip studio:** open one cloud file as a temporary source without creating a project or saving the original to your device. Mark a range, crop if needed, and save just the extract to your ReelForge library. Leaving Clip studio discards the temporary source.
+- **Extract clip (Experimental only):** select one media file and tap **Extract clip**, or choose **Extract in Clip studio** in its details. Mark a range, crop if needed, and save just the extract to your ReelForge library. Leaving Clip studio discards the temporary source.
 - **Local history:** files show **Downloaded** and **Project created** after those actions succeed on this device. These independent markers survive restarts, are not uploaded or shared between devices, and do not infer past actions. They describe completed actions, not whether a download or project still exists. In a browser, Downloaded means the file was handed to the browser's download manager. Clearing app/site data clears this history.
 
 Browsing needs a connection that is allowed to list files. A Microsoft sign-in with **Storage Blob Data Reader** or **Contributor** can. A container SAS must include **List** as well as Read, Create and Write; if it does not, the screen tells you and shows how to make a new one.
