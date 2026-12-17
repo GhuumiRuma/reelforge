@@ -81,6 +81,7 @@ import { createLibraryFolder } from './folders';
 
 const PREFS_KEY = 'rf-studio';
 const QUALITIES = [360, 720, 1080] as const;
+const recordingOnly = import.meta.env.MODE !== 'experimental';
 /** First guess for the clip length, in seconds. */
 
 interface Prefs {
@@ -297,6 +298,10 @@ export function Studio() {
       const incoming = takeStudioSource();
       if (!incoming) return;
       const { file, from } = incoming;
+      if (recordingOnly && from !== 'screen') {
+        toast('AssetAndy accepts screen recordings only. Import a recording from your device.', 'info');
+        return;
+      }
       active?.abort();
       const ctl = new AbortController();
       active = ctl;
@@ -320,7 +325,7 @@ export function Studio() {
   /** Opens a local video/audio picker synchronously from the user gesture. */
   const fromDevice = () => {
     // The picker has to open synchronously inside the tap.
-    void pickFiles('video/*,audio/*,image/*', false).then((files) => {
+    void pickFiles(recordingOnly ? 'video/*' : 'video/*,audio/*,image/*', false).then((files) => {
       const f = files[0];
       if (f) void openFile(f, f.name);
     });
@@ -921,36 +926,40 @@ export function Studio() {
           <ArrowLeft size={22} />
         </button>
         <h1>AssetAndy</h1>
-        <button className="icon-btn" aria-label="Browse for assets" disabled={!!busy} onClick={() => {
-          if (!isNative()) {
-            window.open('https://duckduckgo.com/', '_blank', 'noopener,noreferrer');
-            return;
-          }
-          void browseNativeAssets().then(({ url }) => {
-            if (url) setQuery(url);
-          }).catch((err) => {
-            console.error('Could not open asset browser', err);
-            setError('Could not open the asset browser. Try again.');
-          });
-        }}>
-          <Globe size={22} />
-        </button>
         <button className="icon-btn" aria-label="Record screen" disabled={!!busy} onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
           <ScreenShare size={22} />
         </button>
-        <button className="icon-btn" aria-label="Record video snippet" disabled={!!busy} onClick={() => setCamera(true)}>
-          <Video size={22} />
-        </button>
-        <button className="icon-btn" aria-label="Clip a file from this device" onClick={fromDevice}>
-          <FolderOpen size={22} />
-        </button>
+        {!recordingOnly && (
+          <>
+            <button className="icon-btn" aria-label="Browse for assets" disabled={!!busy} onClick={() => {
+              if (!isNative()) {
+                window.open('https://duckduckgo.com/', '_blank', 'noopener,noreferrer');
+                return;
+              }
+              void browseNativeAssets().then(({ url }) => {
+                if (url) setQuery(url);
+              }).catch((err) => {
+                console.error('Could not open asset browser', err);
+                setError('Could not open the asset browser. Try again.');
+              });
+            }}>
+              <Globe size={22} />
+            </button>
+            <button className="icon-btn" aria-label="Record video snippet" disabled={!!busy} onClick={() => setCamera(true)}>
+              <Video size={22} />
+            </button>
+            <button className="icon-btn" aria-label="Clip a file from this device" onClick={fromDevice}>
+              <FolderOpen size={22} />
+            </button>
+          </>
+        )}
       </header>
       {camera && <CameraSnippet onClose={() => setCamera(false)} onTake={(blob, cutout) => {
         setCamera(false);
         void openFile(blob, 'Camera snippet', { recorded: { cutout } });
       }} />}
 
-      <form className="studio-search" role="search" onSubmit={(e) => void submit(e)}>
+      {!recordingOnly && <form className="studio-search" role="search" onSubmit={(e) => void submit(e)}>
         <Search size={18} aria-hidden />
         <input
           className="input"
@@ -974,9 +983,9 @@ export function Studio() {
             <ClipboardPaste size={18} />
           </button>
         )}
-      </form>
+      </form>}
 
-      {!native && !source && (experimental.YouTubeDownload || experimental.SocialDownload) && (
+      {!recordingOnly && !native && !source && (experimental.YouTubeDownload || experimental.SocialDownload) && (
         <div className="notice" role="note">
           <Smartphone size={20} aria-hidden />
           <div className="body">
@@ -1256,12 +1265,12 @@ export function Studio() {
         </div>
       )}
 
-      {searching && (
+      {!recordingOnly && searching && (
         <p className="note" role="status">
           Searching…
         </p>
       )}
-      {results && !searching && (
+      {!recordingOnly && results && !searching && (
         <section aria-label="Search results">
           {results.length === 0 ? (
             <p className="note">No videos found.</p>
@@ -1289,16 +1298,33 @@ export function Studio() {
       {!source && !results && !busy && (
         <div className="empty">
           <Scissors size={32} aria-hidden />
-          <b>Capture a library asset</b>
-          <span>
-            {native
-              ? 'Search or paste a source, record a snippet, or choose a video, sound, image or GIF from this device. Save the result into its matching library tab.'
-              : 'Paste a YouTube link to watch it, or choose a video, sound, image or GIF from this device.'}
-          </span>
-          <button className="secondary-btn" onClick={fromDevice}>
-            <FolderOpen size={18} aria-hidden />
-            Choose a file
-          </button>
+          {recordingOnly ? (
+            <>
+              <b>Collect an asset</b>
+              <span>Record your screen to capture a video, then mark the moments you want to save. Only record material you own or have permission to use.</span>
+              <button className="primary-btn" onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
+                <ScreenShare size={18} aria-hidden />
+                Record screen
+              </button>
+              <button className="secondary-btn" onClick={fromDevice}>
+                <FolderOpen size={18} aria-hidden />
+                Import a screen recording
+              </button>
+            </>
+          ) : (
+            <>
+              <b>Capture a library asset</b>
+              <span>
+                {native
+                  ? 'Search or paste a source, record a snippet, or choose a video, sound, image or GIF from this device. Save the result into its matching library tab.'
+                  : 'Paste a YouTube link to watch it, or choose a video, sound, image or GIF from this device.'}
+              </span>
+              <button className="secondary-btn" onClick={fromDevice}>
+                <FolderOpen size={18} aria-hidden />
+                Choose a file
+              </button>
+            </>
+          )}
         </div>
       )}
     </main>
