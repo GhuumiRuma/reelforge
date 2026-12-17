@@ -34,6 +34,7 @@ it('migrates saved legacy looks without changing their original paints', () => {
 
   const makeup = normalizeMakeup(legacy)!;
   expect(makeup).toMatchObject(legacy);
+  if ('kind' in makeup) throw new Error('Expected legacy makeup');
   expect(makeup.foundation.amount).toBe(0);
   expect(makeup.eyeliner.amount).toBe(0);
   expect(readMakeupPresets()).toEqual([{ name: 'Legacy', makeup }]);

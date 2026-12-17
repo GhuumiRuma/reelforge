@@ -168,8 +168,9 @@ export function MagicMirror({
                   if (typeof v === 'number') return (
                     <Slider key={field} label={key === 'warmth' ? 'Cooler to warmer' : label(field)}
                       value={Math.round(v * 100)} min={key === 'warmth' ? -100 : 0} max={100}
-                      format={(n) => `${n}%`} onChange={(n) => change(n / 100)} />
+                      disabled={loading} format={(n) => `${n}%`} onChange={(n) => change(n / 100)} />
                   );
+                  if (typeof v !== 'string' && v !== undefined) return null;
                   if (choices[field]) return (
                     <label key={field}>{label(field)}
                       <select className="input" value={v} onChange={(event) => change(event.target.value)}>

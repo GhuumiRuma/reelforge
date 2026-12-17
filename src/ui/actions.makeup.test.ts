@@ -41,7 +41,8 @@ it.each([
   if (replaced.type !== 'video' && replaced.type !== 'image') throw new Error('Expected visual media');
   expect(replaced.makeup).toEqual(original.makeup);
   expect(replaced.makeup).not.toBe(original.makeup);
-  expect(replaced.makeup!.lips).not.toBe(original.makeup!.lips);
+  if (!replaced.makeup || 'kind' in replaced.makeup || 'kind' in original.makeup) throw new Error('Expected legacy makeup');
+  expect(replaced.makeup.lips).not.toBe(original.makeup.lips);
 });
 
 it('preserves independent makeup on a freeze frame', async () => {
@@ -57,5 +58,6 @@ it('preserves independent makeup on a freeze frame', async () => {
   const still = useEditor.getState().project!.main.find((item) => item.type === 'image');
   expect(still?.makeup).toEqual(original.makeup);
   expect(still?.makeup).not.toBe(original.makeup);
-  expect(still?.makeup?.lips).not.toBe(original.makeup.lips);
+  if (!still?.makeup || 'kind' in still.makeup || 'kind' in original.makeup) throw new Error('Expected legacy makeup');
+  expect(still.makeup.lips).not.toBe(original.makeup.lips);
 });

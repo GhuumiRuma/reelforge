@@ -108,6 +108,20 @@ export function parseFaceLook(text: string): FaceLook {
 }
 
 export function activeLook(look: FaceLook) {
-  return look.intensity > 0 && (Object.values(look.makeup).some((part) => part.on)
-    || Object.values(look.touchUp).some((part) => part.on));
+  const m = look.makeup;
+  const t = look.touchUp;
+  return look.intensity > 0 && (
+    (m.foundation.on && m.foundation.coverage > 0)
+    || [m.blush, m.contour, m.highlight, m.browSides, m.eyeliner, m.lashes, m.lowerLashes, m.brows]
+      .some((part) => part.on && part.opacity > 0)
+    || (m.waterline.on && m.waterline.opacity > 0 && m.waterline.length > 0)
+    || (m.lips.on && (m.lips.opacity > 0 || m.lips.liner > 0 || (m.lips.finish !== 'matte' && m.lips.gloss > 0)))
+    || (m.eyeshadow.on && (m.eyeshadow.opacity > 0 || m.eyeshadow.shimmer > 0
+      || m.eyeshadow.innerAmount > 0 || m.eyeshadow.cornerAmount > 0))
+    || [t.smoothing, t.tone, t.glow, t.shine].some((part) => part.on && part.amount > 0)
+    || (t.warmth.on && t.warmth.amount !== 0)
+    || (t.underEyes.on && (t.underEyes.brighten > 0 || t.underEyes.smooth > 0))
+    || (t.eyes.on && (t.eyes.brighten > 0 || t.eyes.sharpen > 0))
+    || (t.teeth.on && t.teeth.whiten > 0)
+  );
 }
