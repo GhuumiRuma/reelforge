@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { Children, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CloudActivity } from '../lib/cloudActivity';
 import { cloudActivityKey, readCloudActivity, recordCloudActivity } from '../lib/cloudActivity';
@@ -8,6 +8,7 @@ import { downloadToDevice, fetchAsFiles, type DeviceDownload } from '../lib/clou
 import { startProject } from './actions';
 import { openStudioSource } from '../lib/route';
 import { CloudExplorer } from './CloudExplorer';
+import { CloudFileSheet } from './CloudFileSheet';
 import { StorageAccountSheet } from './StorageAccountSheet';
 
 const harness = vi.hoisted(() => ({
@@ -55,8 +56,7 @@ vi.mock('../lib/haptics', () => ({ haptic: vi.fn() }));
 vi.mock('../state/store', () => ({ toast: vi.fn() }));
 vi.mock('./actions', () => ({ startProject: vi.fn(async () => true) }));
 vi.mock('../lib/route', () => ({ goHome: vi.fn(), openStudioSource: vi.fn() }));
-vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null }));
-vi.mock('./CloudFileSheet', () => ({ CloudFileSheet: () => null }));
+vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null, Sheet: () => null }));
 vi.mock('./StorageAccountSheet', () => ({ StorageAccountSheet: () => null }));
 
 const source: CloudConnection = {
@@ -68,7 +68,7 @@ const file: CloudFile = {
 };
 interface Props {
   children?: ReactNode; entry?: CloudFile; activity?: CloudActivity; 'aria-label'?: string;
-  onClick?: () => void; onClose?: () => void; onToggle?: (path: string) => void;
+  onClick?: () => void; onClose?: () => void; onToggle?: (path: string) => void; onFile?: (file: CloudFile) => void;
 }
 let nodes: ReactElement<Props>[];
 function render() {
@@ -76,6 +76,9 @@ function render() {
   harness.dirty = false;
   nodes = [];
   const visit = (node: ReactNode) => Children.forEach(node, (child) => {
+    if (isValidElement<ComponentProps<typeof CloudFileSheet>>(child) && child.type === CloudFileSheet) {
+      return visit(CloudFileSheet(child.props));
+    }
     if (isValidElement<Props>(child)) { nodes.push(child); visit(child.props.children); }
   });
   visit(CloudExplorer());
@@ -93,6 +96,7 @@ function find(predicate: (node: ReactElement<Props>) => boolean) {
   return node.props;
 }
 const row = () => find((node) => node.props.entry?.path === file.path);
+const button = (label: string) => nodes.find((node) => node.type === 'button' && Children.toArray(node.props.children).includes(label));
 async function switchSource(connection: CloudConnection) {
   find((node) => node.props['aria-label'] === 'Storage account').onClick!();
   render();
@@ -113,7 +117,10 @@ beforeEach(() => {
   vi.stubGlobal('document', { body: {} });
   vi.mocked(listCloudFiles).mockResolvedValue({ files: [file], folders: [], nextMarker: null, prefix: '' });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 it('keeps late download callbacks isolated by source and file revision in displayed history', async () => {
   let finish!: (value: DeviceDownload) => void;
@@ -162,16 +169,45 @@ it('hands only fetched file identities to the editor without marking project cre
   expect(readCloudActivity(cloudActivityKey(source, file))).toEqual({});
 });
 
-it('opens a cloud file for extraction without starting a project or recording a download', async () => {
-  vi.mocked(startProject).mockClear();
-  vi.mocked(downloadToDevice).mockClear();
-  const fetched = [new File(['video'], file.name, { type: 'video/mp4' })];
-  vi.mocked(fetchAsFiles).mockResolvedValue({ files: fetched, missing: [] });
+const extractionViews = [
+  { label: 'Extract clip', open: () => row().onToggle!(file.path) },
+  { label: 'Extract in Clip studio (no project)', open: () => row().onFile!(file) },
+];
+
+it.each(extractionViews)('keeps project and download actions but hides "$label" in public builds', async ({ label, open }) => {
+  vi.stubEnv('MODE', 'production');
+  render();
+  await settle();
+  open();
+  render();
+  expect(button('Download')).toBeDefined();
+  expect(button('Start project')).toBeDefined();
+  expect(button(label)).toBeUndefined();
+});
+
+it('rechecks extraction eligibility before fetching or replacing the cloud route', async () => {
+  vi.stubEnv('MODE', 'experimental');
   render();
   await settle();
   row().onToggle!(file.path);
   render();
-  find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Extract clip')).onClick!();
+  const extract = button('Extract clip')!;
+  vi.stubEnv('MODE', 'production');
+  extract.props.onClick!();
+  await settle();
+  expect(fetchAsFiles).not.toHaveBeenCalled();
+  expect(openStudioSource).not.toHaveBeenCalled();
+});
+
+it.each(extractionViews)('opens a cloud file via "$label" in Experimental', async ({ label, open }) => {
+  vi.stubEnv('MODE', 'experimental');
+  const fetched = [new File(['video'], file.name, { type: 'video/mp4' })];
+  vi.mocked(fetchAsFiles).mockResolvedValue({ files: fetched, missing: [] });
+  render();
+  await settle();
+  open();
+  render();
+  button(label)!.props.onClick!();
   await settle();
   expect(openStudioSource).toHaveBeenCalledWith(fetched[0], 'cloud');
   expect(startProject).not.toHaveBeenCalled();

@@ -18,10 +18,10 @@ interface Props {
   onClose: () => void;
   onDownload: () => void;
   onStart: () => void;
-  onExtract: () => void;
+  onExtract?: () => void;
 }
 
-/** One file from the container: a preview where the connection allows one, its details, and the two things to do with it. */
+/** One file from the container: a preview where the connection allows one, its details, and available actions. */
 export function CloudFileSheet({ connection, file, busy, onClose, onDownload, onStart, onExtract }: Props) {
   const name = displayName(file.name);
   const folder = relativeFolder(file.path, '');
@@ -47,7 +47,7 @@ export function CloudFileSheet({ connection, file, busy, onClose, onDownload, on
           Start project
         </button>
       )}
-      {fileKind(file.name, file.contentType) !== 'other' && (
+      {onExtract && (
         <button className="secondary-btn block" disabled={busy} onClick={onExtract}>
           <Scissors size={20} aria-hidden />
           Extract in Clip studio (no project)
