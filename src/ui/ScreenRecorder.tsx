@@ -16,7 +16,7 @@ export function ScreenRecorder() {
     const start = () => {
       if (starting.current || recorder.current || cancelHandoff) return;
       if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
-        toast('Screen recording is not available on this device. Use your device screen recorder and import the file.', 'error');
+        toast('Screen recording is not available here. Use your device screen recorder, then import that recording into AssetAndy.', 'error');
         return;
       }
       starting.current = true;

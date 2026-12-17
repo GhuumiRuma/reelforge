@@ -106,6 +106,7 @@ const readPrefs = (): Prefs => {
 };
 
 const labelOf = connectionLabel;
+const canExtract = (file: CloudFile) => import.meta.env.MODE === 'experimental' && fileKind(file.name, file.contentType) !== 'other';
 const targetOf = (connection: CloudConnection | null) => connection?.provider === 'streamstudio-library'
   ? `${connection.serviceAddress}|${connection.tenantId}|${connection.clientId}` : connection?.containerUrl;
 /** What to tell the person when a transfer stops: cancelled part-way, or failed. */
@@ -348,7 +349,7 @@ export function CloudExplorer() {
   };
 
   const start = async (files: CloudFile[], action: 'project' | 'extract' = 'project') => {
-    const usable = files.filter(action === 'project' ? isVisual : (file) => fileKind(file.name, file.contentType) !== 'other');
+    const usable = files.filter(action === 'project' ? isVisual : canExtract);
     if (!conn || transferAbort.current || usable.length === 0) return;
     const bytes = usable.reduce((sum, file) => sum + file.size, 0);
     if (
@@ -730,7 +731,7 @@ export function CloudExplorer() {
                     <Download size={20} aria-hidden />
                     Download
                   </button>
-                  {chosen.length === 1 && fileKind(chosen[0].name, chosen[0].contentType) !== 'other' && (
+                  {chosen.length === 1 && canExtract(chosen[0]) && (
                     <button className="secondary-btn" onClick={() => void start(chosen, 'extract')}>
                       <Scissors size={20} aria-hidden />
                       Extract clip
@@ -759,10 +760,10 @@ export function CloudExplorer() {
               setDetail(null);
               void start([detail]);
             }}
-            onExtract={() => {
+            onExtract={canExtract(detail) ? () => {
               setDetail(null);
               void start([detail], 'extract');
-            }}
+            } : undefined}
           />,
           document.body,
         )}

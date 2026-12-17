@@ -10,7 +10,6 @@ import type { ClipFolder, LibraryAssetKind, Project } from '../types';
 import { answerReminder, reminderForThisLaunch } from '../lib/backupReminder';
 import { deleteProject, listFolders, listProjects, saveProject, storageInfo } from '../lib/db';
 import { canEncodeVideo } from '../lib/device';
-import { hasHostNetwork } from '../lib/hostNetwork';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../lib/libraryMirror';
 import type { LibrarySyncProgress } from '../lib/libraryMirror';
 import { LIBRARY_CHANGED_EVENT } from '../lib/librarySnapshot';
@@ -306,7 +305,7 @@ export function Home() {
           <Scissors size={26} aria-hidden />
           <span>
             <b>AssetAndy</b>
-            <small>{isNativeApp() || hasHostNetwork() ? 'Find and clip assets' : 'Collect links and files'}</small>
+            <small>{ExperimentalButton ? 'Find and clip assets' : 'Collect assets with screen recording'}</small>
           </span>
         </button>
         <button className="new-project alt wide" onClick={openCloud}>
