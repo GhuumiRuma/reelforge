@@ -1,22 +1,11 @@
+import { activeLook, MAKEUP_FEATURES, readFaceLook, type FaceLook } from './faceLook';
+
 export const MAKEUP_PRESETS_KEY = 'rf-magic-mirror';
-export const MAKEUP_FEATURES = [
-  'foundation',
-  'blush',
-  'contour',
-  'highlight',
-  'browSides',
-  'lips',
-  'eyeshadow',
-  'eyeliner',
-  'waterline',
-  'lashes',
-  'lowerLashes',
-  'brows',
-] as const;
-export type Makeup = Record<typeof MAKEUP_FEATURES[number], { color: string; amount: number }>;
+type Paints = Record<typeof MAKEUP_FEATURES[number], { color: string; amount: number }>;
+export type Makeup = Paints | FaceLook;
 const LEGACY_MAKEUP_FEATURES = ['lips', 'blush', 'eyeshadow'] as const;
 
-export const DEFAULT_MAKEUP: Makeup = {
+export const DEFAULT_MAKEUP: Paints = {
   foundation: { color: '#e2b79a', amount: 0.3 },
   blush: { color: '#e77885', amount: 0.45 },
   contour: { color: '#8b5e4b', amount: 0.25 },
@@ -31,13 +20,13 @@ export const DEFAULT_MAKEUP: Makeup = {
   brows: { color: '#4b3a31', amount: 0.4 },
 };
 
-function isPaint(value: unknown): value is Makeup[keyof Makeup] {
+function isPaint(value: unknown): value is Paints[keyof Paints] {
   return !!value && typeof value === 'object'
     && 'color' in value && typeof value.color === 'string' && /^#[\da-f]{6}$/i.test(value.color)
     && 'amount' in value && typeof value.amount === 'number' && value.amount >= 0 && value.amount <= 1;
 }
 
-export function isMakeup(value: unknown): value is Makeup {
+export function isMakeup(value: unknown): value is Paints {
   if (!value || typeof value !== 'object') return false;
   return MAKEUP_FEATURES.every((feature) => isPaint((value as Record<string, unknown>)[feature]));
 }
@@ -46,8 +35,9 @@ export function isMakeup(value: unknown): value is Makeup {
 export function normalizeMakeup(value: unknown): Makeup | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const source = value as Record<string, unknown>;
+  if ('kind' in source) return readFaceLook(source);
   if (!LEGACY_MAKEUP_FEATURES.every((feature) => isPaint(source[feature]))) return undefined;
-  const normalized = {} as Makeup;
+  const normalized = {} as Paints;
   for (const feature of MAKEUP_FEATURES) {
     const paint = source[feature];
     if (paint === undefined) normalized[feature] = { ...DEFAULT_MAKEUP[feature], amount: 0 };
@@ -59,9 +49,27 @@ export function normalizeMakeup(value: unknown): Makeup | undefined {
   return normalized;
 }
 
-export function hasMakeup(value: unknown): boolean {
+export function toFaceLook(value: unknown): FaceLook | undefined {
   const makeup = normalizeMakeup(value);
-  return !!makeup && MAKEUP_FEATURES.some((feature) => makeup[feature].amount > 0);
+  if (!makeup || 'kind' in makeup) return makeup;
+  const look = readFaceLook({ kind: 'face-look', who: 'main' })!;
+  for (const key of MAKEUP_FEATURES) {
+    const paint = makeup[key];
+    const part = look.makeup[key];
+    part.on = paint.amount > 0;
+    part.color = paint.color;
+    if ('coverage' in part) part.coverage = paint.amount;
+    else part.opacity = paint.amount;
+  }
+  const m = look.makeup;
+  m.lips.gloss = m.eyeshadow.shimmer = m.eyeliner.wing = m.lashes.length = m.lowerLashes.length = 0;
+  m.eyeshadow.color2 = m.eyeshadow.color;
+  return look;
+}
+
+export function hasMakeup(value: unknown): boolean {
+  const look = toFaceLook(value);
+  return !!look && activeLook(look);
 }
 
 export interface MakeupPreset {
