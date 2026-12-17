@@ -43,7 +43,10 @@ it('reuses the output canvas but resets source-dependent results for each decode
   second.height = 720;
 
   const a = frames.apply('clip', { source: first as unknown as TexImageSource, version: 1 }, DEFAULT_MAKEUP, 0);
+  const firstClips = clip.mock.calls.length;
+  expect(firstClips).toBeGreaterThan(0);
   const cached = frames.apply('clip', { source: first as unknown as TexImageSource, version: 1 }, DEFAULT_MAKEUP, 0);
+  expect(clip).toHaveBeenCalledTimes(firstClips);
   const b = frames.apply('clip', { source: second as unknown as TexImageSource, version: 1 }, DEFAULT_MAKEUP, 0.01);
   expect(cached.source).toBe(a.source);
   expect(b.source).toBe(a.source);
@@ -51,7 +54,7 @@ it('reuses the output canvas but resets source-dependent results for each decode
   expect(b.source).toMatchObject({ width: 1280, height: 720 });
   expect(detect).toHaveBeenCalledTimes(2);
   expect(createElement).toHaveBeenCalledTimes(2);
-  expect(clip).toHaveBeenCalledTimes(2);
+  expect(clip.mock.calls.length).toBeGreaterThan(firstClips);
 });
 
 it('draws lower-lash strokes as open paths along the lower eyelids', async () => {
