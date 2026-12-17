@@ -133,7 +133,7 @@ async function retried<T>(work: () => Promise<T>, signal?: AbortSignal): Promise
 /** Keeps a message readable in a toast by shortening the long storage paths Android puts in errors. */
 const friendlyError = (error: unknown): string =>
   isDocumentsPermissionError(error)
-    ? 'Documents access is denied. Choose Allow recovery copy, or enable Files and media access in Android settings.'
+    ? 'Documents access is denied. On Android 11 or later, files from a previous installation may be inaccessible. Restore an exported backup instead.'
     : errorText(error).replace(/(?:file:\/\/)?\/storage\/[^\s'",]+\/(Documents\/ReelForge\/[^\s'",]*)/g, '$1').replace(/Documents\/ReelForge\/Library\/[^\s'",]*\//g, 'Documents/ReelForge/…/');
 
 function isDocumentsPermissionError(error: unknown): boolean {
@@ -750,6 +750,9 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if (skipped > 0) {
     // Publishing now would drop the unrestored records from the manifest and eventually delete their chunks.
     const records = (await listLocalLibraryRecords()).length;
+    if (incomplete && isDocumentsPermissionError(recoveryRead?.failure)) {
+      return { restored, mirrored: false, records, skipped, permissionRequired: true, warning: friendlyError(recoveryRead?.failure) };
+    }
     return { restored, mirrored: false, records, skipped, warning: friendlyError(firstSkip) };
   }
 

@@ -66,6 +66,7 @@ export function Home() {
   const [remind, setRemind] = useState(false);
   const [recovery, setRecovery] = useState<LibrarySyncProgress | null>(null);
   const [recoveryPermission, setRecoveryPermission] = useState(false);
+  const [recoveryAccessWarning, setRecoveryAccessWarning] = useState<string | null>(null);
   const [allowingRecovery, setAllowingRecovery] = useState(false);
   // Bumped when a durable recovery merge may have changed clips/folders already mounted.
   const [restores, setRestores] = useState(0);
@@ -138,7 +139,9 @@ export function Home() {
       .then((result) => {
         if (!live) return;
         setRecoveryPermission(!!result.permissionRequired);
+        setRecoveryAccessWarning(result.permissionRequired && result.warning ? result.warning : null);
         if (result.skipped) toast(`${result.skipped} recovery item${result.skipped === 1 ? ' was' : 's were'} damaged and skipped. The rest were kept safe.`, 'error');
+        if (result.warning) toast(result.warning, 'error');
         if (result.restored === 0) return;
         toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
         refresh();
@@ -172,7 +175,9 @@ export function Home() {
       setRecoveryPermission(false);
       const result = await syncNativeLibrary({ onProgress: setRecovery });
       setRecoveryPermission(!!result.permissionRequired);
+      setRecoveryAccessWarning(result.permissionRequired && result.warning ? result.warning : null);
       if (result.skipped) toast(`${result.skipped} recovery item${result.skipped === 1 ? ' was' : 's were'} damaged and skipped. The rest were kept safe.`, 'error');
+      if (result.warning) toast(result.warning, 'error');
       if (result.restored > 0) {
         toast(`Recovered ${result.restored} projects or assets from Documents/ReelForge.`, 'success');
         refresh();
@@ -265,11 +270,21 @@ export function Home() {
         <div className="notice" role="note">
           <ShieldCheck size={20} aria-hidden />
           <div className="body">
-            <b>Allow Documents to protect your library</b>
-            <p>ReelForge needs Documents access to keep the recovery copy in Documents/ReelForge. It will only ask when you choose Allow.</p>
-            <button className="secondary-btn" disabled={allowingRecovery} onClick={() => void allowRecovery()}>
-              {allowingRecovery ? 'Opening permission…' : 'Allow recovery copy'}
-            </button>
+            {recoveryAccessWarning ? (
+              <>
+                <b>Recovery copy is inaccessible</b>
+                <p>{recoveryAccessWarning} Keep the files in Documents/ReelForge safe; restoring a backup does not fix access to them.</p>
+                <button className="secondary-btn" onClick={() => setBackupOpen(true)}>Back up and restore</button>
+              </>
+            ) : (
+              <>
+                <b>Allow Documents to protect your library</b>
+                <p>ReelForge needs Documents access to keep the recovery copy in Documents/ReelForge. It will only ask when you choose Allow.</p>
+                <button className="secondary-btn" disabled={allowingRecovery} onClick={() => void allowRecovery()}>
+                  {allowingRecovery ? 'Opening permission…' : 'Allow recovery copy'}
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}

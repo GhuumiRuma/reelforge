@@ -688,7 +688,7 @@ describe('the chunked native recovery mirror', () => {
     expect(new Uint8Array(await restored.blob.arrayBuffer())).toEqual(bytes);
   });
 
-  it('rejects a corrupt chunk before it can reach IndexedDB', async () => {
+  it.each([false, true])('rejects a corrupt chunk with denied manifest access: %s', async (denied) => {
     const bytes = new Uint8Array([1, 2, 3, 4]);
     const digest = await sha256Hex(bytes);
     const path = `ReelForge/Library/chunks/${digest}.bin`;
@@ -721,9 +721,18 @@ describe('the chunked native recovery mirror', () => {
       { build: 'other', writer: 'other-install' },
     );
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    if (denied) {
+      const head = `${NATIVE_LIBRARY_HEADS}/denied.json`;
+      fake.texts.set(head, '{}');
+      fake.permissionDenied.add(head);
+    }
 
     const writes = fake.writes.length;
-    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: false, skipped: 1, warning: expect.stringContaining('integrity check') });
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      restored: 0, mirrored: false, skipped: 1,
+      ...(denied ? { permissionRequired: true } : {}),
+      warning: expect.stringContaining(denied ? 'Documents access is denied' : 'integrity check'),
+    });
     expect(fake.merged).toEqual([]);
     expect(fake.writes.length).toBe(writes);
   });
