@@ -204,7 +204,7 @@ export function parseYouTubeStart(text: string): number {
   return m ? Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0) : 0;
 }
 
-/** Whether text is an http(s) link to a media file ReelForge can open directly. */
+/** Whether text is an http(s) link to a media file Reelly? can open directly. */
 export function isDirectMediaUrl(text: string): boolean {
   try {
     const u = new URL(text.trim());

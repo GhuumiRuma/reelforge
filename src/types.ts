@@ -114,7 +114,7 @@ export const WATERMARK_POSITIONS = [
 export type WatermarkPosition = (typeof WATERMARK_POSITIONS)[number];
 
 export interface Watermark {
-  /** Persisted image asset, supplied by the creator rather than by ReelForge. */
+  /** Persisted image asset, supplied by the creator rather than by Reelly?. */
   mediaId: string;
   enabled: boolean;
   position: WatermarkPosition;

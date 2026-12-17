@@ -33,7 +33,7 @@ function ExperimentalSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="Experimental features" onClose={onClose} tall closeIcon="x">
       <p className="note">
-        This is ReelForge Experimental, where new features are tried before everyone gets them. It keeps its own active
+        This is Reelly? Experimental, where new features are tried before everyone gets them. It keeps its own active
         project store and package-owned recovery copy below Documents/ReelForge/Library. Transfer from Stable with a saved or shared backup.
       </p>
       {LISTED.length > 0 ? (

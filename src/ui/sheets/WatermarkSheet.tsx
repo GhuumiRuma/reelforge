@@ -35,7 +35,7 @@ function dotPosition(position: WatermarkPosition): { left: string; top: string }
   };
 }
 
-/** Project-wide creator branding controls; no ReelForge mark is added implicitly. */
+/** Project-wide creator branding controls; no Reelly? mark is added implicitly. */
 export function WatermarkSheet({ onClose }: { onClose: () => void }) {
   const watermark = useEditor((s) => s.project?.watermark ?? null);
   const apply = useEditor((s) => s.apply);
@@ -116,7 +116,7 @@ export function WatermarkSheet({ onClose }: { onClose: () => void }) {
             <ImagePlus size={26} />
           </span>
           <b>Add your own mark</b>
-          <p>Choose a logo or other image. ReelForge does not add branding to your videos.</p>
+          <p>Choose a logo or other image. Reelly? does not add branding to your videos.</p>
           <button className="primary-btn block" disabled={busy} onClick={choose}>
             {busy ? <LoaderCircle className="spin" size={20} aria-hidden /> : <ImagePlus size={20} aria-hidden />}
             Choose image

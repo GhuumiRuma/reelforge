@@ -41,7 +41,7 @@ describe('Android update identity', () => {
   });
 });
 
-describe('ReelForge Experimental', () => {
+describe('Reelly? Experimental', () => {
   // The suffix keeps Experimental separate from stable while retaining the original package established on phones.
   it('keeps the established separate app identity', () => {
     expect(read('android/app/build.gradle')).toMatch(/experimental \{[^}]*applicationIdSuffix "\.experimental"/);

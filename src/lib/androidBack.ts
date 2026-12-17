@@ -30,8 +30,8 @@ export function androidBack() {
   const route = parseRoute(location.hash);
   if (route.name === 'home') {
     void backgroundNativeApp().catch((error: unknown) => {
-      console.error('Could not background ReelForge', error);
-      toast('Could not leave ReelForge.', 'error');
+      console.error('Could not background Reelly?', error);
+      toast('Could not leave Reelly?.', 'error');
     });
   } else if (route.name !== 'camera') {
     if (route.name === 'editor') {

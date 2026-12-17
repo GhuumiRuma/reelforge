@@ -102,7 +102,7 @@ export function BackgroundDownloadNotice() {
         <TriangleAlert size={20} aria-hidden />
         <div className="body">
           <b>Download stopped</b>
-          <p>{job.error || 'ReelForge could not finish this download.'}</p>
+          <p>{job.error || 'Reelly? could not finish this download.'}</p>
           <button className="text-btn" disabled={working} onClick={() => void remove(false)}>
             Dismiss
           </button>

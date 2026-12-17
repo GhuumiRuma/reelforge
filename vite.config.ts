@@ -19,7 +19,7 @@ export function buildId(env: { GITHUB_SHA?: string; PRIVATE_SHA?: string } = pro
   return /^[0-9a-f]+$/i.test(privateSha) ? `${commit}+${privateSha.slice(0, 7)}` : commit;
 }
 
-// The Experimental features section (src/experimental) goes only into ReelForge Experimental, built with
+// The Experimental features section (src/experimental) goes only into Reelly? Experimental, built with
 // `--mode experimental`. Every other build, the public website and APK included, gets src/experimental/off.ts for
 // `@experimental`, and experimentalOnly() stops it if any other file from that folder would still end up in it.
 export const EXPERIMENTAL_MODE = 'experimental';
@@ -42,7 +42,7 @@ function privateFeaturesNotice(): Plugin {
     configResolved(config) {
       if (config.mode === EXPERIMENTAL_MODE && privateFeaturesPath(config.mode) === PRIVATE_STUB) {
         config.logger.warn(
-          'ReelForge Experimental has no downloaders here: src/experimental/private is missing. Clone GhuumiRuma/reelforge-private there to include them.',
+          'Reelly? Experimental has no downloaders here: src/experimental/private is missing. Clone GhuumiRuma/reelforge-private there to include them.',
         );
       }
     },
@@ -128,8 +128,8 @@ export default defineConfig(({ mode }) => ({
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
         id: BASE,
-        name: 'ReelForge – Video Editor',
-        short_name: 'ReelForge',
+        name: 'Reelly? – Video Editor',
+        short_name: 'Reelly?',
         description:
           'Edit videos on your phone: trim, split, auto-captions, text, music, voiceover, transitions, filters, background removal and HD export.',
         lang: 'en',

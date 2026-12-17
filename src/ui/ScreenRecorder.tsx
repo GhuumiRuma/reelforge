@@ -3,7 +3,7 @@ import { backRewinding, backTargetDepth, whenBackStackClear } from '../lib/back'
 import { openStudioSource } from '../lib/route';
 import { toast } from '../state/store';
 
-/** Lives above routes so a recording can continue while navigating inside ReelForge. */
+/** Lives above routes so a recording can continue while navigating inside Reelly?. */
 export function ScreenRecorder() {
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);

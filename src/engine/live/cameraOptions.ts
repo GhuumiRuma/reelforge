@@ -77,7 +77,7 @@ const finiteValue = (value: unknown, min: number, max: number): number => {
 };
 
 /**
- * Turns the browser's reported camera capabilities into controls ReelForge can render.
+ * Turns the browser's reported camera capabilities into controls Reelly? can render.
  * Unsupported and read-only constraints are deliberately omitted.
  */
 export function readCameraOptions(track: MediaStreamTrack | null): CameraOption[] {

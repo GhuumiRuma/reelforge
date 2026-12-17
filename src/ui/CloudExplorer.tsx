@@ -356,7 +356,7 @@ export function CloudExplorer() {
       bytes > LARGE_PROJECT_BYTES &&
       !(await confirmDialog({
         title: 'Open large files?',
-        message: `These files add up to ${formatBytes(bytes)}. ReelForge loads them into memory before opening, which can be slow or fail on a phone.`,
+        message: `These files add up to ${formatBytes(bytes)}. Reelly? loads them into memory before opening, which can be slow or fail on a phone.`,
         confirm: 'Open anyway',
       }))
     ) {
@@ -427,7 +427,7 @@ export function CloudExplorer() {
       <div className="empty cx-empty">
         <CloudOff size={40} aria-hidden />
         <b>This connection can’t list files yet</b>
-        <p>Its SAS lets ReelForge upload, but not look inside the container. Make a new one that includes List:</p>
+        <p>Its SAS lets Reelly? upload, but not look inside the container. Make a new one that includes List:</p>
         <ol className="cx-steps">
           <li>In the Azure portal, open the container and choose Shared access tokens.</li>
           <li>Tick Read and List. Keep Create and Write so uploads still work.</li>
@@ -497,8 +497,8 @@ export function CloudExplorer() {
         <p>
           {prefix
             ? 'Everything in it may have been moved or deleted.'
-            : shared ? 'Videos you explicitly upload from ReelForge appear in Reels. Your StreamStudio files appear in their own categories.'
-              : 'Files you upload from ReelForge, or add in the Azure portal, show up here.'}
+            : shared ? 'Videos you explicitly upload from Reelly? appear in Reels. Your StreamStudio files appear in their own categories.'
+              : 'Files you upload from Reelly?, or add in the Azure portal, show up here.'}
         </p>
         <div className="cx-empty-actions">
           {prefix ? (
@@ -700,7 +700,7 @@ export function CloudExplorer() {
                 </div>
                 <Progress value={transfer.progress ? overallFraction(transfer.progress) : null} label="Transfer progress" />
                 <div className="cx-bar-actions">
-                  <small>Keep ReelForge open until this finishes.</small>
+                  <small>Keep Reelly? open until this finishes.</small>
                   <button className="secondary-btn" onClick={() => transferAbort.current?.abort()}>
                     Cancel
                   </button>

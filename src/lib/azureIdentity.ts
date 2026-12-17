@@ -63,7 +63,7 @@ export async function signInMicrosoft(settings: MicrosoftStorageSettings, signal
 }
 
 /**
- * Keeps the current sign-in after ReelForge closes. Android encrypts it with a key from its Keystore,
+ * Keeps the current sign-in after Reelly? closes. Android encrypts it with a key from its Keystore,
  * which never leaves the phone. Resolves false when it couldn't, and the sign-in lasts for this run only.
  */
 export async function keepMicrosoftSignIn(): Promise<boolean> {

@@ -4,7 +4,7 @@ import { CloudStorageError } from '../lib/cloudStorage';
 import { isNativeApp } from '../lib/util';
 
 /**
- * Stream Studio's anonymous broker endpoint that names a library's Microsoft sign-in, so ReelForge can connect from
+ * Stream Studio's anonymous broker endpoint that names a library's Microsoft sign-in, so Reelly? can connect from
  * the library address alone. It answers `{"version":1,"tenantId":"<guid>","clientId":"<guid>"}` and may add fields
  * later. Only brokers set up or updated (`-Update`) with Stream Studio's latest setup script have it, so the full
  * setup code always keeps working.

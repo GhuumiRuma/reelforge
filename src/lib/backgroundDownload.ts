@@ -92,7 +92,7 @@ export const canBackgroundDownload = (): boolean => Capacitor.isNativePlatform()
  * Starts a persistent Android download and asks for a completion notification.
  *
  * Notification permission is optional for the transfer; declining it still permits the system
- * DownloadManager request, but prevents ReelForge's "ready" banner from appearing in notifications.
+ * DownloadManager request, but prevents Reelly?'s "ready" banner from appearing in notifications.
  */
 export async function startBackgroundDownload(plan: BackgroundDownloadPlan): Promise<BackgroundDownloadJob> {
   if (!canBackgroundDownload()) throw new Error('Background downloads require the Android app.');

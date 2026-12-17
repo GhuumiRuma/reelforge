@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
-<!-- The name of ReelForge Experimental, the experimental build type in android/app/build.gradle. These replace
+<!-- The name of Reelly? Experimental, the experimental build type in android/app/build.gradle. These replace
      the strings of the same name in src/main/res, for that build only. -->
 <resources>
-    <string name="app_name">ReelForge Experimental</string>
-    <string name="title_activity_main">ReelForge Experimental</string>
+    <string name="app_name">Reelly? Experimental</string>
+    <string name="title_activity_main">Reelly? Experimental</string>
 </resources>

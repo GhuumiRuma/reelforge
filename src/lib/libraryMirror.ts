@@ -165,7 +165,7 @@ async function readManifestGroup(
     .filter((entry) => entry.type === 'file' && entry.name.endsWith('.json'))
     .map((entry) => `${headsPath}/${entry.name}`)
     .sort();
-  if (heads.length > MAX_HEADS) throw new Error('Too many recovery heads are present for this ReelForge installation.');
+  if (heads.length > MAX_HEADS) throw new Error('Too many recovery heads are present for this Reelly? installation.');
   paths.push(...heads);
 
   const manifests: LibrarySnapshotManifest[] = [];
@@ -569,7 +569,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
     throw new Error('The previous recovery index cannot be read.');
   }
   if (!raw || raw.app !== 'reelforge' || !Array.isArray(raw.projects) || !Array.isArray(raw.folders)) {
-    throw new Error('The previous recovery index is not a ReelForge backup.');
+    throw new Error('The previous recovery index is not a Reelly? backup.');
   }
   const records: LibrarySnapshotRecord[] = [];
   const planned = new Map<string, LegacyPlannedChunk>();
@@ -802,7 +802,7 @@ export function startNativeLibraryMirror(): void {
         if (result.warning) window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_ERROR_EVENT, { detail: result.warning }));
       })
       .catch((error) => {
-        console.error('Could not synchronize the ReelForge recovery library.', error);
+        console.error('Could not synchronize the Reelly? recovery library.', error);
         window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_PROGRESS_EVENT, { detail: null }));
         window.dispatchEvent(new CustomEvent(LIBRARY_SYNC_ERROR_EVENT, { detail: friendlyError(error) }));
       })

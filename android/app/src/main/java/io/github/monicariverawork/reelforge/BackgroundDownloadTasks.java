@@ -24,7 +24,7 @@ import org.json.JSONObject;
 /**
  * Starts and reconciles background downloads through Android's system DownloadManager.
  *
- * The system owns network retries and process lifetime. ReelForge only persists the job plan and
+ * The system owns network retries and process lifetime. Reelly? only persists the job plan and
  * app-specific output paths, then turns successful picture/sound files back into Blobs after the
  * WebView returns.
  */
@@ -188,7 +188,7 @@ final class BackgroundDownloadTasks {
         request.setAllowedOverRoaming(true);
         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
         request.setVisibleInDownloadsUi(false);
-        request.setTitle(before.optString("title", "ReelForge download"));
+        request.setTitle(before.optString("title", "Reelly? download"));
         request.setDescription(before.optString("label", "Downloading"));
         request.setMimeType(planned.optString("mime", "application/octet-stream"));
         request.setDestinationInExternalFilesDir(
@@ -510,7 +510,7 @@ final class BackgroundDownloadTasks {
                 "Media downloads",
                 NotificationManager.IMPORTANCE_DEFAULT
             );
-            channel.setDescription("ReelForge video and audio downloads");
+            channel.setDescription("Reelly? video and audio downloads");
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) manager.createNotificationChannel(channel);
         }

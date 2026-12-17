@@ -74,7 +74,7 @@ Back to React's history-backed navigation; React remains the only UI implementat
 
 `android/app/build.gradle` creates:
 
-- `release`: the public ReelForge package; and
+- `release`: the public Reelly? package; and
 - `experimental`: the same native shell with an
   `.experimental` application ID suffix, name override and version suffix.
 
@@ -121,7 +121,7 @@ paste `streamstudio-cloud-v1:` followed by base64url UTF-8 JSON with
 sign-in. Padded base64 and the earlier `Directory ID:`, `App ID:` and
 `Library address:` output are also accepted. Use the existing StreamStudio
 library and its existing owner account, not another storage account.
-Before ReelForge requests a Microsoft token for a new exact combination of
+Before Reelly? requests a Microsoft token for a new exact combination of
 directory, application and library address, it asks the user to verify and
 trust that server. The approved public details are kept locally with the other
 connection settings; no token is requested for unapproved setup input, and a
@@ -140,11 +140,11 @@ the broker). No client secret, Azure Storage token
 or Microsoft Graph permission is used for broker access. Do not change the app
 package IDs to work around a missing registration.
 
-**Quicker connect (Experimental).** ReelForge Experimental's connect sheet also takes Stream Studio's **Use this
-library in ReelForge** QR code (it holds the raw setup code text; scanning uses
+**Quicker connect (Experimental).** Reelly? Experimental's connect sheet also takes Stream Studio's **Use this
+library in Reelly?** QR code (it holds the raw setup code text; scanning uses
 the WebView's `BarcodeDetector` and is hidden where that is missing) and the
 library address alone (trimmed, `https://`, nothing after the name). For an
-address, ReelForge sends an anonymous `GET {serviceAddress}/library/connection`
+address, Reelly? sends an anonymous `GET {serviceAddress}/library/connection`
 (no cookies, no Authorization, no redirects), reads at most 4 KB of
 `{"version":1,"tenantId":"<guid>","clientId":"<guid>"}` and ignores unknown
 fields. The connection is the typed address plus those IDs, the same as that
@@ -154,7 +154,7 @@ code, which always works. The path is `LIBRARY_SETUP_PATH` in
 `src/experimental/libraryConnect.ts`.
 
 The existing broker must include the companion StreamStudio Reels changes.
-ReelForge sends `X-StreamStudio-Library-Capabilities: reels`, lists
+Reelly? sends `X-StreamStudio-Library-Capabilities: reels`, lists
 `GET library/assets`, starts `POST library/uploads` with kind `video` and role
 `reel`, uploads bounded Azure blocks through the returned per-object SAS, then
 calls `POST library/assets/{id}/complete`. Grants are restricted to HTTPS
@@ -171,7 +171,7 @@ shown by the broker as read-only Reels; download grants resolve their original
 paths. No files are moved or migrated. Upload videos in the connection sheet,
 or tap **Upload to Reels** after exporting a video. Saving/exporting alone
 never uploads it. The shared broker accepts MP4 video; other source formats
-must first be imported/exported as MP4 in ReelForge. Files must be non-empty,
+must first be imported/exported as MP4 in Reelly?. Files must be non-empty,
 at most 64 GiB, and have a name no longer than 200 characters.
 A cancelled upload can leave a pending broker reservation;
 retrying the same file uses the broker's existing deduplication/reservation
@@ -208,7 +208,7 @@ APK version code/name come from the Actions run number. Public releases require 
 permanent signing key because Android's package updater accepts only the same
 certificate. A fingerprint check reads the final package instead of trusting the
 input keystore. Forks can create a one-off key for testing, but that APK cannot
-update an installed ReelForge copy.
+update an installed Reelly? copy.
 
 Every Android workflow run also runs `upgrade-e2e` on a real emulator. It builds
 the current candidate and the legacy commit
@@ -237,7 +237,7 @@ distribution:
 
 If signing or Azure settings are absent, the workflow deliberately reports a
 warning and skips the corresponding stage. The original `.experimental` package
-prevents experimental APKs from replacing stable ReelForge while allowing each
+prevents experimental APKs from replacing stable Reelly? while allowing each
 Experimental build to update the Experimental install already on the phone.
 
 ## GitHub Pages workflow

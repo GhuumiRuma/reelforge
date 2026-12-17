@@ -51,7 +51,7 @@ export const isVisual = (file: CloudFile) => {
   return kind === 'video' || kind === 'image';
 };
 
-/** ReelForge's own uploads are stored as "20260803140908-k3j9x2-clip.mp4"; people should see "clip.mp4". */
+/** Reelly?'s own uploads are stored as "20260803140908-k3j9x2-clip.mp4"; people should see "clip.mp4". */
 export function displayName(name: string): string {
   const match = /^\d{14}-[a-z0-9]{1,6}-(.+)$/.exec(name);
   return match ? match[1] : name;

@@ -41,12 +41,12 @@ export function unsupportedReason(env: LiveEnvironment): LiveErrorCode | null {
 const PROBLEMS: Record<LiveErrorCode, Omit<LiveProblem, 'code'>> = {
   denied: {
     title: 'Camera access is blocked',
-    message: 'ReelForge needs your camera and microphone to record. Allow both in your browser or phone settings, then try again.',
+    message: 'Reelly? needs your camera and microphone to record. Allow both in your browser or phone settings, then try again.',
     retry: true,
   },
   'no-camera': {
     title: 'No camera found',
-    message: 'ReelForge could not find a camera on this device. Connect one and try again, or pick a video instead.',
+    message: 'Reelly? could not find a camera on this device. Connect one and try again, or pick a video instead.',
     retry: true,
   },
   busy: {
@@ -56,7 +56,7 @@ const PROBLEMS: Record<LiveErrorCode, Omit<LiveProblem, 'code'>> = {
   },
   insecure: {
     title: 'The camera needs a secure page',
-    message: 'Browsers only allow the camera on https pages. Open ReelForge from its https address, or pick a video instead.',
+    message: 'Browsers only allow the camera on https pages. Open Reelly? from its https address, or pick a video instead.',
     retry: false,
   },
   unsupported: {

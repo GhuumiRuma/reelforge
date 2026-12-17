@@ -17,7 +17,7 @@ concurrency:
 env:
   # SHA-256 fingerprint of the certificate every ReelForge.apk must be signed with (public information).
   # Android installs a new APK over an installed copy only when the signing certificate is identical, so a
-  # build signed with any other key can't update the phones that already have ReelForge, and uninstalling
+  # build signed with any other key can't update the phones that already have Reelly?, and uninstalling
   # first deletes their projects. Change this only when you deliberately move to a new key.
   EXPECTED_CERT_SHA256: 7671c92462d13c9c7725ddbef4d21e3cb7e50d519c0c645d49fccf4f036c65cc
 
@@ -48,7 +48,7 @@ jobs:
           keystore="$RUNNER_TEMP/upgrade-e2e.jks"
           password="reelforge-e2e-${GITHUB_RUN_ID}"
           keytool -genkeypair -noprompt -keystore "$keystore" -storepass "$password" -keypass "$password" \
-            -alias reelforge -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ReelForge upgrade E2E"
+            -alias reelforge -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Reelly? upgrade E2E"
           {
             echo "ANDROID_KEYSTORE_FILE=$keystore"
             echo "ANDROID_KEYSTORE_PASSWORD=$password"
@@ -117,7 +117,7 @@ jobs:
 
       # Signing: the repository secrets hold the one permanent key, so every build installs over the
       # previous one. Without them (a fork) the build gets a one-off key: it installs on a phone that has
-      # no ReelForge, but it can't update an installed copy, and main refuses to publish it.
+      # no Reelly?, but it can't update an installed copy, and main refuses to publish it.
       - name: Signing key
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -147,7 +147,7 @@ jobs:
               echo "::error::main publishes the app people update from, so it must be signed with the permanent key. Add the ANDROID_KEYSTORE_* secrets (see the README)."
               exit 1
             fi
-            echo "::warning::No signing secrets are set, so this APK is signed with a one-off key. It can't update an installed ReelForge."
+            echo "::warning::No signing secrets are set, so this APK is signed with a one-off key. It can't update an installed Reelly?."
             source=one-off
             KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
             echo "::add-mask::$KEYSTORE_PASSWORD"
@@ -155,7 +155,7 @@ jobs:
             KEY_PASSWORD="$KEYSTORE_PASSWORD"
             export KEYSTORE_PASSWORD KEY_PASSWORD
             keytool -genkeypair -noprompt -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD \
-              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ReelForge (one-off build)"
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Reelly? (one-off build)"
           fi
           {
             echo "ANDROID_KEYSTORE_FILE=$keystore"
@@ -210,7 +210,7 @@ jobs:
             echo "- Version code: \`${{ github.run_number }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$SIGNING_SOURCE" = secrets ] && [ "$cert" != "$EXPECTED_CERT_SHA256" ]; then
-            echo "::error::The signing secrets give certificate $cert, but installed copies of ReelForge were signed with $EXPECTED_CERT_SHA256, so this build couldn't update them. Fix the secrets, or if you are deliberately moving to a new key, update EXPECTED_CERT_SHA256 in .github/workflows/android.yml."
+            echo "::error::The signing secrets give certificate $cert, but installed copies of Reelly? were signed with $EXPECTED_CERT_SHA256, so this build couldn't update them. Fix the secrets, or if you are deliberately moving to a new key, update EXPECTED_CERT_SHA256 in .github/workflows/android.yml."
             exit 1
           fi
 

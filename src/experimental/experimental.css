@@ -1,4 +1,4 @@
-/* Styles for the Experimental features section, so they ship only in ReelForge Experimental. Colors come from the
+/* Styles for the Experimental features section, so they ship only in Reelly? Experimental. Colors come from the
    theme tokens in src/styles.css, and any corner radius from 5px up is written calc(Npx * var(--rs)). */
 
 .exp-btn {

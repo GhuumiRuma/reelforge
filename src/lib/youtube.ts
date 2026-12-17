@@ -1,5 +1,5 @@
 /**
- * YouTube search and video details for the Android app, and for an app that hosts ReelForge and brings its
+ * YouTube search and video details for the Android app, and for an app that hosts Reelly? and brings its
  * own networking (see hostNetwork.ts). Browsers block these requests (CORS), so in a browser only
  * watching through YouTube's own player is available.
  *

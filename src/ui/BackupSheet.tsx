@@ -85,7 +85,7 @@ function describe(e: unknown): string {
   if (name === 'QuotaExceededError' || /quota|no space|not enough space|ENOSPC|disk full|storage full/i.test(msg)) {
     return 'There isn’t enough free space on this phone. Free some up and try again.';
   }
-  if (/reclaim|background|inactiv/i.test(msg)) return 'ReelForge went into the background. Keep it open and try again.';
+  if (/reclaim|background|inactiv/i.test(msg)) return 'Reelly? went into the background. Keep it open and try again.';
   return msg || 'Something went wrong.';
 }
 
@@ -298,7 +298,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
       try {
         const { nativeShare } = await import('../lib/native');
         const file = new File([saved.blob], saved.name, { type: BACKUP_MIME });
-        const result = await nativeShare(file, 'ReelForge backup', { signal, onProgress: (n) => show(saved.blob.size ? n / saved.blob.size : 1) });
+        const result = await nativeShare(file, 'Reelly? backup', { signal, onProgress: (n) => show(saved.blob.size ? n / saved.blob.size : 1) });
         if (result === 'shared') markDone();
         return { kind: 'saved', saved: { ...saved, shared: saved.shared || result === 'shared' } };
       } catch (e) {
@@ -381,7 +381,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           {view.progress === null ? '\u00a0' : `${Math.floor(view.progress * 100)}%`}
         </div>
         <Progress value={view.progress} label="Progress" />
-        <p className="note">Keep ReelForge open with the screen on until it’s done.</p>
+        <p className="note">Keep Reelly? open with the screen on until it’s done.</p>
         <button className="secondary-btn block" disabled={view.stopping} onClick={cancel}>
           Cancel
         </button>
@@ -564,7 +564,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         </button>
         {native && (
           <p className="note">
-            Updating ReelForge? Install the new version right over this one and everything stays. The app also keeps a package-owned recovery copy below
+            Updating Reelly? Install the new version right over this one and everything stays. The app also keeps a package-owned recovery copy below
             Documents/ReelForge/Library. Don’t uninstall first, and use a saved or shared backup to transfer data between Stable and Experimental.
           </p>
         )}

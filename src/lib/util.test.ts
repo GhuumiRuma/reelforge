@@ -37,7 +37,7 @@ describe('safeFileName', () => {
     expect(safeFileName('a/b\\c:d*e?"f"<g>|h')).toBe('a b c d e f g h');
     expect(safeFileName('...hidden')).toBe('hidden');
     expect(safeFileName('  \n ')).toBe('video');
-    expect(safeFileName('???', 'ReelForge')).toBe('ReelForge');
+    expect(safeFileName('???', 'Reelly')).toBe('Reelly');
   });
 
   it('caps the length without splitting an emoji', () => {

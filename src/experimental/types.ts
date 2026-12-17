@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import type { LibrarySettings } from '../lib/cloudLibrary';
 
-/** A feature ReelForge Experimental is trying, as its Experimental features sheet lists it. */
+/** A feature Reelly? Experimental is trying, as its Experimental features sheet lists it. */
 export interface ExperimentalFeature {
   id: string;
   name: string;
