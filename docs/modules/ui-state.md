@@ -321,7 +321,7 @@ report what happened and render what they are given.
   video instead, and Use your takes when some exist. A missing microphone only
   toasts, since a take may be silent. Unmounting calls `dispose`, which stops the
   recorder, the camera and mic tracks, the matte loop and the wake lock.
-- Effects live in trays: Looks, Green screen, Stickers, Text and Frames on the tab
+- Effects live in trays: Looks, MagicMirror, Green screen, Stickers, Text and Frames on the tab
   bar, Speed and Timer from the side rail. The trays read the effect registry
   through `useEffects`, so an effect added with `registerEffect` appears without a
   screen change. `Stage` is only the touch layer: it hit-tests the quads and
@@ -329,8 +329,9 @@ report what happened and render what they are given.
 - While recording or counting down the screen is `busy`. Speed, Timer and Delete
   last are disabled, but Flip, Flash, Mirror and every effect tray stay live, which
   is how the picture is edited while filming. `MAX_ITEMS` caps stickers and text.
-  The length of a take comes from `takeAllowance(speed, room, stopAfter)`, and a
-  recording that would leave less than `MIN_TAKE` of the limit toasts instead.
+  There is no total duration cap. `cleanPrefs` ignores the old `limit` field
+  but keeps the countdown and optional `stopAfter` timer. The readout adds up
+  playback time, and each segment of `TakeBar` tracks its share of that total.
 - Color picking (the pipette in `GreenTray`) hands the session `pictureOnly(state)`
   in place of the state, so the person taps the cloth in the camera's own picture
   rather than the keyed result. The side rail is hidden so the whole frame can be

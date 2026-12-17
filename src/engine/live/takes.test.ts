@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   COUNTDOWNS,
   DEFAULT_PREFS,
-  LIMITS,
   STOP_AFTERS,
   baseMime,
   cleanPrefs,
@@ -10,8 +9,6 @@ import {
   formatSpeed,
   outputSeconds,
   pickRecorderMime,
-  remainingBudget,
-  takeAllowance,
   takeFile,
   takeSpeeds,
   totalDuration,
@@ -19,10 +16,15 @@ import {
 
 describe('the remembered camera settings', () => {
   it('keeps values the screen offers', () => {
-    expect(cleanPrefs({ limit: 15, countdown: 10, stopAfter: 30 })).toEqual({ limit: 15, countdown: 10, stopAfter: 30 });
-    for (const limit of LIMITS) expect(cleanPrefs({ limit }).limit).toBe(limit);
     for (const countdown of COUNTDOWNS) expect(cleanPrefs({ countdown }).countdown).toBe(countdown);
     for (const stopAfter of STOP_AFTERS) expect(cleanPrefs({ stopAfter }).stopAfter).toBe(stopAfter);
+  });
+
+  it('drops old recording limits without losing a chosen countdown or take timer', () => {
+    for (const limit of [15, 60, 180]) {
+      expect(cleanPrefs({ limit, countdown: 10, stopAfter: 30 })).toEqual({ countdown: 10, stopAfter: 30 });
+      expect(cleanPrefs({ limit })).toEqual({ countdown: 0, stopAfter: 0 });
+    }
   });
 
   it('falls back to the defaults for anything that is not an object', () => {
@@ -30,9 +32,9 @@ describe('the remembered camera settings', () => {
   });
 
   it('replaces a value the screen does not offer without touching the others', () => {
-    expect(cleanPrefs({ limit: 15, countdown: 7, stopAfter: '10' })).toEqual({ limit: 15, countdown: DEFAULT_PREFS.countdown, stopAfter: DEFAULT_PREFS.stopAfter });
-    expect(cleanPrefs({ limit: 9999, countdown: 3 })).toEqual({ ...DEFAULT_PREFS, countdown: 3 });
-    expect(cleanPrefs({ limit: '60', countdown: NaN, stopAfter: null })).toEqual(DEFAULT_PREFS);
+    expect(cleanPrefs({ countdown: 7, stopAfter: 10 })).toEqual({ ...DEFAULT_PREFS, stopAfter: 10 });
+    expect(cleanPrefs({ countdown: 3, stopAfter: '10' })).toEqual({ ...DEFAULT_PREFS, countdown: 3 });
+    expect(cleanPrefs({ countdown: NaN, stopAfter: null })).toEqual(DEFAULT_PREFS);
   });
 });
 
@@ -54,13 +56,6 @@ describe('how long takes last in the finished video', () => {
     ).toBe(19);
   });
 
-  it('counts what is left under the limit, and never goes below zero', () => {
-    expect(remainingBudget([], 60)).toBe(60);
-    expect(remainingBudget([{ seconds: 20, speed: 1 }], 60)).toBe(40);
-    expect(remainingBudget([{ seconds: 10, speed: 0.5 }], 15)).toBe(0);
-    expect(remainingBudget([{ seconds: 30, speed: 0.5 }], 15)).toBe(0);
-  });
-
   it('lists the speeds in the order of the takes', () => {
     expect(takeSpeeds([{ speed: 1 }, { speed: 0.3 }, { speed: 3 }])).toEqual([1, 0.3, 3]);
     expect(takeSpeeds([])).toEqual([]);
@@ -70,34 +65,6 @@ describe('how long takes last in the finished video', () => {
     expect(formatSpeed(0.5)).toBe('0.5×');
     expect(formatSpeed(1)).toBe('1×');
     expect(formatSpeed(3)).toBe('3×');
-  });
-});
-
-describe('how long a take may run before it stops by itself', () => {
-  it('runs to the end of the limit when no stop time is set', () => {
-    expect(takeAllowance(1, 40, 0)).toBe(40);
-  });
-
-  it('stops at the stop time when that comes first', () => {
-    expect(takeAllowance(1, 40, 10)).toBe(10);
-  });
-
-  it('stops at the limit when that comes first', () => {
-    expect(takeAllowance(1, 4, 10)).toBe(4);
-  });
-
-  it('runs longer in real time for a fast take, because the video it makes is shorter', () => {
-    expect(takeAllowance(2, 10, 0)).toBe(20);
-    expect(takeAllowance(3, 40, 5)).toBe(15);
-  });
-
-  it('runs for less real time for a slow take', () => {
-    expect(takeAllowance(0.5, 10, 0)).toBe(5);
-  });
-
-  it('allows nothing once the limit is full', () => {
-    expect(takeAllowance(1, 0, 10)).toBe(0);
-    expect(takeAllowance(2, 0, 0)).toBe(0);
   });
 });
 

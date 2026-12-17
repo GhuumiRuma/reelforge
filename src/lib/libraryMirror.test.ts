@@ -132,7 +132,7 @@ vi.mock('./backupStore', () => ({
 vi.mock('./build', () => ({ BUILD_ID: 'test' }));
 
 import { createLibraryManifest, LIBRARY_CHANGED_EVENT, sha256Hex } from './librarySnapshot';
-import { startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
+import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
 import { NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from './native';
 
 describe('the chunked native recovery mirror', () => {
@@ -1044,14 +1044,16 @@ describe('the chunked native recovery mirror', () => {
       entered();
       await gate;
     };
-    let completed!: () => void;
-    const initialSyncCompleted = new Promise<void>((resolve) => {
-      completed = resolve;
-    });
-    target.addEventListener('reelforge:library-sync-progress', (event) => {
-      if ((event as CustomEvent<unknown>).detail === null) completed();
+    const waitForSyncCompletion = () => new Promise<void>((resolve) => {
+      const done = (event: Event) => {
+        if ((event as CustomEvent<unknown>).detail !== null) return;
+        target.removeEventListener(LIBRARY_SYNC_PROGRESS_EVENT, done);
+        resolve();
+      };
+      target.addEventListener(LIBRARY_SYNC_PROGRESS_EVENT, done);
     });
     try {
+      const initialSyncCompleted = waitForSyncCompletion();
       startNativeLibraryMirror();
       await vi.advanceTimersByTimeAsync(1199);
       expect(fake.directoryReads).toBe(0);
@@ -1062,34 +1064,31 @@ describe('the chunked native recovery mirror', () => {
       target.dispatchEvent(new Event(LIBRARY_CHANGED_EVENT));
       release();
       await initialSyncCompleted;
-      for (let index = 0; index < 10; index++) await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(1);
       const beforeQueuedRun = fake.recordLists;
-      const queuedSyncCompleted = new Promise<void>((resolve) => {
-        const done = (event: Event) => {
-          if ((event as CustomEvent<unknown>).detail !== null) return;
-          target.removeEventListener('reelforge:library-sync-progress', done);
-          resolve();
-        };
-        target.addEventListener('reelforge:library-sync-progress', done);
-      });
+      const queuedSyncCompleted = waitForSyncCompletion();
 
       await vi.advanceTimersByTimeAsync(1200);
       await queuedSyncCompleted;
-      for (let index = 0; index < 10; index++) await Promise.resolve();
       expect(fake.recordLists).toBeGreaterThan(beforeQueuedRun);
 
       const warnings: string[] = [];
-      target.addEventListener('reelforge:library-sync-error', (event) => warnings.push((event as CustomEvent<string>).detail));
+      target.addEventListener(LIBRARY_SYNC_ERROR_EVENT, (event) => warnings.push((event as CustomEvent<string>).detail));
       fake.permissionDenied.add(NATIVE_LIBRARY_HEADS);
+      const deniedHeadsSyncCompleted = waitForSyncCompletion();
       target.dispatchEvent(new Event('online'));
       await vi.advanceTimersByTimeAsync(1200);
+      await deniedHeadsSyncCompleted;
       expect(warnings).toEqual([expect.stringContaining('Documents access is denied')]);
 
       fake.permissionDenied.clear();
       fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
+      const deniedManifestSyncCompleted = waitForSyncCompletion();
       target.dispatchEvent(new Event('online'));
       await vi.advanceTimersByTimeAsync(1950);
+      // Web Crypto verifies the readable head outside the fake timer clock.
+      await deniedManifestSyncCompleted;
       expect(warnings).toEqual([
         expect.stringContaining('Documents access is denied'),
         expect.stringContaining('Documents access is denied'),

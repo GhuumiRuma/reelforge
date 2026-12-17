@@ -29,7 +29,7 @@ sharing mutable timing state.
 | [`live/state.ts`](../../src/engine/live/state.ts) | Everything switched on in the camera as plain data and a reducer, plus the drag/pinch pose math. |
 | [`live/effects.ts`](../../src/engine/live/effects.ts), [`live/builtins.ts`](../../src/engine/live/builtins.ts) | The effect registry (`registerEffect`) and the looks, backdrops, stickers and frames registered through it. |
 | [`live/painted.ts`](../../src/engine/live/painted.ts) | Keep one canvas per painted effect and repaint it only when it must. |
-| [`live/takes.ts`](../../src/engine/live/takes.ts) | Take arithmetic (speed, length limit, countdown), recorder format choice and take file naming. |
+| [`live/takes.ts`](../../src/engine/live/takes.ts) | Playback durations, countdown and timer preferences, recorder format choice and take file naming. |
 | [`live/errors.ts`](../../src/engine/live/errors.ts) | Classify why the camera cannot open into a problem the screen can show. |
 
 ## One frame: scene model to pixels
@@ -210,7 +210,10 @@ Per animation frame (capped near 30 fps):
    `live/state.ts` is the only thing that changes it, and it clamps every pose.
 2. `draw` gathers `LiveAssets`: the camera `<video>`, the cutout matte (Auto
    cutout only), the look's grade values, the backdrop, the frame overlay and a
-   per-item texture lookup.
+   per-item texture lookup. With MagicMirror on, `MakeupFrames` captures the
+   video once, detects faces on a downsized copy of that snapshot and paints
+   the same snapshot before mirroring or cropping. Camera, editor preview and
+   export share this renderer. Landmarks are never reused across frame versions.
 3. `buildLiveFrame` (`live/scene.ts`, pure) turns them into a `FrameSpec`. The
    camera defaults to **Full view** (`cameraSize`), keeping the whole feed visible
    with blurred fill behind any open edges. **Fill frame** deliberately crops it;
@@ -250,12 +253,12 @@ picture, so a recording does not go dark, and the microphone track keeps
 running. If the microphone cannot open, the camera alone still works and
 `hasAudio` is false.
 
-A take ends when the person stops it, when the `maxSeconds` it was started with
-runs out, when the page is hidden, when the GL context is lost, or when the
-camera track ends. The screen works `maxSeconds` out with `takeAllowance` from
-the length limit, what is left of it and the timer's "stop after", all counted
-in seconds of finished video, so a faster take is allowed to run longer in real
-time. The take is kept in every case; only one under `MIN_TAKE` (0.5 s) or with
+A take ends when the person stops it, when an optional timer expires, when the
+page is hidden, when the GL context is lost, or when the camera track ends.
+`startTake(speed, stopAfter)` schedules no timer by default. A positive
+`stopAfter` is in seconds of finished video, so the timer runs for
+`stopAfter * speed` real seconds, independently of previous takes.
+The take is kept in every case; only one under `MIN_TAKE` (0.5 s) or with
 no data is dropped, with a notice. `dispose` abandons a take still in progress.
 Speed is not recorded into the picture: filming always runs in real time, and
 the speed travels beside the file so the project can apply it.
@@ -420,10 +423,10 @@ state or a rejected promise.
 - [`live/builtins.ts`](../../src/engine/live/builtins.ts): `installBuiltins`
 - [`live/painted.ts`](../../src/engine/live/painted.ts): `PaintedCache` (`get`,
   `sweep`, `clear`)
-- [`live/takes.ts`](../../src/engine/live/takes.ts): `SPEEDS`, `LIMITS`,
+- [`live/takes.ts`](../../src/engine/live/takes.ts): `SPEEDS`,
   `MIN_TAKE`, `COUNTDOWNS`, `STOP_AFTERS`, `CameraPrefs`, `DEFAULT_PREFS`,
-  `cleanPrefs`, `Take`, `outputSeconds`, `totalDuration`, `remainingBudget`,
-  `takeSpeeds`, `takeAllowance`, `formatSpeed`, `pickRecorderMime`, `baseMime`,
+  `cleanPrefs`, `Take`, `outputSeconds`, `totalDuration`,
+  `takeSpeeds`, `formatSpeed`, `pickRecorderMime`, `baseMime`,
   `extensionFor`, `takeFile`
 - [`live/errors.ts`](../../src/engine/live/errors.ts): `LiveErrorCode`,
   `LiveProblem`, `LiveError`, `LiveEnvironment`, `unsupportedReason`,
