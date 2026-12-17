@@ -36,6 +36,7 @@ vi.mock('./native', () => ({
   NATIVE_LIBRARY_CHUNKS: 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks',
   nativeDirectory: async (path: string) => {
     fake.directoryReads++;
+    if (fake.permissionDenied.has(path)) throw new Error(`EACCES: Could not read ${path}`);
     const prefix = `${path}/`;
     return [...fake.texts.keys(), ...fake.binary.keys()]
       .filter((name) => name.startsWith(prefix) && !name.slice(prefix.length).includes('/'))
@@ -132,7 +133,7 @@ vi.mock('./build', () => ({ BUILD_ID: 'test' }));
 
 import { createLibraryManifest, LIBRARY_CHANGED_EVENT, sha256Hex } from './librarySnapshot';
 import { startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
-import { NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from './native';
+import { NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from './native';
 
 describe('the chunked native recovery mirror', () => {
   const values = new Map<string, string>();
@@ -279,6 +280,24 @@ describe('the chunked native recovery mirror', () => {
       restored: 0,
       mirrored: false,
       permissionRequired: true,
+      warning: expect.stringContaining('Documents access is denied'),
+    });
+    expect(fake.writes).toEqual([]);
+  });
+
+  it.each([
+    [`${NATIVE_LIBRARY_HEADS}/denied.json`, NATIVE_LIBRARY_MANIFEST],
+    [`${NATIVE_LIBRARY_LEGACY_HEADS}/denied.json`, NATIVE_LIBRARY_MANIFEST],
+    [NATIVE_LIBRARY_MANIFEST, NATIVE_LIBRARY_LEGACY_MANIFEST],
+  ])('prioritizes permission failure %s over damaged %s', async (denied, damaged) => {
+    fake.texts.set(damaged, '{not json');
+    fake.texts.set(denied, '{}');
+    fake.permissionDenied.add(denied);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      mirrored: false,
+      permissionRequired: true,
+      warning: expect.stringContaining('Documents access is denied'),
     });
     expect(fake.writes).toEqual([]);
   });
@@ -1048,7 +1067,24 @@ describe('the chunked native recovery mirror', () => {
 
       await vi.advanceTimersByTimeAsync(1200);
       await queuedSyncCompleted;
+      for (let index = 0; index < 10; index++) await Promise.resolve();
       expect(fake.recordLists).toBeGreaterThan(beforeQueuedRun);
+
+      const warnings: string[] = [];
+      target.addEventListener('reelforge:library-sync-error', (event) => warnings.push((event as CustomEvent<string>).detail));
+      fake.permissionDenied.add(NATIVE_LIBRARY_HEADS);
+      target.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(warnings).toEqual([expect.stringContaining('Documents access is denied')]);
+
+      fake.permissionDenied.clear();
+      fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
+      target.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(1950);
+      expect(warnings).toEqual([
+        expect.stringContaining('Documents access is denied'),
+        expect.stringContaining('Documents access is denied'),
+      ]);
     } finally {
       release();
       vi.useRealTimers();

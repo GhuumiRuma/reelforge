@@ -197,7 +197,7 @@ async function readManifestGroup(
       if (isAbortError(error)) throw error;
       // One unreadable or damaged head must not hide the others; they are merged by record version.
       console.warn(`Skipping an unreadable recovery manifest: ${path}`, error);
-      failure ??= error;
+      if (failure === null || isDocumentsPermissionError(error)) failure = error;
     }
     progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
   }
@@ -218,7 +218,7 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ rec
   return {
     ...legacy,
     complete: false,
-    failure: current.failure ?? legacy.failure,
+    failure: isDocumentsPermissionError(legacy.failure) ? legacy.failure : current.failure ?? legacy.failure,
   };
 }
 
@@ -704,7 +704,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   } catch (error) {
     if (isAbortError(error)) throw error;
     if (isDocumentsPermissionError(error)) {
-      return { restored: 0, mirrored: false, records: 0, permissionRequired: true };
+      return { restored: 0, mirrored: false, records: 0, permissionRequired: true, warning: friendlyError(error) };
     }
     throw error;
   }
@@ -762,6 +762,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
         mirrored: false,
         records,
         permissionRequired: true,
+        warning: friendlyError(recoveryRead?.failure),
       };
     }
     return {

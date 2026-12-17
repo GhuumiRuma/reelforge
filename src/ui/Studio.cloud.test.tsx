@@ -6,7 +6,7 @@ import { takeStudioSource } from '../lib/route';
 import { searchYouTube } from '../lib/youtube';
 import { Studio } from './Studio';
 
-const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[] }));
+const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[], native: false }));
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useState: (initial: unknown) => {
@@ -30,7 +30,7 @@ vi.mock('react', async (original) => ({
   },
 }));
 vi.mock('../lib/media', async (original) => ({ ...await original<typeof import('../lib/media')>(), probe: vi.fn() }));
-vi.mock('../lib/native', async (original) => ({ ...await original<typeof import('../lib/native')>(), anyFetch: vi.fn() }));
+vi.mock('../lib/native', async (original) => ({ ...await original<typeof import('../lib/native')>(), anyFetch: vi.fn(), isNative: () => harness.native }));
 vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
 vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: vi.fn() }));
 vi.mock('../lib/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
@@ -73,6 +73,7 @@ const cancel = () => find((node) => node.type === 'button' && Children.toArray(n
 beforeEach(() => {
   harness.slots = [];
   harness.effects = [];
+  harness.native = false;
   net.youtube = false;
   vi.clearAllMocks();
   vi.mocked(takeStudioSource).mockReset().mockReturnValue(null);
@@ -80,6 +81,17 @@ beforeEach(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { scrollTo: vi.fn() }));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([false, true])('offers the screen recording action on native: %s', (native) => {
+  harness.native = native;
+  const start = vi.fn();
+  window.addEventListener('reelforgeRecordScreen', start);
+  render();
+  const button = find((node) => node.props['aria-label'] === (native ? 'Screen recording help' : 'Record screen'));
+  expect(button.disabled).toBe(false);
+  button.onClick!();
+  expect(start).toHaveBeenCalledOnce();
+});
 
 it('only plays a YouTube link outside ReelForge Experimental, even on a device that could download', () => {
   net.youtube = true;

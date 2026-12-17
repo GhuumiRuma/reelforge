@@ -113,11 +113,13 @@ it('explains when screen capture is unavailable', () => {
 
 it('does not offer unavailable screen capture in the native app', () => {
   harness.native = true;
-  vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: vi.fn(async () => ({})) } });
+  const getDisplayMedia = vi.fn(async () => ({}));
+  vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia } });
   vi.stubGlobal('MediaRecorder', MockRecorder);
   render();
   window.dispatchEvent(new Event('reelforgeRecordScreen'));
-  expect(toast).toHaveBeenCalledWith(expect.stringContaining('not available'), 'error');
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('Use your device screen recorder and import the file'), 'error');
+  expect(getDisplayMedia).not.toHaveBeenCalled();
   expect(openStudioSource).not.toHaveBeenCalled();
 });
 
