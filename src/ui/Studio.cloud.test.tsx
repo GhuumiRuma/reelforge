@@ -5,7 +5,7 @@ import { probe } from '../lib/media';
 import { takeStudioSource } from '../lib/route';
 import { Studio } from './Studio';
 
-const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[] }));
+const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[], native: false }));
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useState: (initial: unknown) => {
@@ -29,6 +29,7 @@ vi.mock('react', async (original) => ({
   },
 }));
 vi.mock('../lib/media', async (original) => ({ ...await original<typeof import('../lib/media')>(), probe: vi.fn() }));
+vi.mock('../lib/native', async (original) => ({ ...await original<typeof import('../lib/native')>(), isNative: () => harness.native }));
 vi.mock('../lib/device', async (original) => ({ ...await original<typeof import('../lib/device')>(), pickFiles: vi.fn(async () => []) }));
 vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
 vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: vi.fn() }));
@@ -69,12 +70,24 @@ function find(predicate: (node: ReactElement<Props>) => boolean) {
 beforeEach(() => {
   harness.slots = [];
   harness.effects = [];
+  harness.native = false;
   vi.clearAllMocks();
   vi.mocked(takeStudioSource).mockReset().mockReturnValue(null);
   vi.stubGlobal('document', { activeElement: null });
   vi.stubGlobal('window', Object.assign(new EventTarget(), { scrollTo: vi.fn() }));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([false, true])('offers the screen recording action on native: %s', (native) => {
+  harness.native = native;
+  const start = vi.fn();
+  window.addEventListener('reelforgeRecordScreen', start);
+  render();
+  const button = find((node) => node.props['aria-label'] === (native ? 'Screen recording help' : 'Record screen'));
+  expect(button.disabled).toBe(false);
+  button.onClick!();
+  expect(start).toHaveBeenCalledOnce();
+});
 
 it('offers only screen-recording collection in public AssetAndy', () => {
   render();

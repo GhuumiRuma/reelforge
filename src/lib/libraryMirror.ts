@@ -132,7 +132,14 @@ async function retried<T>(work: () => Promise<T>, signal?: AbortSignal): Promise
 
 /** Keeps a message readable in a toast by shortening the long storage paths Android puts in errors. */
 const friendlyError = (error: unknown): string =>
-  errorText(error).replace(/(?:file:\/\/)?\/storage\/[^\s'",]+\/(Documents\/ReelForge\/[^\s'",]*)/g, '$1').replace(/Documents\/ReelForge\/Library\/[^\s'",]*\//g, 'Documents/ReelForge/…/');
+  isDocumentsPermissionError(error)
+    ? 'Documents access is denied. On Android 11 or later, files from a previous installation may be inaccessible. Restore an exported backup instead.'
+    : errorText(error).replace(/(?:file:\/\/)?\/storage\/[^\s'",]+\/(Documents\/ReelForge\/[^\s'",]*)/g, '$1').replace(/Documents\/ReelForge\/Library\/[^\s'",]*\//g, 'Documents/ReelForge/…/');
+
+function isDocumentsPermissionError(error: unknown): boolean {
+  const text = errorText(error);
+  return /\bEACCES\b|permission denied|not allowed to access|external storage/i.test(text);
+}
 const recordKey = (record: LocalLibraryRecord | LibrarySnapshotRecord) => libraryRecordKey(record.kind, record.id);
 const kindOrder: Record<LibrarySnapshotRecord['kind'], number> = { folder: 0, media: 1, clip: 2, project: 3 };
 
@@ -190,7 +197,7 @@ async function readManifestGroup(
       if (isAbortError(error)) throw error;
       // One unreadable or damaged head must not hide the others; they are merged by record version.
       console.warn(`Skipping an unreadable recovery manifest: ${path}`, error);
-      failure ??= error;
+      if (failure === null || isDocumentsPermissionError(error)) failure = error;
     }
     progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
   }
@@ -211,7 +218,7 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ rec
   return {
     ...legacy,
     complete: false,
-    failure: current.failure ?? legacy.failure,
+    failure: isDocumentsPermissionError(legacy.failure) ? legacy.failure : current.failure ?? legacy.failure,
   };
 }
 
@@ -691,7 +698,16 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if ((await nativeDocumentsPermission()) !== 'granted') {
     return { restored: 0, mirrored: false, records: 0, permissionRequired: true };
   }
-  const recoveryRead = await readRecoveryManifests(options);
+  let recoveryRead: Awaited<ReturnType<typeof readRecoveryManifests>>;
+  try {
+    recoveryRead = await readRecoveryManifests(options);
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    if (isDocumentsPermissionError(error)) {
+      return { restored: 0, mirrored: false, records: 0, permissionRequired: true, warning: friendlyError(error) };
+    }
+    throw error;
+  }
   if (recoveryRead?.complete !== false) {
     const interrupted = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
     await Promise.all(
@@ -734,12 +750,24 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if (skipped > 0) {
     // Publishing now would drop the unrestored records from the manifest and eventually delete their chunks.
     const records = (await listLocalLibraryRecords()).length;
+    if (incomplete && isDocumentsPermissionError(recoveryRead?.failure)) {
+      return { restored, mirrored: false, records, skipped, permissionRequired: true, warning: friendlyError(recoveryRead?.failure) };
+    }
     return { restored, mirrored: false, records, skipped, warning: friendlyError(firstSkip) };
   }
 
   if (incomplete) {
     // A readable subset can be restored, but publishing it could erase records hidden by unreadable heads.
     const records = (await listLocalLibraryRecords()).length;
+    if (isDocumentsPermissionError(recoveryRead?.failure)) {
+      return {
+        restored,
+        mirrored: false,
+        records,
+        permissionRequired: true,
+        warning: friendlyError(recoveryRead?.failure),
+      };
+    }
     return {
       restored,
       mirrored: false,
