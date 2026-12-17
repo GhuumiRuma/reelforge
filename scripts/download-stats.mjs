@@ -1,4 +1,4 @@
-// Counts how many times the ReelForge Android app has been downloaded from GitHub and reports it.
+// Counts how many times the Reelly? Android app has been downloaded from GitHub and reports it.
 //
 //   node scripts/download-stats.mjs report          total, daily numbers and the last finished week
 //   node scripts/download-stats.mjs snapshot ...    what the "Download stats" workflow runs every day
@@ -345,7 +345,7 @@ export function dashboard(ledger, repo, nowMs) {
   const history = weekHistory(series, nowMs, 12);
   const dropped = ledger.adjustments[ledger.adjustments.length - 1];
   return [
-    '# ReelForge download stats',
+    '# Reelly? download stats',
     '',
     `**${plural(latest.total, 'download')}** of the Android app so far.`,
     '',
@@ -392,7 +392,7 @@ export function terminalReport(ledger, repo, nowMs, days = 14) {
   const max = Math.max(0, ...recent.map((d) => d.n ?? 0));
   const week = weekSummary(series, lastFullWeek(nowMs));
   const lines = [
-    `ReelForge Android app downloads (${repo})`,
+    `Reelly? Android app downloads (${repo})`,
     `Counting since ${dayNameYear(first)} at ${clock(first)}. Days are UTC.`,
     '',
     stat('Total', series[series.length - 1].total),
@@ -590,7 +590,7 @@ async function report(args) {
   if (!live.found) throw new Error(`${repo} has no published APK release to count.`);
   const saved = args.ledger ? parseLedger(readFileSync(args.ledger, 'utf8')) : await fetchLedger(repo);
   if (!saved) {
-    console.log(`ReelForge Android app downloads (${repo})\n\n  Total  ${live.total}\n`);
+    console.log(`Reelly? Android app downloads (${repo})\n\n  Total  ${live.total}\n`);
     console.log(
       `There is no daily history yet. The "Download stats" workflow starts it (it has to be on the main branch first), and it saves the history on the ${LEDGER_BRANCH} branch.`,
     );

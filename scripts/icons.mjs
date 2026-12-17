@@ -2,7 +2,7 @@
  * Deterministically generates all PWA and Android launcher icon assets.
  *
  * The script implements only the subset of vector rendering and PNG encoding
- * required by the ReelForge mark, so icon updates need no native design tooling.
+ * required by the Reelly? mark, so icon updates need no native design tooling.
  * Run `node scripts/icons.mjs`; committed binary assets are then derived from the
  * same geometry, gradients and safe-zone settings.
  */

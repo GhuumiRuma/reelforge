@@ -50,7 +50,7 @@ describe('file kinds', () => {
 });
 
 describe('names and paths', () => {
-  it('shows an upload under the name it had before ReelForge stamped it', () => {
+  it('shows an upload under the name it had before Reelly? stamped it', () => {
     expect(displayName('20260803140908-k3j9x2-my clip.mp4')).toBe('my clip.mp4');
     expect(displayName('20260803140908-k3j9x2-20260101000000-abc123-x.mp4')).toBe('20260101000000-abc123-x.mp4');
     expect(displayName('2026080314090-k3j9x2-short.mp4')).toBe('2026080314090-k3j9x2-short.mp4');

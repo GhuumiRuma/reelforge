@@ -84,7 +84,7 @@ export function pickFiles(accept: string, multiple = true): Promise<File[]> {
  * Shares a file through the Android/native or Web Share sheet when supported.
  *
  * It reports user cancellation separately from unsupported browsers. Native or web-share failures
- * other than cancellation reject to the caller; no file content is sent to a ReelForge service.
+ * other than cancellation reject to the caller; no file content is sent to a Reelly? service.
  */
 export async function shareFile(file: File, title: string): Promise<'shared' | 'cancelled' | 'unsupported'> {
   if (isNativeApp()) return (await import('./native')).nativeShare(file, title);

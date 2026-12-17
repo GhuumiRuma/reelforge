@@ -33,7 +33,7 @@ import { MagicMirrorSheet } from './MagicMirror';
 const INSTALL_HINT_KEY = 'rf-install-hint';
 const TAB_KEY = 'rf-home-tab';
 
-// Only ReelForge Experimental has one (see src/experimental).
+// Only Reelly? Experimental has one (see src/experimental).
 const { HomeButton: ExperimentalButton } = experimental;
 
 type Tab = 'projects' | 'clips' | 'sounds' | 'images' | 'gifs';
@@ -148,7 +148,7 @@ export function Home() {
         setRestores((n) => n + 1);
       })
       .catch((error) => {
-        console.error('Could not synchronize the ReelForge recovery library', error);
+        console.error('Could not synchronize the Reelly? recovery library', error);
         if (live) toast('Could not open the recovery copy in Documents/ReelForge.', 'error');
       })
       .finally(() => live && setRecovery(null));
@@ -184,7 +184,7 @@ export function Home() {
         setRestores((n) => n + 1);
       }
     } catch (error) {
-      console.error('Could not enable the ReelForge recovery library', error);
+      console.error('Could not enable the Reelly? recovery library', error);
       toast('Could not open the recovery copy in Documents/ReelForge.', 'error');
     } finally {
       setRecovery(null);
@@ -241,7 +241,7 @@ export function Home() {
       <header className="home-head">
         <h1 className="brand">
           <Clapperboard size={26} aria-hidden />
-          ReelForge
+          Reelly?
         </h1>
         <div className="head-actions">
           {ExperimentalButton && <ExperimentalButton />}
@@ -279,7 +279,7 @@ export function Home() {
             ) : (
               <>
                 <b>Allow Documents to protect your library</b>
-                <p>ReelForge needs Documents access to keep the recovery copy in Documents/ReelForge. It will only ask when you choose Allow.</p>
+                <p>Reelly? needs Documents access to keep the recovery copy in Documents/ReelForge. It will only ask when you choose Allow.</p>
                 <button className="secondary-btn" disabled={allowingRecovery} onClick={() => void allowRecovery()}>
                   {allowingRecovery ? 'Opening permission…' : 'Allow recovery copy'}
                 </button>
@@ -303,7 +303,7 @@ export function Home() {
           <TriangleAlert size={20} aria-hidden />
           <div className="body">
             <b>This browser can't save videos yet</b>
-            <p>You can still edit, but to save the finished video update your phone's software, or open ReelForge in Chrome (Android) or Safari (iPhone).</p>
+            <p>You can still edit, but to save the finished video update your phone's software, or open Reelly? in Chrome (Android) or Safari (iPhone).</p>
           </div>
         </div>
       )}
@@ -433,7 +433,7 @@ function UpdateNotice() {
       <RefreshCw size={20} aria-hidden />
       <div className="body">
         <b>Update ready</b>
-        <p>A new version of ReelForge has been downloaded.</p>
+        <p>A new version of Reelly? has been downloaded.</p>
         <button className="secondary-btn" onClick={() => void updateSW(true)}>
           Restart to update
         </button>
@@ -448,7 +448,7 @@ function BackupReminder({ onOpen, onDismiss }: { onOpen: () => void; onDismiss: 
     <div className="notice" role="status">
       <ShieldCheck size={20} aria-hidden />
       <div className="body">
-        <b>ReelForge was updated</b>
+        <b>Reelly? was updated</b>
         <p>Your projects are all still here. A backup keeps them safe if you ever uninstall the app or switch phones.</p>
         <button className="secondary-btn" onClick={onOpen}>
           Back up now
@@ -493,7 +493,7 @@ function InstallNotice() {
       .then(() => ev.userChoice)
       .then((c) => {
         useApp.setState({ installEvent: null });
-        if (c.outcome === 'accepted') toast('ReelForge is being added to your home screen', 'success');
+        if (c.outcome === 'accepted') toast('Reelly? is being added to your home screen', 'success');
       })
       .catch(() => useApp.setState({ installEvent: null }));
   };
@@ -502,7 +502,7 @@ function InstallNotice() {
     <div className="notice" role="note">
       <Smartphone size={20} aria-hidden />
       <div className="body">
-        <b>Put ReelForge on your home screen</b>
+        <b>Put Reelly? on your home screen</b>
         {installEvent ? (
           <>
             <p>It opens full screen like a regular app and works offline.</p>

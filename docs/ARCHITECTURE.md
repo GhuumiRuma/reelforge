@@ -1,8 +1,8 @@
-# ReelForge architecture
+# Reelly? architecture
 
 ## Purpose and boundaries
 
-ReelForge is a local-first React video editor packaged in two delivery modes:
+Reelly? is a local-first React video editor packaged in two delivery modes:
 
 - a PWA on GitHub Pages; and
 - the same web application in an Android WebView through Capacitor.
@@ -209,7 +209,7 @@ terminal errors back to task/toast state.
 Import and Studio both produce ordinary media assets; the remainder of the editor
 does not depend on where footage came from. The flow is:
 
-1. accept a device file, direct URL, YouTube result (or, in ReelForge Experimental, a social-platform download);
+1. accept a device file, direct URL, YouTube result (or, in Reelly? Experimental, a social-platform download);
 2. inspect container/track metadata and codec capability;
 3. persist the original blob and a `MediaAsset` record;
 4. construct a timed item referencing the asset, or save a clip range to the

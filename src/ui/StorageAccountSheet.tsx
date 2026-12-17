@@ -73,7 +73,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
       if (!isLibrarySettingsTrusted(settings)) {
         const accepted = await confirmDialog({
           title: 'Trust this library server?',
-          message: `Microsoft will give ReelForge an access token for this exact connection:\n\n${settings.serviceAddress}\nDirectory: ${settings.tenantId}\nApplication: ${settings.clientId}\n\nThat server receives the token on every library request. Continue only if these details came directly from your StreamStudio setup page.`,
+          message: `Microsoft will give Reelly? an access token for this exact connection:\n\n${settings.serviceAddress}\nDirectory: ${settings.tenantId}\nApplication: ${settings.clientId}\n\nThat server receives the token on every library request. Continue only if these details came directly from your StreamStudio setup page.`,
           confirm: 'Trust and sign in',
         });
         if (!accepted) return;
@@ -114,7 +114,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
 
   return (
     <Sheet title={connection ? 'Cloud library' : 'Connect cloud library'} onClose={onClose} tall closeIcon="x"
-      busy={busy ? `${busy} Keep ReelForge open, or tap Cancel.` : null}>
+      busy={busy ? `${busy} Keep Reelly? open, or tap Cancel.` : null}>
       <div className="storage-provider">
         <span className="settings-storage-icon" aria-hidden><CloudUpload size={24} /></span>
         <span><b>StreamStudio cloud library</b><small>The same files in both apps. Nothing uploads automatically.</small></span>
@@ -124,10 +124,10 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
           <div><b>Connected with Microsoft</b><p>{new URL(connection.serviceAddress).host}</p>
             <small>{connection.remembered ? 'Stays signed in on this phone' : 'This app session'}</small></div>
         </div>
-        <p className="note">Browse Reels, recordings, clips, audio and images. Existing ReelForge uploads stay where they are. Uploads and exports you choose to send are saved as Reels. To use direct Azure for backups, disconnect this library first.</p>
+        <p className="note">Browse Reels, recordings, clips, audio and images. Existing Reelly? uploads stay where they are. Uploads and exports you choose to send are saved as Reels. To use direct Azure for backups, disconnect this library first.</p>
         {onBrowse && <button className="primary-btn block" disabled={!!busy} onClick={onBrowse}><FolderOpen size={20} aria-hidden />Browse cloud files</button>}
         <button className="secondary-btn block" disabled={!!busy} onClick={upload}><CloudUpload size={20} aria-hidden />Upload videos to Reels</button>
-        <p className="note">MP4 videos only, matching the StreamStudio library format. Export other formats as MP4 in ReelForge first.</p>
+        <p className="note">MP4 videos only, matching the StreamStudio library format. Export other formats as MP4 in Reelly? first.</p>
         {results.length > 0 && <div className="upload-results" role="status"><b>Saved in Reels</b>{results.map((name, i) => <p key={`${i}-${name}`}>{name}</p>)}</div>}
         <button className="text-btn danger" disabled={!!busy} onClick={() => void run('Disconnecting...', async () => {
           await disconnectLibrary();
@@ -135,7 +135,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
         })}><Unplug size={18} aria-hidden />Disconnect library</button>
       </> : <form className="storage-connect" onSubmit={connect}>
         <p className="note">{quick
-          ? "Paste or scan the setup code from Stream Studio's Cloud library page (Use this library in ReelForge), or enter the library address. Then sign in with the same Microsoft owner account."
+          ? "Paste or scan the setup code from Stream Studio's Cloud library page (Use this library in Reelly?), or enter the library address. Then sign in with the same Microsoft owner account."
           : "Paste the setup code from StreamStudio's cloud library setup, then sign in with the same Microsoft owner account."}</p>
         {saved && !different ? <div className="storage-reconnect">
           <b>{new URL(saved.serviceAddress).host}</b>

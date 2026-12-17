@@ -571,7 +571,7 @@ export async function exportVideo(
     const buffer = output.target.buffer;
     if (!buffer) throw new Error('Export produced no data');
     onProgress?.({ phase: 'finalize', progress: 1, eta: 0 });
-    const safe = safeFileName(p.name, 'ReelForge');
+    const safe = safeFileName(p.name, 'Reelly');
     return {
       blob: new Blob([buffer], { type: 'video/mp4' }),
       width: W,

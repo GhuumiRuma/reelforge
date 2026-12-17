@@ -152,7 +152,7 @@ export function Studio() {
   const refusedDownloadIds = useRef(new Set<string>());
   const finishingDownloadIds = useRef(new Set<string>());
   const native = canUseYouTubeApi();
-  // Only ReelForge Experimental can download from YouTube; every other build plays the link and marks times.
+  // Only Reelly? Experimental can download from YouTube; every other build plays the link and marks times.
   const ytDownload = native ? experimental.YouTubeDownload : null;
   const socialDownload = experimental.SocialDownload;
 
@@ -340,7 +340,7 @@ export function Studio() {
       return;
     }
     setBusy({ label: job.label, progress: job.progress, ctl, nativeJobId: job.id });
-    toast('Downloading in the background. You can leave ReelForge.');
+    toast('Downloading in the background. You can leave Reelly?.');
   };
 
   /** Opens, joins, and consumes a completed system download while retaining it after recoverable errors. */
@@ -1146,7 +1146,7 @@ export function Studio() {
                   />
                   {backgroundRemoval.mode !== 'off' && (
                     <p className="note">
-                      This choice is saved with the clip and applied when you add it to a ReelForge project. The downloaded source file stays untouched.
+                      This choice is saved with the clip and applied when you add it to a Reelly? project. The downloaded source file stays untouched.
                     </p>
                   )}
                 </>
@@ -1185,10 +1185,10 @@ export function Studio() {
                 {ytDownload
                   ? foregroundDownload
                     ? 'Keep AssetAndy open while downloading. If a section is unavailable, the whole video may be downloaded instead. Only download videos you own or have permission to use.'
-                    : 'The download continues if you leave ReelForge or lock the screen. When it is ready, open AssetAndy to make your clip. Only download videos you own or have permission to use.'
+                    : 'The download continues if you leave Reelly? or lock the screen. When it is ready, open AssetAndy to make your clip. Only download videos you own or have permission to use.'
                   : native
-                    ? 'This version of ReelForge doesn’t download from YouTube. You can still watch it and mark the times, or open a file from your device.'
-                    : 'Downloading from YouTube works only in ReelForge Experimental on Android. Here you can still watch and mark the times.'}
+                    ? 'This version of Reelly? doesn’t download from YouTube. You can still watch it and mark the times, or open a file from your device.'
+                    : 'Downloading from YouTube works only in Reelly? Experimental on Android. Here you can still watch and mark the times.'}
               </p>
             </>
           ) : (

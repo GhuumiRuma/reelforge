@@ -584,7 +584,7 @@ describe('restoring a backup', () => {
 
 describe('opening a file that is not a usable backup', () => {
   it('rejects other files', async () => {
-    expect(await problemOf(new Blob(['this is just a text file, not a ReelForge backup at all']))).toBe('not-backup');
+    expect(await problemOf(new Blob(['this is just a text file, not a Reelly? backup at all']))).toBe('not-backup');
     expect(await problemOf(new Blob([]))).toBe('not-backup');
     expect(await problemOf(blobOf(4096, 0, 'video/mp4'))).toBe('not-backup');
   });

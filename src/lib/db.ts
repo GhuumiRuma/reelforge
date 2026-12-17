@@ -1,5 +1,5 @@
 /**
- * IndexedDB persistence facade for ReelForge's projects, source media, derived media caches, and
+ * IndexedDB persistence facade for Reelly?'s projects, source media, derived media caches, and
  * clip library.
  *
  * Records stay local to the browser/app origin. Public helpers serialize complete projects and

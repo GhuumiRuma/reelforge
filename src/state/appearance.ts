@@ -58,7 +58,7 @@ export const STYLES: Record<StyleId, StyleDef> = {
   standard: {
     id: 'standard',
     name: 'Standard',
-    blurb: 'The ReelForge look.',
+    blurb: 'The Reelly? look.',
     minContrast: 4.5,
     dark: {
       stage: '#0b0b0f',

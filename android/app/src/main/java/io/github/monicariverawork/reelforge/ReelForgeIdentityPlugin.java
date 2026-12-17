@@ -202,7 +202,7 @@ public final class ReelForgeIdentityPlugin extends Plugin {
         }));
     }
 
-    /** Keeps the current sign-in on the phone, encrypted, so it survives ReelForge closing. */
+    /** Keeps the current sign-in on the phone, encrypted, so it survives Reelly? closing. */
     @PluginMethod
     public void keep(PluginCall call) {
         onMainThread(() -> {

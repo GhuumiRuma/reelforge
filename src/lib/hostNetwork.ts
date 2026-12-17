@@ -1,5 +1,5 @@
 /**
- * Lets an app that hosts ReelForge, such as Stream Studio's editor window, do the networking a web page
+ * Lets an app that hosts Reelly?, such as Stream Studio's editor window, do the networking a web page
  * can't: requests that skip browser CORS rules and carry headers like User-Agent and Referer, which
  * YouTube, TikTok and Instagram check. The Android app gets the same from Capacitor (see native.ts).
  *

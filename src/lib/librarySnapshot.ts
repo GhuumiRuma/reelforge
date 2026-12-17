@@ -176,7 +176,7 @@ export async function parseLibraryManifest(text: string): Promise<LibrarySnapsho
     !Array.isArray(raw.records) ||
     !object(raw.settings)
   ) {
-    throw new Error('The recovery manifest is not compatible with this ReelForge version.');
+    throw new Error('The recovery manifest is not compatible with this Reelly? version.');
   }
   const records = raw.records.filter(validRecord);
   if (records.length !== raw.records.length) throw new Error('The recovery manifest contains an invalid record.');

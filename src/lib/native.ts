@@ -1,5 +1,5 @@
 /**
- * Glue for the Android app (Capacitor), and for an app that hosts ReelForge and brings its own
+ * Glue for the Android app (Capacitor), and for an app that hosts Reelly? and brings its own
  * networking (see hostNetwork.ts). In a browser every function here falls back to the web behavior,
  * so the same build runs everywhere.
  */
@@ -148,7 +148,7 @@ export async function nativeFetchLimited(input: RequestInfo | URL, init: Request
 }
 
 /**
- * fetch() through the app that hosts ReelForge. The body is read as it arrives, so a large download
+ * fetch() through the app that hosts Reelly?. The body is read as it arrives, so a large download
  * isn't held in one piece on the way.
  */
 async function hostFetch(host: HostNetwork, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -187,7 +187,7 @@ function toResponse(res: HostResponse, url: string, method: string): Response {
 /**
  * Uploads a bounded binary body through Capacitor's native HTTP bridge. `dataType: file`
  * tells Android to decode base64 bytes instead of UTF-8 text, which is required for
- * ReelForge backups and source-media files.
+ * Reelly? backups and source-media files.
  */
 export async function nativePut(input: RequestInfo | URL, blob: Blob, init: RequestInit = {}): Promise<Response> {
   throwIfAborted(init.signal, 'Aborted');
@@ -247,7 +247,7 @@ export interface NativeNet {
 }
 
 /**
- * Networking in the Android app, or through the app that hosts ReelForge, that isn't limited by browser
+ * Networking in the Android app, or through the app that hosts Reelly?, that isn't limited by browser
  * CORS. Both keep cookies between requests on their own, as a browser would (Android through the cookie
  * manager Capacitor installs).
  */
@@ -256,7 +256,7 @@ export const nativeNet: NativeNet = {
    * Reads a page/API response as text through Android networking.
    *
    * Redirected URLs and normalized headers are retained. Cookies stay in Capacitor's cookie jar;
-   * the caller passes no credentials or token through ReelForge servers.
+   * the caller passes no credentials or token through Reelly? servers.
    */
   async text(url, init = {}) {
     const host = hostNetwork();

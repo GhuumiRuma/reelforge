@@ -75,7 +75,7 @@ function formatEta(s: number | null): string {
 /** Rewrites background/memory failures into recoverable user guidance. */
 function friendlyError(e: unknown): string {
   const msg = errorMessage(e);
-  if (/reclaim|background|inactiv/i.test(msg)) return 'Saving stopped because ReelForge went into the background. Keep it open and try again.';
+  if (/reclaim|background|inactiv/i.test(msg)) return 'Saving stopped because Reelly? went into the background. Keep it open and try again.';
   if (/memory|allocation|quota/i.test(msg)) return 'Your phone ran out of memory. Try a lower resolution or a shorter video.';
   return msg || 'Something went wrong while saving.';
 }
@@ -227,7 +227,7 @@ export function ExportSheet({ onClose, autoStart }: { onClose: () => void; autoS
           </div>
           <Progress value={e.phase === 'prepare' || e.phase === 'cutout' ? null : e.progress} label="Saving progress" />
           <p className="note tnum">{e.phase === 'render' ? formatEta(e.eta) : '\u00a0'}</p>
-          <p className="note">Keep ReelForge open with the screen on until it’s done.</p>
+          <p className="note">Keep Reelly? open with the screen on until it’s done.</p>
           <button className="secondary-btn block" onClick={cancel}>
             Cancel
           </button>

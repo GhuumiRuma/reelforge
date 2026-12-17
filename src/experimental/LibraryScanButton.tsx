@@ -59,7 +59,7 @@ export function LibraryScanButton({ disabled, onScan }: Props) {
               scanned.current(rawValue.trim());
               return;
             }
-            setMessage("That QR code isn't a Stream Studio setup code. Scan the one under Use this library in ReelForge.");
+            setMessage("That QR code isn't a Stream Studio setup code. Scan the one under Use this library in Reelly?.");
           }
         } catch { /* The detector can fail on a frame; try the next one. */ }
       }

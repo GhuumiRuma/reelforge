@@ -114,7 +114,7 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
     setProtecting(false);
     toast(
       info.persisted
-        ? 'This browser will keep ReelForge data when space is low'
+        ? 'This browser will keep Reelly? data when space is low'
         : 'The browser did not allow persistent storage. Keep a backup instead.',
       info.persisted ? 'success' : 'info',
     );

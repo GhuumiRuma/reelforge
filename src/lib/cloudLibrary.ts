@@ -339,7 +339,7 @@ export async function uploadLibraryReel(connection: LibraryConnection, blob: Blo
   const mimeType = mimeFor(name, blob.type);
   if (!mimeType.startsWith('video/')) throw new CloudStorageError('Reels accepts videos only. Choose a video file; backups still use a direct Azure connection.');
   if (mimeType !== 'video/mp4' || !/\.mp4$/i.test(name)) {
-    throw new CloudStorageError('The shared library accepts MP4 video. Export this video as MP4 in ReelForge first, then upload it to Reels.');
+    throw new CloudStorageError('The shared library accepts MP4 video. Export this video as MP4 in Reelly? first, then upload it to Reels.');
   }
   if (!name.trim() || name.length > 200 || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
     throw new CloudStorageError('Rename this video using 200 characters or fewer and no control characters, then upload it again.');

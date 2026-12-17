@@ -51,7 +51,7 @@ export function ReelUploadButton({ file, onBusy }: { file: File; onBusy: (busy: 
       <CloudUpload size={20} aria-hidden />{saved ? 'Saved in Reels' : 'Upload to Reels'}
     </button>
     <p className="note">Destination: {new URL(connection.serviceAddress).host} / Reels. Uploads only when you tap.</p>
-    {busy && <div role="status"><p className="note">{progress === null ? 'Checking video before upload...' : 'Uploading to Reels. Keep ReelForge open.'}</p>
+    {busy && <div role="status"><p className="note">{progress === null ? 'Checking video before upload...' : 'Uploading to Reels. Keep Reelly? open.'}</p>
       <Progress value={progress} label="Reels upload progress" />
       <button className="secondary-btn block" onClick={() => controller.current?.abort()}>Cancel upload</button>
     </div>}

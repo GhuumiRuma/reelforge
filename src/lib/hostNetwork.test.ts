@@ -32,7 +32,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('networking through the app that hosts ReelForge', () => {
+describe('networking through the app that hosts Reelly?', () => {
   it('hands the host the method, headers and text body as plain data, including headers a WebView Request drops', async () => {
     // A WebView (Chromium) quietly removes these from a Request; Node keeps them, so remove them here too.
     class WebViewRequest extends Request {

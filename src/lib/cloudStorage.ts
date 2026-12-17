@@ -41,7 +41,7 @@ export interface AzureMicrosoftConnection extends Omit<AzureSasConnection, 'auth
   auth: 'microsoft';
   tenantId: string;
   clientId: string;
-  /** whether Android keeps this sign-in, encrypted, after ReelForge closes */
+  /** whether Android keeps this sign-in, encrypted, after Reelly? closes */
   remembered: boolean;
 }
 
@@ -191,14 +191,14 @@ function checkMicrosoftSettings(settings: MicrosoftStorageSettings): MicrosoftSt
   const clientId = settings.clientId.trim();
   if (!GUID.test(clientId)) throw new CloudStorageError('Enter the Application (client) ID from your Azure app registration.');
   if (tenantId && !GUID.test(tenantId)) {
-    throw new CloudStorageError('The Directory (tenant) ID looks like 00000000-0000-0000-0000-000000000000. Leave it empty and ReelForge finds it.');
+    throw new CloudStorageError('The Directory (tenant) ID looks like 00000000-0000-0000-0000-000000000000. Leave it empty and Reelly? finds it.');
   }
   return { tenantId, clientId, containerUrl: url.toString(), account, container };
 }
 
 export function parseMicrosoftStorage(settings: MicrosoftStorageSettings): AzureMicrosoftConnection {
   const { tenantId, clientId, containerUrl, account, container } = checkMicrosoftSettings(settings);
-  if (!tenantId) throw new CloudStorageError('Enter the Directory (tenant) ID, or leave it empty so ReelForge finds it when you connect.');
+  if (!tenantId) throw new CloudStorageError('Enter the Directory (tenant) ID, or leave it empty so Reelly? finds it when you connect.');
   return {
     provider: 'azure-blob', auth: 'microsoft', containerUrl,
     account, container, tenantId, clientId, connectedAt: Date.now(), remembered: false,
@@ -207,7 +207,7 @@ export function parseMicrosoftStorage(settings: MicrosoftStorageSettings): Azure
 
 /** Microsoft details saved for a one-tap sign-in, with whether the person chose to stay signed in. */
 export interface RememberedMicrosoftSettings extends MicrosoftStorageSettings {
-  /** False for details saved before ReelForge could keep a sign-in: that choice promised no tokens on disk. */
+  /** False for details saved before Reelly? could keep a sign-in: that choice promised no tokens on disk. */
   staySignedIn: boolean;
 }
 
@@ -258,7 +258,7 @@ export async function discoverStorageTenant(containerUrl: string, signal?: Abort
 export interface MicrosoftConnectOptions {
   /** Saves the details, never a credential, so signing in again is one tap. */
   rememberDetails: boolean;
-  /** Asks Android to keep the sign-in, encrypted, so ReelForge reconnects by itself after it closes. */
+  /** Asks Android to keep the sign-in, encrypted, so Reelly? reconnects by itself after it closes. */
   staySignedIn: boolean;
 }
 
@@ -270,7 +270,7 @@ export async function connectMicrosoftStorage(
   const tenantId = checked.tenantId || await discoverStorageTenant(checked.containerUrl, signal);
   throwIfAborted(signal);
   if (!tenantId) {
-    throw new CloudStorageError('ReelForge couldn\u2019t find which Microsoft directory signs in to this storage account. Check the container URL, or enter the Directory (tenant) ID under Advanced.');
+    throw new CloudStorageError('Reelly? couldn\u2019t find which Microsoft directory signs in to this storage account. Check the container URL, or enter the Directory (tenant) ID under Advanced.');
   }
   const connection = parseMicrosoftStorage({ ...checked, tenantId });
   epoch++;
@@ -458,7 +458,7 @@ function explainAzureCode(reason: string, connection: ConnectionKind): CloudStor
     case 'InvalidAuthenticationInfo':
       return sas
         ? null
-        : new CloudStorageError('Azure didn\u2019t accept this Microsoft sign-in for the storage account. Disconnect, leave the Directory (tenant) ID empty so ReelForge finds it, and sign in again.', { code: 'denied' });
+        : new CloudStorageError('Azure didn\u2019t accept this Microsoft sign-in for the storage account. Disconnect, leave the Directory (tenant) ID empty so Reelly? finds it, and sign in again.', { code: 'denied' });
     default:
       return null;
   }
@@ -491,7 +491,7 @@ async function request(url: URL, init: RequestInit = {}): Promise<Response> {
     // Android names the Java exception; a host it can't look up is usually a mistyped account name.
     if ((e as { code?: unknown } | null)?.code === 'UnknownHostException') {
       throw new CloudStorageError(
-        `ReelForge couldn\u2019t find ${url.hostname}. Check the storage account name in the URL, and that this phone is online.`,
+        `Reelly? couldn\u2019t find ${url.hostname}. Check the storage account name in the URL, and that this phone is online.`,
         { cause: e, code: 'network' },
       );
     }
@@ -553,7 +553,7 @@ function cleanFileName(name: string): string {
   return Array.from(clean || 'file').slice(0, 180).join('');
 }
 
-/** Creates a collision-resistant, human-readable object name under the fixed ReelForge prefix. */
+/** Creates a collision-resistant, human-readable object name under the fixed Reelly? prefix. */
 export function cloudBlobName(name: string, now = new Date(), folder = 'uploads'): string {
   const day = now.toISOString().slice(0, 10);
   const stamp = now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
@@ -592,7 +592,7 @@ async function putBlock(connection: AzureBlobConnection, url: URL, chunk: Blob, 
   } catch (e) {
     if (isAbortError(e) || e instanceof CloudStorageError) throw e;
     // Reading the picked file failed (it was moved, or access to it ended); sending it again can't help.
-    if (e instanceof DOMException) throw new CloudStorageError('ReelForge could not read this file any more. Choose it again and retry.', { cause: e });
+    if (e instanceof DOMException) throw new CloudStorageError('Reelly? could not read this file any more. Choose it again and retry.', { cause: e });
     throw new CloudStorageError(DROPPED, { cause: e, code: 'network' });
   }
   throwIfAborted(signal);
@@ -619,7 +619,7 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Resolves once ReelForge is on screen and online. Android suspends an app whose screen is off, and a
+ * Resolves once Reelly? is on screen and online. Android suspends an app whose screen is off, and a
  * request sent while it is away or offline would only fail again, so a retry waits for both.
  */
 function whenReachable(signal?: AbortSignal): Promise<void> {

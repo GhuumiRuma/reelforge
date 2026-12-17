@@ -147,7 +147,7 @@ describe('sharing a file from the Android app', () => {
       { name: 'recent.rfbackup', type: 'file', mtime: now - HOUR },
       { name: 'folder', type: 'directory', mtime: now - 3 * DAY },
     ];
-    await expect(nativeShare(file(), 'ReelForge backup')).resolves.toBe('shared');
+    await expect(nativeShare(file(), 'Reelly? backup')).resolves.toBe('shared');
     expect(fake.log).toEqual(['list share', 'delete share/old.rfbackup', ...newCopy]);
   });
 
@@ -180,14 +180,14 @@ describe('sharing a file from the Android app', () => {
 
   it('still shares when nothing has been shared before', async () => {
     fake.listFails = true;
-    await expect(nativeShare(file(), 'ReelForge backup')).resolves.toBe('shared');
+    await expect(nativeShare(file(), 'Reelly? backup')).resolves.toBe('shared');
     expect(fake.log).toEqual(['list share', ...newCopy]);
   });
 
   it('still shares when an old copy cannot be removed', async () => {
     fake.files = [{ name: 'old.rfbackup', type: 'file', mtime: Date.now() - 2 * DAY }];
     fake.deleteFails = true;
-    await expect(nativeShare(file(), 'ReelForge backup')).resolves.toBe('shared');
+    await expect(nativeShare(file(), 'Reelly? backup')).resolves.toBe('shared');
     expect(fake.log).toEqual(['list share', 'delete share/old.rfbackup', ...newCopy]);
   });
 });

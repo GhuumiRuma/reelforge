@@ -25,7 +25,7 @@ describes how those contracts cooperate.
 | Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
 | Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
-| External media adapters | `youtube.ts`, `route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in ReelForge Experimental), and expose hash routes (home, Studio, editor, camera, cloud files) |
+| External media adapters | `youtube.ts`, `route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in Reelly? Experimental), and expose hash routes (home, Studio, editor, camera, cloud files) |
 | General utilities | `util.ts`, `abort.ts`, `bytes.ts`, `errors.ts`, `format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
 
 ## File and public-API index
@@ -178,7 +178,7 @@ describes how those contracts cooperate.
   (`downloadYouTube`, `downloadYouTubeSection`, `prepareYouTubeDownload`) is
   not in this repository: it is `youtubeDownload.ts` in the private
   `reelforge-private` repository, reached through `experimental.YouTubeDownload`,
-  which is `null` outside ReelForge Experimental.
+  which is `null` outside Reelly? Experimental.
   TikTok and Instagram downloading (formerly `social.ts`) is likewise
   `socialDownload.ts` there, reached through `experimental.SocialDownload`.
 - **`util.ts`** — `uid`, `clamp`, `lerp`, `easeInOut`, `easeOut`, `backOut`,
@@ -385,7 +385,7 @@ should be treated as sensitive.
 - `nativeFetch` translates a `Request` into `CapacitorHttp`, reproduces the
   response as a standards `Response`, honors abort checks around the native
   request and handles Capacitor's inconsistent base64/text/JSON return forms.
-  It is used for external download requests, not for ReelForge persistence.
+  It is used for external download requests, not for Reelly? persistence.
 - `nativePut` sends bounded, base64-encoded file blocks with Capacitor's
   `dataType: file` mode so Azure receives binary bytes rather than UTF-8 text.
 - A refused request keeps its status, headers and body through `nativeFetch`
@@ -418,16 +418,16 @@ creation after failure; without an `evaluate` callback the session never
 fetches YouTube's player. Only the experimental downloader passes one:
 signature code returned by the YouTube player then runs in
 a zero-size iframe with `sandbox="allow-scripts"`: it has no same-origin
-permission to inspect ReelForge storage, DOM state or pages. Client formats
+permission to inspect Reelly? storage, DOM state or pages. Client formats
 are tried in compatibility order, and prefix/suffix probes reject streams that
 allow only an initial fragment. Cancellation propagates as `AbortError`.
 
 `socialDownload.ts` in the private `reelforge-private` repository supports public TikTok/Instagram posts only,
-reached through `experimental.SocialDownload` (`null` outside ReelForge
+reached through `experimental.SocialDownload` (`null` outside Reelly?
 Experimental). It removes tracking
 parameters where safe, follows short/share pages, extracts site-provided video
 URLs, retries ranged byte requests and tries alternate URL candidates. There
-is no ReelForge proxy and no explicit sign-in flow. Site pages may change;
+is no Reelly? proxy and no explicit sign-in flow. Site pages may change;
 schema/rate-limit/login/private/deleted cases become `SocialError` messages,
 while unexpected formats remain errors at the caller boundary.
 
@@ -491,6 +491,6 @@ Across the subsystem:
 - project/media/backup contents stay on the local origin unless the user opens
   an external URL or explicitly downloads/shares the result. Android social
   and YouTube adapters send only the network requests needed for that selected
-  public source and rely on the platform cookie jar rather than a ReelForge
+  public source and rely on the platform cookie jar rather than a Reelly?
   service. Container listing, previews and downloads are requested only by the
   explorer, after the person opens it and asks.

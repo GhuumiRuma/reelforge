@@ -221,7 +221,7 @@ export function CaptionsSheet({ onClose }: { onClose: () => void }) {
           </p>
           <Progress value={value} label={PHASES[phase]} />
           {detail && <p className="note tnum">{detail}</p>}
-          <p className="note">Keep ReelForge open until this finishes.</p>
+          <p className="note">Keep Reelly? open until this finishes.</p>
           <button className="secondary-btn block" onClick={cancel}>
             Cancel
           </button>

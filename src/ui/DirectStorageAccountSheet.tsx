@@ -44,7 +44,7 @@ const errorText = (error: unknown): string =>
 const expires = (time: number) =>
   new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-const appOrigin = typeof window === 'undefined' ? 'the ReelForge origin' : window.location.origin;
+const appOrigin = typeof window === 'undefined' ? 'the Reelly? origin' : window.location.origin;
 
 const RECONNECTING = 'Connection dropped. Reconnecting\u2026';
 const EMPTY_SETTINGS = { tenantId: '', clientId: '', containerUrl: '' };
@@ -234,7 +234,7 @@ export function DirectStorageAccountSheet({ onClose, onBrowse }: Props) {
       tall
       closeIcon="x"
       busy={busy === 'Opening Microsoft sign-in…'
-        ? 'Complete sign-in in your browser, then return to ReelForge.'
+        ? 'Complete sign-in in your browser, then return to Reelly?.'
         : busy ? (busy === 'Stopping…' || busy === 'Disconnecting…' ? busy : `${busy} Keep this screen open or tap Cancel.`) : null}
     >
       {!connection ? (
@@ -293,7 +293,7 @@ export function DirectStorageAccountSheet({ onClose, onBrowse }: Props) {
               <details className="storage-advanced">
                 <summary>Directory (tenant) ID{settings.tenantId.trim() ? '' : ' \u00b7 found automatically'}</summary>
                 <label className="field">
-                  <span className="field-label">Leave empty and ReelForge finds it from the storage account.</span>
+                  <span className="field-label">Leave empty and Reelly? finds it from the storage account.</span>
                   <input className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false}
                     aria-label="Directory (tenant) ID" placeholder="Found automatically"
                     disabled={!!busy} value={settings.tenantId}
@@ -327,27 +327,27 @@ export function DirectStorageAccountSheet({ onClose, onBrowse }: Props) {
             disabled={!!busy}
             label={method === 'microsoft' ? 'Stay signed in' : 'Remember on this device'}
             hint={method === 'microsoft'
-              ? `${quick ? '' : 'Remembers these details, and '}ReelForge reconnects by itself when it opens. Android encrypts the sign-in on this phone; Disconnect removes it.`
+              ? `${quick ? '' : 'Remembers these details, and '}Reelly? reconnects by itself when it opens. Android encrypts the sign-in on this phone; Disconnect removes it.`
               : 'Otherwise the connection lasts only for this app session.'}
           />
 
           {method === 'microsoft' ? (!quick && (
             <div className="storage-help">
               <b>Use your Microsoft account</b>
-              <p>Your browser handles sign-in. No password, client secret or SAS is stored in ReelForge. With Stay signed in, Android keeps the sign-in encrypted on this phone so you don’t sign in every time.</p>
+              <p>Your browser handles sign-in. No password, client secret or SAS is stored in Reelly?. With Stay signed in, Android keeps the sign-in encrypted on this phone so you don’t sign in every time.</p>
               <p>Your signed-in user or group needs <b>Storage Blob Data Contributor</b> on this container. The ordinary Contributor role and permissions assigned only to the app do not grant your user blob access.</p>
               <details>
                 <summary>Azure app registration setup</summary>
                 <p>Under Authentication, add a Mobile and desktop applications redirect URI for the app you use:</p>
-                <p>ReelForge: <code>io.github.monicariverawork.reelforge://oauth2redirect</code></p>
+                <p>Reelly?: <code>io.github.monicariverawork.reelforge://oauth2redirect</code></p>
                 <p>Experimental: <code>io.github.monicariverawork.reelforge.experimental://oauth2redirect</code></p>
                 <p>Add the Azure Storage delegated permission <code>user_impersonation</code> and grant consent if your tenant requires it. Do not create a client secret.</p>
               </details>
             </div>
           )) : <div className="storage-help">
             <b>Use a limited container SAS</b>
-            <p>In Azure, generate the URL for one existing container with Read, Create and Write permissions. Add List too if you want to browse its files in ReelForge. Do not paste an account key.</p>
-            <p>The signed URL is never included in a ReelForge backup. If you remember it, anyone who can access this app's local site data may be able to use it until it expires.</p>
+            <p>In Azure, generate the URL for one existing container with Read, Create and Write permissions. Add List too if you want to browse its files in Reelly?. Do not paste an account key.</p>
+            <p>The signed URL is never included in a Reelly? backup. If you remember it, anyone who can access this app's local site data may be able to use it until it expires.</p>
             <details>
               <summary>Browser upload requirements</summary>
               <p>
@@ -391,8 +391,8 @@ export function DirectStorageAccountSheet({ onClose, onBrowse }: Props) {
 
           <p className="note">
             {connection.auth === 'microsoft'
-              ? 'ReelForge writes only to this container and only after you confirm an upload. Disconnecting removes the sign-in from ReelForge, including one kept on this phone, but not from your browser.'
-              : 'ReelForge writes only to this container and only after you confirm an upload. Disconnecting removes the saved URL here; revoke the SAS in Azure to disable copies held elsewhere.'}
+              ? 'Reelly? writes only to this container and only after you confirm an upload. Disconnecting removes the sign-in from Reelly?, including one kept on this phone, but not from your browser.'
+              : 'Reelly? writes only to this container and only after you confirm an upload. Disconnecting removes the saved URL here; revoke the SAS in Azure to disable copies held elsewhere.'}
           </p>
 
           {upload && (
@@ -402,7 +402,7 @@ export function DirectStorageAccountSheet({ onClose, onBrowse }: Props) {
                 <span>{upload.index} of {upload.count} · {formatBytes(upload.uploaded)} / {formatBytes(upload.total)}</span>
               </div>
               <Progress value={upload.total ? upload.uploaded / upload.total : null} label="Upload progress" />
-              <p className="note">Keep ReelForge open until the upload finishes. The screen stays on, and if the connection drops, the upload picks up where it left off.</p>
+              <p className="note">Keep Reelly? open until the upload finishes. The screen stays on, and if the connection drops, the upload picks up where it left off.</p>
             </div>
           )}
 

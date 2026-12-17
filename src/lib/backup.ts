@@ -1,5 +1,5 @@
 /**
- * Backup and restore. A backup is one `.rfbackup` file with everything ReelForge keeps on the phone:
+ * Backup and restore. A backup is one `.rfbackup` file with everything Reelly? keeps on the phone:
  * projects, the video, photo and audio files they use, the clip library and a few settings.
  *
  * Layout, all numbers little-endian:
@@ -32,7 +32,7 @@ import { isBackgroundRemoval } from './background';
 import { projectMediaIds, type ClipRecord } from './db';
 import { isMakeup, MAKEUP_PRESETS_KEY, normalizeMakeup } from './magicMirror';
 
-/** File suffix recognized as ReelForge's portable backup container. */
+/** File suffix recognized as Reelly?'s portable backup container. */
 export const BACKUP_EXTENSION = '.rfbackup';
 /** Generic binary MIME used for downloads and native writes of backup containers. */
 export const BACKUP_MIME = 'application/octet-stream';
@@ -513,11 +513,11 @@ export async function openBackup(source: Blob): Promise<OpenedBackup> {
   const bytes = async (from: number, to: number) => new Uint8Array(await source.slice(from, to).arrayBuffer());
   const hasMagic = (b: Uint8Array, at: number) => MAGIC.every((c, i) => b[at + i] === c);
 
-  if (source.size < HEAD + TAIL) throw new BackupError('not-backup', 'This isn’t a ReelForge backup file.');
+  if (source.size < HEAD + TAIL) throw new BackupError('not-backup', 'This isn’t a Reelly? backup file.');
   const head = await bytes(0, HEAD);
-  if (!hasMagic(head, 0)) throw new BackupError('not-backup', 'This isn’t a ReelForge backup file.');
+  if (!hasMagic(head, 0)) throw new BackupError('not-backup', 'This isn’t a Reelly? backup file.');
   const format = new DataView(head.buffer).getUint32(MAGIC.length, true);
-  if (format > FORMAT) throw new BackupError('newer', 'This backup was made by a newer version of ReelForge. Update the app, then try again.');
+  if (format > FORMAT) throw new BackupError('newer', 'This backup was made by a newer version of Reelly?. Update the app, then try again.');
   if (format < 1) throw damaged();
 
   const tail = await bytes(source.size - TAIL, source.size);

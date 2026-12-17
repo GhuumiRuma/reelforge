@@ -1,7 +1,7 @@
 name: Experimental Android app
 
-# Builds ReelForge Experimental: the app with the Experimental features section (src/experimental), which installs
-# next to ReelForge with its own data. This repository is public, so the APK is never put in a release or a
+# Builds Reelly? Experimental: the app with the Experimental features section (src/experimental), which installs
+# next to Reelly? with its own data. This repository is public, so the APK is never put in a release or a
 # workflow artifact here. It goes straight to a private Azure Storage container, and the admin section of the
 # owner's website is the only place to download it. See "Experimental features" in the README.
 on:
@@ -51,9 +51,9 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "upload=$upload" >> "$GITHUB_OUTPUT"
           if [ "$build" != true ]; then
-            echo "::warning::ReelForge Experimental wasn't built: there's no signing key here (the ANDROID_KEYSTORE_* secrets)."
+            echo "::warning::Reelly? Experimental wasn't built: there's no signing key here (the ANDROID_KEYSTORE_* secrets)."
           elif [ "$upload" != true ]; then
-            echo "::warning::ReelForge Experimental was built and checked but not uploaded: the experimental environment needs AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_STORAGE_ACCOUNT. See Experimental features in the README."
+            echo "::warning::Reelly? Experimental was built and checked but not uploaded: the experimental environment needs AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_STORAGE_ACCOUNT. See Experimental features in the README."
           fi
 
       - if: steps.settings.outputs.build == 'true'
@@ -230,7 +230,7 @@ jobs:
           upload "$details" "$versioned_details" application/json
           upload "$details" "$details" application/json
           {
-            echo "### ReelForge Experimental"
+            echo "### Reelly? Experimental"
             echo "- Version \`$version_name\`, $((size / 1024 / 1024)) MB"
             echo "- Private APK \`$versioned_apk\`"
             echo "- SHA-256 \`$sha256\`"
