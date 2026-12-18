@@ -59,7 +59,7 @@ import { goHome, openStudioSource } from '../../../lib/navigation/route';
 import { ago, formatBytes } from '../../../lib/shared/util';
 import { toast } from '../../../state/editor/store';
 import { startProject } from '../../editor/actions';
-import { CalendarSheet } from '../../home/CalendarSheet';
+import { CalendarSheet } from './CalendarSheet';
 import { CloudFileSheet } from './CloudFileSheet';
 import { Progress, loadPrefs, savePrefs } from '../../shared/common';
 import { confirmDialog } from '../../shared/dialog';

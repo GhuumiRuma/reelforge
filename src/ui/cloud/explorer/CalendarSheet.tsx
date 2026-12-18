@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import { dayKey, spanDays, type DayRange } from '../../lib/cloud/transfers/cloudBrowse';
-import { Sheet } from '../shared/common';
+import { dayKey, spanDays, type DayRange } from '../../../lib/cloud/transfers/cloudBrowse';
+import { Sheet } from '../../shared/common';
 
 interface Props {
   /** the chosen days, or null for no date filter */

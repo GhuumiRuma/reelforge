@@ -37,7 +37,7 @@ import {
   startBackgroundDownload,
   type BackgroundDownloadJob,
   type BackgroundDownloadPlan,
-} from '../lib/effects/backgroundDownload';
+} from '../lib/platform/backgroundDownload';
 import { encodeClip, muxStreams, posterFrame } from '../engine/export/clip';
 import { captureGif, captureImage, imagePoster } from '../engine/capture';
 import {

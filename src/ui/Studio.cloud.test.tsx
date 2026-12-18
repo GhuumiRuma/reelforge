@@ -33,7 +33,7 @@ vi.mock('../lib/platform/native', async (original) => ({ ...await original<typeo
 vi.mock('../lib/platform/device', async (original) => ({ ...await original<typeof import('../lib/platform/device')>(), pickFiles: vi.fn(async () => []) }));
 vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
 vi.mock('../lib/navigation/route', () => ({ goHome: vi.fn(), takeStudioSource: vi.fn() }));
-vi.mock('../lib/effects/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
+vi.mock('../lib/platform/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
 vi.mock('../lib/platform/hostNetwork', () => ({ hasHostNetwork: () => false }));
 vi.mock('../lib/youtube', async (original) => ({
   ...await original<typeof import('../lib/youtube')>(),

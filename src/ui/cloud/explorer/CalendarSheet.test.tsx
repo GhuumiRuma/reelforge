@@ -1,7 +1,7 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CalendarSheet } from './CalendarSheet';
-import type { DayRange } from '../../lib/cloud/transfers/cloudBrowse';
+import type { DayRange } from '../../../lib/cloud/transfers/cloudBrowse';
 
 const harness = vi.hoisted(() => ({ state: [] as unknown[], cursor: 0 }));
 vi.mock('react', async (original) => ({
@@ -14,7 +14,7 @@ vi.mock('react', async (original) => ({
     }];
   },
 }));
-vi.mock('../shared/common', () => ({ Sheet: () => null }));
+vi.mock('../../shared/common', () => ({ Sheet: () => null }));
 
 interface Props {
   children?: ReactNode;

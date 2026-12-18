@@ -24,7 +24,7 @@ describes how those contracts cooperate.
 | Cloud storage | `cloud/storage/cloudStorage.ts`, `cloud/transfers/cloudBrowse.ts`, `cloud/transfers/cloudTransfer.ts`, `cloud/authentication/azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
 | Media | `media.ts`, `library/library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `editor/text.ts`, `effects/filters.ts`, `effects/color.ts`, `effects/background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
-| Device/browser glue | `platform/device.ts`, `platform/native.ts`, `platform/haptics.ts`, `navigation/back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
+| Device/browser glue | `platform/device.ts`, `platform/native.ts`, `platform/backgroundDownload.ts`, `platform/haptics.ts`, `navigation/back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, Android background downloads, tactile feedback and modal history |
 | External media adapters | `youtube.ts`, `navigation/route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in Reelly? Experimental), and expose hash routes (home, Studio, editor, camera, cloud files, and the Newsroom, which only Reelly? Experimental has) |
 | General utilities | `shared/util.ts`, `shared/abort.ts`, `shared/bytes.ts`, `shared/errors.ts`, `shared/format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
 
@@ -166,7 +166,7 @@ describes how those contracts cooperate.
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`, `holdWakeLock`.
 - **`platform/native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
   `nativeNet`, `NativeNet`, `HttpRequest`, `HttpTextResponse`, `WriteOptions`, `nativeShare`, `nativeSave`, `nativeSavedFileExists`.
-- **`effects/backgroundDownload.ts`** — `BackgroundDownloadPlan`,
+- **`platform/backgroundDownload.ts`** — `BackgroundDownloadPlan`,
   `BackgroundDownloadJob`, `startBackgroundDownload`,
   `listBackgroundDownloads`, `readBackgroundDownload`,
   `cancelBackgroundDownload`, `discardBackgroundDownload`. It hands resolved
@@ -425,7 +425,10 @@ what is saved.
 
 ## Native, network and external adapters
 
-`platform/native.ts` is the sole Capacitor bridge in this subsystem.
+`platform/native.ts` handles Capacitor networking, files and sharing.
+`platform/backgroundDownload.ts` delegates long-running downloads to Android's
+`DownloadManager` so they can continue after the WebView closes.
+
 The top-level `native.ts` and `abort.ts` re-export `platform/native.ts` and
 `shared/abort.ts` for the separately versioned Experimental downloaders.
 `youtube.ts` uses that same `native.ts` entry so both sides share one network boundary.

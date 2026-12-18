@@ -6,7 +6,7 @@ import {
   discardBackgroundDownload,
   listBackgroundDownloads,
   type BackgroundDownloadJob,
-} from '../../lib/effects/backgroundDownload';
+} from '../../lib/platform/backgroundDownload';
 import { openStudio } from '../../lib/navigation/route';
 import { formatBytes } from '../../lib/shared/util';
 import { toast } from '../../state/editor/store';
