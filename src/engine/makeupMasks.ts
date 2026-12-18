@@ -35,6 +35,8 @@ interface Eye {
   opening: number[];
   upperLid: number[];
   lowerLid: number[];
+  // The ring just below the lower lid, outer corner first like lowerLid. The lower lashes grow between the two.
+  lashRing: number[];
   crease: number[];
   underEyeEdge: number[];
   iris: number;
@@ -63,6 +65,7 @@ export const EYES: [Eye, Eye] = [
     opening: [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
     upperLid: [33, 246, 161, 160, 159, 158, 157, 173, 133],
     lowerLid: [33, 7, 163, 144, 145, 153, 154, 155, 133],
+    lashRing: [130, 25, 110, 24, 23, 22, 26, 112, 243],
     crease: [113, 225, 224, 223, 222, 221, 189],
     underEyeEdge: [143, 111, 117, 118, 119, 120, 121, 128, 245],
     iris: 468, irisRing: [469, 470, 471, 472],
@@ -73,6 +76,7 @@ export const EYES: [Eye, Eye] = [
     opening: [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466],
     upperLid: [263, 466, 388, 387, 386, 385, 384, 398, 362],
     lowerLid: [263, 249, 390, 373, 374, 380, 381, 382, 362],
+    lashRing: [359, 255, 339, 254, 253, 252, 256, 341, 463],
     crease: [342, 445, 444, 443, 442, 441, 413],
     underEyeEdge: [372, 340, 346, 347, 348, 349, 350, 357, 465],
     iris: 473, irisRing: [474, 475, 476, 477],
@@ -987,20 +991,29 @@ export class FaceMasks {
       }
     }
     if (build.has('lowerLashes')) {
-      // Directions smoothed along the lid, so the hairs fan evenly instead of following every wobble in the landmarks.
-      const down = smoothed(up, 4).map((normal) => mul(normal, -1));
-      // Short, fine hairs sprung from the lash line, longest at the outer corner and thinning toward the nose, each
-      // sweeping a little toward the outer corner so the row follows the lid as real lower lashes do.
+      // Real lower lashes don't grow from the edge of the eye but from the outer rim of the lid, about halfway down to
+      // the next ring of the mesh, and a little further down toward the outer corner, where the lash line carries on
+      // past the corner of the eye instead of curving up into it. On a closing eye the rim folds away.
+      const ring = subdivide(eye.lashRing.map((index) => this.at(index)), 3);
+      const roots = lid.map((point, i) => lerp(point, ring[i], (0.42 + 0.15 * (1 - i / (n - 1))) * (0.35 + 0.65 * open)));
+      // Each hair hangs between the lid's own downward direction and the way the lid fans out to the next ring, which
+      // turns the outer hairs outward the way the natural ones grow, smoothed so the row fans evenly.
+      const down = smoothed(lid.map((point, i) => {
+        const normal = mul(up[i], -1);
+        const spread = direction(point, ring[i]);
+        return dot(spread, normal) > 0 ? unit(add(normal, spread)) : normal;
+      }), 4);
+      // Short, fine hairs, longest at the outer corner and thinning toward the nose.
       const longest = (0.014 + 0.035 * shape.lowerLashLength) * this.faceWidth * (0.2 + 0.8 * open);
-      const fine = strands(24, 0.0015, 0.8, (k, share) => (0.78 + 0.22 * scatter(k * 3 + 2)) * (1 - 0.55 * share), 1, 0.14,
+      const fine = strands(24, 0.0015, 0.25, (k, share) => (0.78 + 0.22 * scatter(k * 3 + 2)) * (1 - 0.55 * share), 1, 0.14,
         { drift: 0.15, wobble: 0.06, sweep: 1, curl: 0.1 });
       const reach = 0.88;
       const lashes = this.plane('lowerLashes');
-      this.drawStrands(lashes, lid, down, fine, longest, reach);
+      this.drawStrands(lashes, roots, down, fine, longest, reach);
       // A soft line along their roots, as mascara leaves, running the whole row so no hair floats under the lid.
-      const rootHalf = lid.map((_, i) => 0.0022 * this.faceWidth * (1 - 0.5 * (i / (n - 1)) / reach)
+      const rootHalf = roots.map((_, i) => 0.0022 * this.faceWidth * (1 - 0.5 * (i / (n - 1)) / reach)
         * (1 - smoothStep(reach - 0.12, reach + 0.02, i / (n - 1))));
-      this.fill(lashes, ribbon(lid.map((point, i) => add(point, mul(down[i], rootHalf[i]))), rootHalf), 'strongest', 0.5 * clamp(open * 2, 0, 1));
+      this.fill(lashes, ribbon(roots.map((point, i) => add(point, mul(down[i], rootHalf[i]))), rootHalf), 'strongest', 0.5 * clamp(open * 2, 0, 1));
     }
   }
 

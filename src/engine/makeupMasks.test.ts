@@ -26,6 +26,8 @@ function face(openness = 1) {
       const bulge = Math.sin(Math.PI * i / 8);
       set(eye.upperLid[i], x, 250 - 16 * bulge * openness);
       set(eye.lowerLid[i], x, 250 + 10 * bulge * openness);
+      // The next ring down sits 6 to 14 px lower and runs on 8 px past the outer corner, as on a real face.
+      set(eye.lashRing[i], x - Math.sign(inner - outer) * 8 * (1 - i / 8), 256 + 10 * bulge * openness + 8 * bulge);
     }
     eye.crease.forEach((index, j) => set(index, outer + (inner - outer) * j / 6, 250 - 40 * Math.sin(Math.PI * (j + 1) / 8)));
     eye.browUpper.forEach((index, j) => set(index, outer - 10 + (inner - outer + 20) * j / 4, 190));
@@ -115,25 +117,44 @@ it('fills each brow as a band as wide as the hairs, tapering at the tail', () =>
   expect(thickness(brow, 162, 180, 215)).toBeLessThan(thickness(brow, 215, 180, 215));
 });
 
+// The left eye's lower lid, from x = 170 (outer) to 260, and roughly where its lashes grow: about halfway to the next
+// ring, a share s of the way along from the outer corner.
+const lowerLid = (x: number) => 250 + 10 * Math.sin(Math.PI * (x - 170) / 90);
+const lashLine = (s: number) => {
+  const w = 0.42 + 0.15 * (1 - s);
+  return { x: 170 + 90 * s - 8 * (1 - s) * w, y: 250 + 10 * Math.sin(Math.PI * s) + (6 + 8 * Math.sin(Math.PI * s)) * w };
+};
+
+it('grows the lower lashes from the rim of the lid, leaving the lid margin above them bare', () => {
+  const { at } = draw(['lowerLashes'], face(), {}, 768);
+  for (const s of [0.2, 0.5, 0.7]) {
+    const root = lashLine(s);
+    expect(at('lowerLashes', root.x, lowerLid(root.x) + 1), String(s)).toBeLessThan(0.1);
+    const hairs = [-2, -1, 0, 1, 2].flatMap((dx) => [1, 2, 3, 4].map((dy) => at('lowerLashes', root.x + dx, root.y + dy)));
+    expect(Math.max(...hairs), String(s)).toBeGreaterThan(0.6);
+  }
+});
+
 it('sets the lower lashes in an even row along the lower lash line', () => {
   // Fine enough a mask to tell the separate hairs apart.
   const { at } = draw(['lowerLashes'], face(), {}, 768);
-  // The left eye's lower lid runs from x = 170 (outer) to 260, dipping 10 px. Cross the hairs just under it.
-  for (const below of [2, 3]) {
+  // Cross the hairs just under their roots, noting where each one is crossed.
+  for (const below of [1.5, 2]) {
     let inside = false;
-    let start = 0;
-    const centres: number[] = [];
-    for (let x = 172; x <= 236; x += 0.25) {
-      const value = at('lowerLashes', x, 250 + 10 * Math.sin(Math.PI * (x - 170) / 90) + below);
+    let start = lashLine(0);
+    const centres: { x: number; y: number }[] = [];
+    for (let s = 0; s <= 0.75; s += 0.002) {
+      const spot = lashLine(s);
+      const value = at('lowerLashes', spot.x, spot.y + below);
       if (!inside && value > 0.6) {
         inside = true;
-        start = x;
+        start = spot;
       } else if (inside && value < 0.3) {
         inside = false;
-        centres.push((start + x) / 2);
+        centres.push({ x: (start.x + spot.x) / 2, y: (start.y + spot.y) / 2 });
       }
     }
-    const gaps = centres.slice(1).map((centre, i) => centre - centres[i]);
+    const gaps = centres.slice(1).map((centre, i) => Math.hypot(centre.x - centres[i].x, centre.y - centres[i].y));
     expect(centres.length).toBeGreaterThanOrEqual(17);
     expect(Math.max(...gaps)).toBeLessThan(Math.min(...gaps) * 1.6);
   }
