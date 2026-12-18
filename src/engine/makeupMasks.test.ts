@@ -30,6 +30,8 @@ function face(openness = 1) {
       set(eye.lashRing[i], x - Math.sign(inner - outer) * 8 * (1 - i / 8), 256 + 10 * bulge * openness + 8 * bulge);
     }
     eye.crease.forEach((index, j) => set(index, outer + (inner - outer) * j / 6, 250 - 40 * Math.sin(Math.PI * (j + 1) / 8)));
+    // The fold of the lid, between the lash line and that ring. Its corners are the lash ring's.
+    for (let i = 1; i < 8; i++) set(eye.fold[i], outer + (inner - outer) * i / 8, 250 - 28 * Math.sin(Math.PI * i / 8));
     eye.browUpper.forEach((index, j) => set(index, outer - 10 + (inner - outer + 20) * j / 4, 190));
     eye.browLower.forEach((index, j) => set(index, outer - 10 + (inner - outer + 20) * j / 4, 205));
   }
@@ -68,6 +70,42 @@ it('fills eyeliner as a tapered stroke with a wing flicking up past the outer co
   // The wing leaves the outer corner (x = 170) outward and upward.
   expect(Math.max(...[230, 235, 240, 245].map((y) => liner(160, y)))).toBeGreaterThan(0.5);
   expect(liner(160, 255)).toBeLessThan(0.1);
+});
+
+it('draws the wing as a filled flick from the outer corner up to a sharp point, never drooping below the eye', () => {
+  const { at } = draw(['liner']);
+  const liner = (x: number, y: number) => at('liner', x, y);
+  // Its lower edge carries on up and out from the corner (y = 250), rather than first following the lid down.
+  const bottom = (x: number) => {
+    let lowest = 0;
+    for (let y = 220; y <= 262; y += 0.5) if (liner(x, y) > 0.5) lowest = y;
+    return lowest;
+  };
+  for (const x of [150, 154, 158, 162, 166]) expect(bottom(x), `${x}`).toBeLessThan(250);
+  expect(bottom(156)).toBeLessThanOrEqual(245);
+  for (let x = 140; x <= 156; x += 2) for (let y = 250; y <= 262; y += 2) expect(liner(x, y), `${x}, ${y}`).toBeLessThan(0.05);
+  // Solid from its lower edge to its upper one just outside the corner, narrowing toward the point (about 139, 234).
+  expect(thickness(liner, 164, 225, 260)).toBeGreaterThanOrEqual(6);
+  expect(thickness(liner, 152, 225, 260)).toBeLessThan(thickness(liner, 164, 225, 260));
+  expect(liner(152, 238)).toBeGreaterThan(0.5);
+});
+
+it('lays eyeshadow on the lid up to its fold and blends the second shade over the fold, never onto the brow or the eye', () => {
+  for (const shadowSpread of [0.5, 1]) {
+    const { at } = draw(['lid', 'crease'], face(), { shadowSpread });
+    // The lid shade fills the lid (the lash line is at y = 234 here and the fold at 222) and goes no higher than the
+    // crease shade; the brow is from 190 to 205.
+    expect(at('lid', 215, 229), `${shadowSpread}`).toBeGreaterThan(0.5);
+    expect(at('lid', 215, 208), `${shadowSpread}`).toBeLessThan(0.05);
+    expect(at('crease', 200, 216), `${shadowSpread}`).toBeGreaterThan(0.3);
+    for (const plane of ['lid', 'crease'] as const) {
+      expect(Math.max(...[192, 197, 202].map((y) => at(plane, 215, y))), `${plane} ${shadowSpread}`).toBeLessThan(0.05);
+      expect(at(plane, 215, 240), `${plane} ${shadowSpread}`).toBe(0);
+    }
+    // The second shade is strongest over the outer part of the eye and fades toward the nose.
+    const most = (x: number) => Math.max(...[...Array(20).keys()].map((d) => at('crease', x, 206 + d)));
+    expect(most(250), `${shadowSpread}`).toBeLessThan(most(190) * 0.6);
+  }
 });
 
 it('draws upper lashes as separate curved strands above the lid', () => {

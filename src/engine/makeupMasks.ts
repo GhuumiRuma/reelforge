@@ -8,7 +8,7 @@ export type Vec = { x: number; y: number };
 export const PLANES = [
   'skin', 'lips', 'whites', 'teeth', 'blush', 'contour', 'highlight', 'underEye', 'lid', 'crease', 'liner',
   'lashes', 'brows', 'lipLine', 'eyeZone', 'lipGloss', 'browSide', 'innerCorner', 'outerCorner', 'lipFull',
-  'lowerLashes', 'waterline',
+  'lowerLashes', 'waterline', 'lidSheen',
 ] as const;
 export type Plane = typeof PLANES[number];
 
@@ -37,6 +37,10 @@ interface Eye {
   lowerLid: number[];
   // The ring just below the lower lid, outer corner first like lowerLid. The lower lashes grow between the two.
   lashRing: number[];
+  // The ring above the upper lid, outer corner first like upperLid. It lies about along the fold of the lid, where the
+  // mobile lid tucks in under the socket.
+  fold: number[];
+  // The ring above that, from the outer corner, up under the brow bone.
   crease: number[];
   underEyeEdge: number[];
   iris: number;
@@ -75,6 +79,7 @@ export const EYES: [Eye, Eye] = [
     upperLid: [33, 246, 161, 160, 159, 158, 157, 173, 133],
     lowerLid: [33, 7, 163, 144, 145, 153, 154, 155, 133],
     lashRing: [130, 25, 110, 24, 23, 22, 26, 112, 243],
+    fold: [130, 247, 30, 29, 27, 28, 56, 190, 243],
     crease: [113, 225, 224, 223, 222, 221, 189],
     underEyeEdge: [143, 111, 117, 118, 119, 120, 121, 128, 245],
     iris: 468, irisRing: [469, 470, 471, 472],
@@ -86,6 +91,7 @@ export const EYES: [Eye, Eye] = [
     upperLid: [263, 466, 388, 387, 386, 385, 384, 398, 362],
     lowerLid: [263, 249, 390, 373, 374, 380, 381, 382, 362],
     lashRing: [359, 255, 339, 254, 253, 252, 256, 341, 463],
+    fold: [359, 467, 260, 259, 257, 258, 286, 414, 463],
     crease: [342, 445, 444, 443, 442, 441, 413],
     underEyeEdge: [372, 340, 346, 347, 348, 349, 350, 357, 465],
     iris: 473, irisRing: [474, 475, 476, 477],
@@ -523,7 +529,7 @@ export class MaskRaster {
   }
 }
 
-// How far up toward the crease each band of lid shadow reaches, and how strong it is.
+// How far up toward the top of the lid shade each band reaches, and how strong it is.
 const LID_BANDS: [number, number][] = [[1, 0.4], [0.85, 0.6], [0.7, 0.8], [0.55, 1]];
 const FAR_CHEEK_START = 15 * Math.PI / 180;
 const FAR_CHEEK_END = 35 * Math.PI / 180;
@@ -581,7 +587,7 @@ export class FaceMasks {
 
     if (build.has('skin')) this.drawSkin();
     const has = (...planes: Plane[]) => planes.some((plane) => build.has(plane));
-    if (has('whites', 'eyeZone', 'underEye', 'innerCorner', 'outerCorner', 'lid', 'crease', 'liner', 'lashes', 'lowerLashes', 'waterline')) {
+    if (has('whites', 'eyeZone', 'underEye', 'innerCorner', 'outerCorner', 'lid', 'crease', 'lidSheen', 'liner', 'lashes', 'lowerLashes', 'waterline')) {
       this.drawEyes(build, shape, eyeKeep);
     }
     if (build.has('brows')) this.drawBrows(shape.browThickness, eyeKeep);
@@ -829,20 +835,41 @@ export class FaceMasks {
       const width = distance(outer, inner);
       const toOuter = direction(inner, outer);
       if (build.has('innerCorner')) {
-        this.blob(this.plane('innerCorner'), add(sub(inner, mul(toOuter, 0.04 * width)), mul(UP, 0.03 * width)), toOuter, 0.2 * width, 0.14 * width, 0.95);
+        // A small dab in the corner by the nose, which the eye itself is taken out of below.
+        this.blob(this.plane('innerCorner'), sub(inner, mul(toOuter, 0.03 * width)), toOuter, 0.17 * width, 0.12 * width, 0.95, 1);
       }
-      if (build.has('outerCorner')) {
-        this.blob(this.plane('outerCorner'), add(add(outer, mul(toOuter, 0.05 * width)), mul(UP, 0.06 * width)), toOuter, 0.24 * width, 0.17 * width, 0.95);
-      }
-      if (build.has('lid') || build.has('crease')) this.drawShadow(eye, build, shape.shadowSpread);
+      if (['lid', 'crease', 'lidSheen', 'outerCorner'].some((plane) => build.has(plane as Plane))) this.drawShadow(eye, build, shape.shadowSpread);
       if (build.has('liner') || build.has('lashes')) this.drawLashLine(eye, build, shape);
       if (build.has('lowerLashes') || build.has('waterline')) this.drawLowerEye(eye, build, shape);
     });
     this.keep = 1;
-    const soft: [Plane, number][] = [['whites', 0.003], ['eyeZone', 0.01], ['underEye', 0.01], ['lid', 0.01], ['crease', 0.022],
-      ['liner', 0.003], ['waterline', 0.002], ['innerCorner', 0.012], ['outerCorner', 0.018]];
+    const soft: [Plane, number][] = [['whites', 0.003], ['eyeZone', 0.01], ['underEye', 0.01], ['lid', 0.012], ['crease', 0.012],
+      ['lidSheen', 0.01], ['liner', 0.003], ['waterline', 0.002], ['innerCorner', 0.012], ['outerCorner', 0.016]];
     for (const [plane, share] of soft) if (build.has(plane)) this.soften(this.plane(plane), share);
     if (build.has('underEye')) this.cutToSkin(this.plane('underEye'));
+    const shadows = (['lid', 'crease', 'lidSheen', 'innerCorner', 'outerCorner'] as const).filter((plane) => build.has(plane));
+    if (shadows.length) this.keepShadowOnLids(shadows);
+  }
+
+  // Eyeshadow fades out just under each brow, however far it is spread, and never tints the eye itself.
+  private keepShadowOnLids(planes: Plane[]) {
+    const guard = this.fine ??= new Float32Array(this.size * this.size);
+    guard.fill(0);
+    const fw = this.faceWidth;
+    for (const eye of EYES) {
+      const down = this.eyeDown(eye);
+      const out = direction(this.at(eye.inner), this.at(eye.outer));
+      const edge = this.gather(eye.browLower).map((point) => add(point, mul(down, 0.006 * fw)));
+      edge.unshift(add(edge[0], mul(out, 0.04 * fw)));
+      edge.push(sub(edge[edge.length - 1], mul(out, 0.02 * fw)));
+      this.fill(guard, [...edge, ...edge.map((point) => sub(point, mul(down, 0.12 * fw))).reverse()]);
+    }
+    this.soften(guard, 0.01);
+    for (const eye of EYES) this.fill(guard, this.opening(eye));
+    for (const name of planes) {
+      const plane = this.plane(name);
+      for (let i = 0; i < plane.length; i++) plane[i] *= 1 - guard[i];
+    }
   }
 
   // Crossed lid points can otherwise reopen a closed eye as a self-intersecting mask.
@@ -896,44 +923,66 @@ export class FaceMasks {
     this.cutToSkin(plane);
   }
 
+  // Eyeshadow laid on the way it is by hand. The lid shade is packed on the mobile lid from the lashes up to the fold and
+  // blended a little past it. The second shade sits in the fold and is blended up and out toward the tail of the brow,
+  // most over the outer two thirds and fading toward the nose; spread takes it from snug in the fold up toward the brow.
+  // The outer corner shade is a sideways V, one arm along the outer lash line and one up along the fold.
   private drawShadow(eye: Eye, build: Set<Plane>, spread: number) {
+    spread = clamp(spread, 0, 1);
     const upper = this.upperLid(eye);
-    // The crease line, pulled in or pushed out from the lash line by how far the shadow should reach.
-    const reach = 0.6 + spread;
-    const count = eye.crease.length;
-    const crease: Vec[] = [];
-    const height: number[] = [];
-    for (let j = 0; j < count; j++) {
-      const lash = along(upper, j / (count - 1));
-      crease.push(lerp(lash, this.at(eye.crease[j]), reach));
-      height.push(distance(crease[j], lash));
-    }
+    const n = upper.length;
+    const fold = this.gather(eye.fold);
+    const socketRing = this.gather(eye.crease);
+    const socket = upper.map((_, j) => along(socketRing, j / (n - 1)));
     if (build.has('lid')) {
-      // Full at the lashes and fading as it nears the crease, the way shadow is blended up, so its top never ends in a
-      // hard line: bands reaching further up are fainter, and softening smooths the steps away.
+      // Bands reaching further up are fainter, and softening smooths the steps away, so its top never ends in a line.
       const lid = this.plane('lid');
+      const reach = 1 + 0.3 * spread;
       for (const [reachUp, strength] of LID_BANDS) {
         const band = [...upper];
-        for (let j = 0; j < count; j++) {
-          const lash = along(upper, (count - 1 - j) / (count - 1));
-          band.push(lerp(lash, crease[count - 1 - j], reachUp));
-        }
+        for (let j = n - 1; j >= 0; j--) band.push(lerp(upper[j], fold[j], reach * reachUp));
         this.fill(lid, band, 'strongest', strength);
       }
     }
+    if (build.has('lidSheen')) {
+      // A shimmering lid catches the light across its middle, over the pupil, where it is most rounded.
+      const lash = along(upper, 0.5);
+      const top = along(fold, 0.5);
+      const width = distance(upper[0], upper[n - 1]);
+      this.blob(this.plane('lidSheen'), lerp(lash, top, 0.45), direction(upper[n - 1], upper[0]), 0.3 * width,
+        Math.max(0.4 * distance(lash, top), 0.03 * width), 1, 1.2);
+    }
+    const line = fold.map((point, j) => lerp(point, socket[j], 0.1 + 0.5 * spread));
     if (build.has('crease')) {
+      // Its outer end lifts away from the corner of the eye toward the tail of the brow, rather than wrapping down round
+      // the corner, which is where the outer V goes.
       const plane = this.plane('crease');
-      const line = subdivide(crease, 3);
-      const n = line.length;
-      const half = line.map((_, i) => {
-        const share = i / (n - 1);
-        return Math.max(0.4 * alongValues(height, share) * (1 - 0.5 * share), 0.004 * this.faceWidth);
-      });
-      this.fill(plane, ribbon(line, half));
-      // And the outer corner of the eye.
-      const corner = this.at(eye.outer);
-      const wing = Math.max(0.55 * distance(corner, crease[1]), 0.015 * this.faceWidth);
-      this.blob(plane, lerp(corner, crease[1], 0.45), UNIT_X, wing, wing, 0.9);
+      const tail = lerp(this.at(eye.browUpper[0]), this.at(eye.browLower[0]), 0.5);
+      const half = fold.map((point, j) => Math.max((0.35 + 0.45 * spread) * distance(point, socket[j]), 0.006 * this.faceWidth)
+        * (1 - 0.4 * smoothStep(0.5, 1, j / (n - 1))));
+      const strength = fold.map((_, j) => 1 - 0.75 * smoothStep(0.45, 1, j / (n - 1)));
+      const points = [lerp(line[1], tail, 0.3 + 0.2 * spread), ...line.slice(1)];
+      half[0] = 0.6 * half[1];
+      strength[0] = 0.75;
+      const smooth = subdivide(points, 3);
+      const m = smooth.length;
+      const halves = smooth.map((_, i) => alongValues(half, i / (m - 1)));
+      for (let i = 0; i + 2 < m; i++) {
+        this.fill(plane, ribbon(smooth.slice(i, i + 3), halves.slice(i, i + 3)), 'strongest', alongValues(strength, (i + 1) / (m - 1)));
+      }
+    }
+    if (build.has('outerCorner')) {
+      // Darkest at the point of the V, just past the corner, and blended in along both arms.
+      const plane = this.plane('outerCorner');
+      const width = distance(upper[0], upper[n - 1]);
+      const out = direction(upper[n - 1], upper[0]);
+      const point = add(lerp(upper[0], line[0], 0.3), mul(out, 0.06 * width));
+      for (const [reach, strength] of [[0.45, 0.45], [0.33, 0.75], [0.22, 1]]) {
+        const steps = 6;
+        const lash = Array.from({ length: steps + 1 }, (_, k) => along(upper, reach * k / steps));
+        const crease = Array.from({ length: steps + 1 }, (_, k) => along(line, reach * (steps - k) / steps));
+        this.fill(plane, [point, ...lash, ...crease], 'strongest', strength);
+      }
     }
   }
 
@@ -996,40 +1045,49 @@ export class FaceMasks {
     }
   }
 
-  // Thickest near the outer corner, thinning smoothly to nothing at the nose, sitting just above the lash line, with a
-  // wing that leaves along the lid's own direction and swings up toward the tail of the brow, tapering to a point.
+  // Thickest near the outer corner, thinning smoothly to nothing at the nose, sitting just above the lash line. The wing
+  // is filled in the way it is drawn by hand: a straight lower edge carrying on from the outer corner up toward the tail
+  // of the brow to a sharp point, and an upper edge from that point back onto the liner part of the way along the lid.
   private drawLiner(eye: Eye, shape: FaceShape, lid: Vec[], up: Vec[]) {
-    const extra = 8;
     const n = lid.length;
-    const m = n + extra;
     const width = (0.008 + 0.014 * shape.linerThickness) * this.faceWidth;
-    const centre = new Array<Vec>(m);
-    const half = new Array<number>(m);
+    const centre = new Array<Vec>(n);
+    const half = new Array<number>(n);
     for (let i = 0; i < n; i++) {
       const share = i / (n - 1);
       const thick = 0.55 + 0.9 * (1 - share) ** 1.2;
       const fade = 1 - smoothStep(0.3, 1, share);
-      half[extra + i] = 0.5 * width * thick * (0.04 + 0.96 * fade);
-      centre[extra + i] = add(lid[i], mul(up[i], 0.5 * width * thick * (0.3 + 0.7 * fade)));
+      half[i] = 0.5 * width * thick * (0.04 + 0.96 * fade);
+      centre[i] = add(lid[i], mul(up[i], 0.5 * width * thick * (0.3 + 0.7 * fade)));
     }
+    const plane = this.plane('liner');
+    const top = centre.map((point, i) => add(point, mul(up[i], half[i])));
+    const bottom = centre.map((point, i) => sub(point, mul(up[i], half[i])));
+    const base = bottom[0];
     const outer = this.at(eye.outer);
     const alongEye = direction(this.at(eye.inner), outer);
     let lift = v(-alongEye.y, alongEye.x);
     if (lift.y > 0) lift = mul(lift, -1);
-    // From a low sweep outward (about 11 degrees) to a steep one up toward the end of the eyeshadow (about 70).
+    // From a low sweep outward (about 11 degrees above the eye's line) to a steep one toward the end of the brow (70).
+    // Without a wing the line just ends in a point along the eye's line.
+    const wing = clamp(shape.linerWing, 0, 1);
     const flickAngle = 0.2 + clamp(shape.linerWingAngle, 0, 1);
     const flick = unit(add(mul(alongEye, Math.cos(flickAngle)), mul(lift, Math.sin(flickAngle))));
-    const tangent = direction(lid[Math.min(3, n - 1)], lid[0]);
-    const size = (0.012 + 0.12 * shape.linerWing) * this.faceWidth;
-    const root = half[extra];
-    let position = centre[extra];
-    for (let k = 1; k <= extra; k++) {
-      const t = k / extra;
-      position = add(position, mul(unit(lerp(tangent, flick, 0.3 + 0.7 * t)), size / extra));
-      centre[extra - k] = position;
-      half[extra - k] = Math.max(root * (1 - t ** 1.5), 0.0002 * this.faceWidth);
-    }
-    this.fill(this.plane('liner'), ribbon(centre, half));
+    const tip = add(base, mul(unit(lerp(alongEye, flick, smoothStep(0, 0.3, wing))), (0.012 + 0.12 * wing) * this.faceWidth));
+    // A longer wing joins further in. Its upper edge leaves the liner along the liner's own edge, so the two meet
+    // smoothly, and dips a little toward the lower edge on its way to the point. Outside the join the wing is the
+    // whole liner, so a thick end can't poke out above it where a closing lid bends down.
+    const joinAt = Math.max(1, Math.round((0.12 + 0.25 * wing) * (n - 1)));
+    const join = top[joinAt];
+    const reach = distance(tip, join);
+    const bend = lerp(add(join, mul(direction(top[joinAt + 1], join), 0.45 * reach)), lerp(lerp(tip, join, 0.5), base, 0.15), 0.5);
+    const steps = 6;
+    const edge = Array.from({ length: steps - 1 }, (_, k) => {
+      const t = (k + 1) / steps;
+      return add(add(mul(tip, (1 - t) ** 2), mul(bend, 2 * t * (1 - t))), mul(join, t * t));
+    });
+    this.fill(plane, ribbon(centre.slice(joinAt - 1), half.slice(joinAt - 1)));
+    this.fill(plane, [base, tip, ...edge, join, ...bottom.slice(1, joinAt + 1).reverse()]);
   }
 
   // The coloured line on the inner edge of the lower lid, and the lashes below it.

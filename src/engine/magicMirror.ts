@@ -82,6 +82,7 @@ export function planesFor(look: FaceLook) {
   need(m.highlight.opacity, 'highlight');
   need(m.browSides.opacity, 'browSide');
   need(m.eyeshadow.opacity, 'lid', 'crease');
+  need(m.eyeshadow.opacity && m.eyeshadow.shimmer, 'lidSheen');
   need(m.eyeshadow.innerAmount, 'innerCorner');
   need(m.eyeshadow.cornerAmount, 'outerCorner');
   need(m.eyeliner.opacity, 'liner');
@@ -459,13 +460,25 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
     paint(scaled(lid, shadow.opacity, true), rgb(shadow.color), 0.5);
     paint(scaled(masks.plane('crease'), shadow.opacity * 0.9, true), rgb(shadow.color2), 0.55);
     if (shadow.shimmer) {
-      solid(scaled(lid, shadow.shimmer * shadow.opacity, true), rgb(shadow.color).map((c) => c * 0.18) as RGB, 'lighter');
-      const glitter = glitterFor(size);
-      for (let i = 0; i < count; i++) values[i] = glitter[i] * smoothStep(0, 1, lid[i]) * shadow.shimmer * shadow.opacity;
-      solid(values, [0.55, 0.55, 0.55], 'lighter');
+      const amount = shadow.shimmer * shadow.opacity;
+      solid(scaled(lid, amount, true), rgb(shadow.color).map((c) => c * 0.18) as RGB, 'lighter');
+      if (built.has('lidSheen')) {
+        // Light catching the middle of the lid, sparkling there in the shadow's own colour rather than in white specks.
+        const sheen = masks.plane('lidSheen');
+        const shine = blend(rgb(shadow.color), [1, 1, 1], 0.6);
+        solid(scaled(sheen, amount * 0.5, true), shine, 'screen');
+        const glitter = glitterFor(size);
+        for (let i = 0; i < count; i++) values[i] = glitter[i] * 0.5 * smoothStep(0, 1, lid[i]) * (0.3 + 0.7 * sheen[i]) * amount;
+        solid(values, shine, 'lighter');
+      }
     }
   }
-  if (built.has('innerCorner')) paint(scaled(masks.plane('innerCorner'), shadow.innerAmount, true), rgb(shadow.innerColor), 0.5);
+  if (built.has('innerCorner')) {
+    // A highlight there brightens as well as tints, as much as its colour is light.
+    const color = rgb(shadow.innerColor);
+    paint(scaled(masks.plane('innerCorner'), shadow.innerAmount, true), color, 0.5);
+    solid(scaled(masks.plane('innerCorner'), shadow.innerAmount * 0.6 * luma(color), true), color, 'screen');
+  }
   if (built.has('outerCorner')) paint(scaled(masks.plane('outerCorner'), shadow.cornerAmount, true), rgb(shadow.cornerColor), 0.55);
 
   // The masks are soft at their edges, so thin shapes never reach full strength; a boost makes liner and lashes solid inside.
