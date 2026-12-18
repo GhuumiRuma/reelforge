@@ -2,7 +2,7 @@ import { Check, Flashlight, FlashlightOff, FlipHorizontal2, Frame, Gauge, Layers
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TakeResult } from '../engine/live/session';
-import { MAX_ITEMS, initialLiveState, liveReducer, pictureOnly } from '../engine/live/state';
+import { MAX_ITEMS, initialLiveState, liveReducer, pictureOf, pictureOnly } from '../engine/live/state';
 import type { LiveItem } from '../engine/live/state';
 import { DEFAULT_PREFS, cleanPrefs, formatSpeed, takeSpeeds } from '../engine/live/takes';
 import type { CameraPrefs, Take } from '../engine/live/takes';
@@ -76,9 +76,10 @@ export function Camera({ kit }: { kit?: CameraKit }) {
   };
 
   // Picking the key color needs the camera's own picture: keyed, the cloth is the part that is gone. The effects come
-  // back with the tap, and picking is not offered while filming, so none of this reaches a take.
+  // back with the tap, and picking is not offered while filming, so none of this reaches a take. A kit's graphics step
+  // aside the same way.
   const shown = useMemo(() => (picking ? pictureOnly(state) : state), [picking, state]);
-  const camera = useLiveSession(host, shown, onTake);
+  const camera = useLiveSession(host, shown, onTake, picking ? undefined : kit?.overlays);
   const { session, ready, problem, recording, cutout } = camera;
 
   const selected = state.items.find((item) => item.id === selectedId) ?? null;
@@ -105,6 +106,18 @@ export function Camera({ kit }: { kit?: CameraKit }) {
     toast("Auto cutout couldn't start. Check your connection and try again, or hang a green cloth and use Green screen.", 'error');
     dispatch({ type: 'green', patch: { mode: 'off' } });
   }, [cutout]);
+
+  // A kit can ask for a look. Each new request replaces the picture once, and the person can change it afterwards.
+  const kitLook = kit?.look;
+  useEffect(() => {
+    if (kitLook) dispatch({ type: 'preset', value: kitLook.picture });
+  }, [kitLook]);
+
+  // And it hears what the picture is, so it can keep it as a look.
+  const onPicture = kit?.onPicture;
+  useEffect(() => {
+    onPicture?.(pictureOf(state));
+  }, [onPicture, state.look, state.lookAmount, state.makeup, state.green, state.backdrop, state.frame, state.camera]);
 
   const beginTake = () => {
     if (!session?.startTake(speed, prefs.stopAfter)) return;

@@ -8,6 +8,7 @@
  */
 import { create } from 'zustand';
 import type { TakeResult } from '../../engine/live/session';
+import type { LivePicture } from '../../engine/live/state';
 import { errorMessage } from '../../lib/errors';
 import { plural } from '../../lib/format';
 import { debounce, uid } from '../../lib/util';
@@ -15,11 +16,26 @@ import { toast } from '../../state/store';
 import * as storage from './db';
 import type { StoryTakes } from './db';
 import {
+  DEFAULT_GRAPHICS,
+  GRAPHICS_LIMITS,
+  canAddLook,
+  graphicsCardOf,
+  graphicsFor,
+  newLook,
+  removeLook,
+  renameLook as renameInLooks,
+  sanitizeGraphics,
+  sanitizeLooks,
+  type GraphicsPrefs,
+  type SavedLook,
+} from './graphics';
+import {
   LIMITS,
   addSection as addToScript,
   addStory as addToShow,
   canAddType,
   cardOf,
+  freshName,
   freshScriptName,
   moveSection as moveInScript,
   moveStory as moveInShow,
@@ -37,6 +53,7 @@ import {
   retypeSections,
   retypeStories,
   sanitizeTypes,
+  unlinkLook,
   unlinkScript,
   updateSection as updateInScript,
   updateStory as updateInShow,
@@ -77,6 +94,10 @@ export interface NewsroomState {
   takes: TakeMeta[];
   unsaved: UnsavedTake[];
   prefs: PrompterPrefs;
+  /** the style of the graphics, the same for every story */
+  graphics: GraphicsPrefs;
+  /** the camera setups the presenter saved. They are kept apart from the shows and aren't part of undo */
+  looks: readonly SavedLook[];
   showId: string | null;
   storyId: string | null;
   /** the Desk's first-time note has been read */
@@ -114,6 +135,12 @@ export interface NewsroomState {
   redo(): void;
   dismissIntro(): void;
   setPrefs(patch: Partial<PrompterPrefs>): void;
+  setGraphics(patch: Partial<GraphicsPrefs>): void;
+  /** Keeps a camera setup under a name, and gives its id, or null when the name is empty or as many looks as can be kept are saved. */
+  saveLook(name: string, picture: LivePicture): string | null;
+  renameLook(id: string, name: string): void;
+  /** Deletes a look. The stories filmed in it go back to leaving the camera as it is. */
+  deleteLook(id: string): void;
   /** A recording is starting for the selected story. */
   beginTake(): void;
   /** The recording that began has ended, and its file is ready. */
@@ -197,10 +224,27 @@ const rememberPrefs = debounce(() => {
   remember('prefs', useNewsroom.getState().prefs);
 }, 400);
 
+let graphicsChanged = false;
+const rememberGraphics = debounce(() => {
+  if (!graphicsChanged) return;
+  graphicsChanged = false;
+  remember('graphics', useNewsroom.getState().graphics);
+}, 400);
+
+/** A look is worth telling about when it can't be kept, unlike a choice such as the speed. A rename is saved once the typing pauses. */
+let looksChanged = false;
+const saveLooks = debounce(() => {
+  if (!looksChanged) return;
+  looksChanged = false;
+  enqueue(() => storage.putSetting('looks', useNewsroom.getState().looks)).catch((error) => toast(`Couldn't save your looks. ${errorMessage(error)}`, 'error'));
+}, 400);
+
 /** Starts saving whatever is waiting, and resolves once everything queued so far has been written. */
 export function flushSaves(): Promise<void> {
   autosave.flush();
   rememberPrefs.flush();
+  rememberGraphics.flush();
+  saveLooks.flush();
   return queue;
 }
 
@@ -310,7 +354,19 @@ function rewind(from: Step[], to: Step[]): void {
   publishHistory();
 }
 
-const EDIT_LABELS: Partial<Record<string, string>> = { script: 'Edit script', slug: 'Rename story', seconds: 'Change planned time' };
+const EDIT_LABELS: Partial<Record<string, string>> = {
+  script: 'Edit script',
+  slug: 'Rename story',
+  seconds: 'Change planned time',
+  headline: 'Edit headline',
+  presenter: 'Edit presenter',
+  role: 'Edit role',
+  location: 'Edit location',
+  showBug: 'Change graphics',
+  showLowerThird: 'Change graphics',
+  showTicker: 'Change graphics',
+  lookId: 'Change look',
+};
 
 /** What to call a change to a story, and the key that lets a run of such changes become one step. */
 function describeEdit(id: string, patch: StoryPatch): { label: string; key: string | null } {
@@ -329,6 +385,14 @@ export const activeShow = (s: Pick<NewsroomState, 'shows' | 'showId'>): Show | n
 
 export const activeStory = (s: Pick<NewsroomState, 'shows' | 'showId' | 'storyId'>) =>
   activeShow(s)?.stories.find((x) => x.id === s.storyId) ?? null;
+
+/** The story a recording would be for, with the graphics it would be filmed with. */
+function bindingFor(state: NewsroomState): Binding | null {
+  const show = activeShow(state);
+  const story = activeStory(state);
+  if (!show || !story) return null;
+  return { showId: show.id, storyId: story.id, card: cardOf(story, graphicsCardOf(graphicsFor(story, state.graphics, show))) };
+}
 
 const replaceTakes = (all: readonly TakeMeta[], saved: StoryTakes): TakeMeta[] => [...all.filter((t) => t.storyId !== saved.storyId), ...saved.takes];
 
@@ -388,6 +452,8 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
   takes: [],
   unsaved: [],
   prefs: DEFAULT_PREFS,
+  graphics: DEFAULT_GRAPHICS,
+  looks: [],
   showId: null,
   storyId: null,
   seenIntro: false,
@@ -417,6 +483,8 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
           types: sanitizeTypes(data.settings.get('types')),
           takes: data.takes,
           prefs: sanitizePrefs(data.settings.get('prefs')),
+          graphics: sanitizeGraphics(data.settings.get('graphics')),
+          looks: sanitizeLooks(data.settings.get('looks')),
           showId: show.id,
           storyId: story?.id ?? null,
           seenIntro: data.settings.get('seenIntro') === true,
@@ -638,18 +706,56 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
     rememberPrefs();
   },
 
+  setGraphics(patch) {
+    set((s) => ({ graphics: sanitizeGraphics({ ...s.graphics, ...patch }) }));
+    graphicsChanged = true;
+    rememberGraphics();
+  },
+
+  saveLook(name, picture) {
+    const looks = get().looks;
+    if (!canAddLook(looks)) {
+      toast(`You can keep up to ${GRAPHICS_LIMITS.looks} looks. Delete one to save another.`);
+      return null;
+    }
+    const made = newLook(name, picture);
+    if (!made) return null;
+    const look = { ...made, name: freshName(looks, made.name) };
+    set({ looks: [...looks, look] });
+    looksChanged = true;
+    saveLooks();
+    return look.id;
+  },
+
+  renameLook(id, name) {
+    const looks = renameInLooks(get().looks, id, name);
+    if (looks === get().looks) return;
+    set({ looks });
+    looksChanged = true;
+    saveLooks();
+  },
+
+  deleteLook(id) {
+    const looks = removeLook(get().looks, id);
+    if (looks === get().looks) return;
+    set({ looks });
+    looksChanged = true;
+    saveLooks();
+    // the stories filmed in it leave the camera as it is. A look isn't part of undo, so neither is this
+    const shows = new Map<string, Show>();
+    for (const show of get().shows) {
+      const next = unlinkLook(show, id);
+      if (next !== show) shows.set(show.id, next);
+    }
+    if (shows.size) apply({ shows }, 'Delete look', null);
+  },
+
   beginTake() {
-    const state = get();
-    const show = activeShow(state);
-    const story = activeStory(state);
-    binding = show && story ? { showId: show.id, storyId: story.id, card: cardOf(story) } : null;
+    binding = bindingFor(get());
   },
 
   async finishTake({ file, seconds, speed }) {
-    const state = get();
-    const show = activeShow(state);
-    const story = activeStory(state);
-    const bound = binding ?? (show && story ? { showId: show.id, storyId: story.id, card: cardOf(story) } : null);
+    const bound = binding ?? bindingFor(get());
     binding = null;
     if (!bound) {
       toast("This take couldn't be matched to a story, so it wasn't kept.", 'error');

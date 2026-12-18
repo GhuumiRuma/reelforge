@@ -8,6 +8,7 @@ import { useNewsroomActions } from './context';
 import { LIMITS, SECONDS, allTypes, byName, countWords, scriptTextFor, takesOf } from './model';
 import { NameField, UndoRedo, askForType, wordsNote } from './parts';
 import { activeShow, useNewsroom } from './store';
+import { StoryGraphics } from './StoryGraphics';
 import './newsroom.css';
 
 /** Where the planned-time slider tops out. A story planned longer than this stretches the slider to fit it. */
@@ -207,6 +208,8 @@ export function StorySheet({ storyId, compact, onClose }: Props) {
           {story.script.length >= LIMITS.text && <p className="note">That is as many words as a story can hold.</p>}
         </div>
       )}
+
+      <StoryGraphics story={story} />
 
       {!compact && (
         <>

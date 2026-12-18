@@ -239,6 +239,44 @@ describe('building a frame from the camera state', () => {
       expect(quads).toHaveLength(1);
     });
   });
+
+  describe('graphics over the picture', () => {
+    const bug = { tex: tex('bug', 331, 64), box: { x: 0.5, y: 0.08, w: 0.46, h: 0.05 } };
+    const lower = { tex: tex('lower', 648, 147), box: { x: 0.05, y: 0.585, w: 0.9, h: 0.115 } };
+
+    it('draws them over the frame and under the stickers and text, in the order given', () => {
+      const frame = tex('frame', 720, 1280);
+      const { spec } = buildLiveFrame(
+        stateOf({ items: [sticker('a'), text('b')] }),
+        assets({ frame, overlays: [bug, lower], item: (item) => tex(item.id, 100, 100) }),
+        W,
+        H,
+      );
+      expect(spec.layers.map((l) => l.tex?.key)).toEqual(['frame', 'bug', 'lower', 'a', 'b']);
+    });
+
+    it('lays each one on the whole pixels its box covers, so its picture is drawn at its own size', () => {
+      const { spec } = buildLiveFrame(stateOf(), assets({ overlays: [bug, lower] }), W, H);
+      expect(spec.layers[0]).toMatchObject({ cx: 525.5, cy: 134, w: 331, h: 64, rot: 0, opacity: 1 });
+      expect(spec.layers[1]).toMatchObject({ cx: 360, cy: 822.5, w: 648, h: 147 });
+    });
+
+    it('leaves them out of the pieces a finger can select', () => {
+      const { quads } = buildLiveFrame(stateOf({ items: [sticker('a')] }), assets({ overlays: [bug], item: () => tex('a', 10, 10) }), W, H);
+      expect(quads.map((q) => q.id)).toEqual(['a']);
+    });
+
+    it('draws them before the camera has a picture, and skips a box that is off the frame', () => {
+      const away = { tex: tex('away', 10, 10), box: { x: 1.2, y: 0.1, w: 0.1, h: 0.1 } };
+      const { spec } = buildLiveFrame(stateOf(), assets({ camera: null, overlays: [bug, away] }), W, H);
+      expect(spec.layers.map((l) => l.tex?.key)).toEqual(['bug']);
+    });
+
+    it('is the same frame as before when there are none', () => {
+      const bare = buildLiveFrame(stateOf(), assets(), W, H).spec;
+      expect(buildLiveFrame(stateOf(), assets({ overlays: [] }), W, H).spec).toEqual(bare);
+    });
+  });
 });
 
 describe('finding the item under a finger', () => {

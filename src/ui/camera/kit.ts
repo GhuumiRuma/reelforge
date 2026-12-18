@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react';
+import type { LiveOverlay } from '../../engine/live/overlay';
 import type { RecordingInfo, TakeResult } from '../../engine/live/session';
+import type { LivePicture } from '../../engine/live/state';
 
 /** What the parts of a kit can see of the camera while they are on screen. */
 export interface CameraKitState {
@@ -7,6 +9,11 @@ export interface CameraKitState {
   recording: RecordingInfo | null;
   /** the countdown before a take is running */
   counting: boolean;
+}
+
+/** A request to take a picture on, as a look. Each new object is a new request, even for the same picture. */
+export interface CameraKitLook {
+  picture: LivePicture;
 }
 
 /**
@@ -24,6 +31,19 @@ export interface CameraKit {
   Top?: ComponentType<CameraKitState>;
   /** Above the effect tabs and the record button. */
   Strip?: ComponentType<CameraKitState>;
+  /**
+   * Graphics drawn over the picture and under the stickers, so they are in the preview and in every take. Keep the same
+   * list, and the same painters in it, for as long as what they draw is the same: a new painter makes a new canvas.
+   */
+  overlays?: readonly LiveOverlay[];
+  /**
+   * A look to put on the picture: its grade, makeup, cutout, backdrop, frame and zoom. It is taken on once for each new
+   * object and replaces what was chosen before, which the person can change again. It never touches the camera's saved
+   * settings, and it leaves the mirror alone, which follows the camera in use.
+   */
+  look?: CameraKitLook | null;
+  /** The picture's settings, when the camera opens and whenever they change, so the kit can keep them as a look. */
+  onPicture?(picture: LivePicture): void;
   /** What the button that ends filming says to see and to hear. */
   doneLabel: string;
   /** A take has just started. */

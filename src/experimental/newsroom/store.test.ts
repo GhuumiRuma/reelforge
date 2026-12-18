@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { initialLiveState, pictureOf } from '../../engine/live/state';
 import type { TakeResult } from '../../engine/live/session';
+import { DEFAULT_GRAPHICS, GRAPHICS_LIMITS, TICKER_SPEED } from './graphics';
 import { BUILTIN_TYPES, LIMITS, newScript, newSection, newStory, type TakeMeta } from './model';
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
@@ -699,5 +701,123 @@ describe('the first-time note', () => {
     const again = await open();
     await again.api().load();
     expect(again.api().seenIntro).toBe(true);
+  });
+});
+
+describe('graphics and looks', () => {
+  const plain = pictureOf(initialLiveState(true));
+  const noir = { ...plain, look: 'noir', lookAmount: 0.6 };
+
+  it('keeps the style of the graphics, and brings it back made safe', async () => {
+    const first = await open();
+    await first.api().load();
+    expect(first.api().graphics).toEqual(DEFAULT_GRAPHICS);
+    first.api().setGraphics({ theme: 'glomerulus', network: 'GNN', tickerSpeed: 9_000 });
+    expect(first.api().graphics).toEqual({ ...DEFAULT_GRAPHICS, theme: 'glomerulus', network: 'GNN', tickerSpeed: TICKER_SPEED.max });
+    await first.flushSaves();
+    await first.storage.closeDb();
+
+    const again = await open();
+    await again.api().load();
+    expect(again.api().graphics).toMatchObject({ theme: 'glomerulus', network: 'GNN', tickerSpeed: TICKER_SPEED.max });
+    await (await again.storage.db()).put('settings', { key: 'graphics', value: { theme: 'nope', tickerSpeed: 'fast', network: 5 } });
+    await again.storage.closeDb();
+
+    const third = await open();
+    await third.api().load();
+    expect(third.api().graphics).toEqual(DEFAULT_GRAPHICS);
+  });
+
+  it('keeps each look under a name of its own, and renames, deletes and remembers them', async () => {
+    const o = await open();
+    await o.api().load();
+    const studio = o.api().saveLook('  Studio ', noir)!;
+    const second = o.api().saveLook('studio', plain)!;
+    expect(o.api().looks.map((l) => l.name)).toEqual(['Studio', 'studio 2']);
+    expect(o.api().looks[0].picture).toEqual(noir);
+    expect(o.api().saveLook('   ', plain)).toBeNull();
+    expect(o.api().looks).toHaveLength(2);
+
+    o.api().renameLook(second, 'Outdoor');
+    o.api().renameLook(second, '  ');
+    o.api().renameLook('lk_missing', 'Nothing');
+    expect(o.api().looks.map((l) => l.name)).toEqual(['Studio', 'Outdoor']);
+    await o.flushSaves();
+    await o.storage.closeDb();
+
+    const again = await open();
+    await again.api().load();
+    expect(again.api().looks.map((l) => [l.id, l.name])).toEqual([
+      [studio, 'Studio'],
+      [second, 'Outdoor'],
+    ]);
+    expect(again.api().looks[0].picture).toEqual(noir);
+
+    again.api().deleteLook(studio);
+    again.api().deleteLook(studio);
+    expect(again.api().looks.map((l) => l.id)).toEqual([second]);
+    await again.flushSaves();
+    expect((await again.storage.loadAll()).settings.get('looks')).toEqual([expect.objectContaining({ id: second })]);
+  });
+
+  it('stops at the look limit, and says so', async () => {
+    const o = await open();
+    await o.api().load();
+    o.useNewsroom.setState({ looks: Array.from({ length: GRAPHICS_LIMITS.looks }, (_, i) => ({ id: `lk_${i}`, name: `Look ${i}`, picture: plain })) });
+    expect(o.api().saveLook('One more', plain)).toBeNull();
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining(`${GRAPHICS_LIMITS.looks} looks`));
+    expect(o.api().looks).toHaveLength(GRAPHICS_LIMITS.looks);
+  });
+
+  it('leaves a deleted look’s stories as they were with the camera, in every show, and keeps that out of undo', async () => {
+    const o = await open();
+    await o.api().load();
+    const look = o.api().saveLook('Studio', noir)!;
+    o.api().createShow('Late news');
+    o.api().updateStory(storyIds(o)[0], { lookId: look });
+    expect(o.api().undoLabel).toBe('Change look');
+    const first = o.api().shows.find((s) => s.name !== 'Late news')!.id;
+    o.api().selectShow(first);
+    o.api().updateStory(storyIds(o)[1], { lookId: look });
+    expect(o.api().undoLabel).toBe('Change look');
+
+    o.api().deleteLook(look);
+    expect(o.api().looks).toEqual([]);
+    for (const show of o.api().shows) expect(show.stories.every((s) => s.lookId === null)).toBe(true);
+    expect(o.api().undoLabel).toBe('Change look');
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).shows.every((s) => s.stories.every((st) => st.lookId === null))).toBe(true);
+  });
+
+  it('films a story with the graphics it has when recording starts, and keeps them with the take', async () => {
+    const o = await open();
+    await o.api().load();
+    const [a] = storyIds(o);
+    o.api().setGraphics({ theme: 'glomerulus', network: 'GNN', lines: 'First\nSecond' });
+    o.api().updateStory(a, { headline: 'Big news', presenter: 'Ana', role: 'Anchor', location: 'Studio', showTicker: true });
+    o.api().beginTake();
+    // the screen locks the story while recording, but a take keeps what it was recorded with
+    o.api().updateStory(a, { showBug: false, headline: 'Later' });
+    await o.api().finishTake(recording());
+
+    expect(o.api().takes[0].card).toEqual({
+      typeId: 'open',
+      headline: 'Big news',
+      presenter: 'Ana',
+      role: 'Anchor',
+      location: 'Studio',
+      graphics: { theme: 'glomerulus', bug: 'GNN', lowerThird: true, ticker: expect.stringContaining('First') },
+    });
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).takes[0].card.graphics).toMatchObject({ theme: 'glomerulus', bug: 'GNN' });
+  });
+
+  it('names what a change to the graphics does for undo', async () => {
+    const o = await open();
+    await o.api().load();
+    o.api().updateStory(storyIds(o)[0], { showTicker: true });
+    expect(o.api().undoLabel).toBe('Change graphics');
+    o.api().updateStory(storyIds(o)[0], { headline: 'A new one' });
+    expect(o.api().undoLabel).toBe('Edit headline');
   });
 });

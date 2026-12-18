@@ -10,6 +10,7 @@ import { Sheet, Toggle } from '../../ui/common';
 import { confirmDialog } from '../../ui/dialog';
 import { assembleTake } from './assemble';
 import { getTakeBlob } from './db';
+import { graphicsNote } from './graphics';
 import { takesOf } from './model';
 import { activeShow, useNewsroom } from './store';
 import './newsroom.css';
@@ -105,6 +106,8 @@ export function ReviewSheet({ storyId, compact, onClose }: Props) {
           {ready?.unreadable ? 'This take’s video can’t be read. It may have been removed from this device.' : 'Opening the take…'}
         </div>
       )}
+
+      <p className="note">{graphicsNote(take.card.graphics)}</p>
 
       <ol className="nr-list nr-takes" aria-label="Takes">
         {list.map((t, i) => (

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { newScript, newShow, type TakeMeta } from './model';
+import { NO_GRAPHICS, newScript, newShow, type TakeMeta } from './model';
 
 let loaded: typeof import('./db') | null = null;
 
@@ -35,7 +35,7 @@ const take = (id: string, patch: Partial<TakeMeta> = {}): TakeMeta => ({
   name: `${id}.mp4`,
   current: true,
   refined: false,
-  card: { typeId: 'top-story', headline: 'H', presenter: 'P', role: 'R', location: '' },
+  card: { typeId: 'top-story', headline: 'H', presenter: 'P', role: 'R', location: '', graphics: NO_GRAPHICS },
   ...patch,
 });
 const video = (text: string) => new Blob([text], { type: 'video/mp4' });

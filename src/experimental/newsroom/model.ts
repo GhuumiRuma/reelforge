@@ -21,7 +21,13 @@ export const LIMITS = {
   text: 200_000,
   name: 80,
   field: 120,
+  /** characters the ticker crawls through at most */
+  ticker: 1000,
 } as const;
+
+/** The looks of the graphics. Classic is red and white, Glomerulus is maroon and gold. */
+export const THEME_IDS = ['classic', 'glomerulus'] as const;
+export type ThemeId = (typeof THEME_IDS)[number];
 
 /** A story's target running time, in seconds. It sets the rundown total and what Fit to time aims for. */
 export const SECONDS = { min: 5, max: 3600, fallback: 60 } as const;
@@ -113,6 +119,14 @@ export interface Story {
   script: string;
   /** the library script this story reads, or null to read its own text */
   scriptId: string | null;
+  /** put the network bug over this story */
+  showBug: boolean;
+  /** put a lower third over it, with the headline and who is speaking */
+  showLowerThird: boolean;
+  /** put the ticker over it */
+  showTicker: boolean;
+  /** the saved look this story is filmed in, or null to leave the camera as it is */
+  lookId: string | null;
 }
 
 export type StoryPatch = Partial<Omit<Story, 'id'>>;
@@ -141,6 +155,20 @@ export interface Script {
   sections: ScriptSection[];
 }
 
+/** The graphics that were baked into a take, as text, so a take can say what it has and an editor can put them on again. */
+export interface GraphicsCard {
+  theme: ThemeId;
+  /** the words on the network bug, or null when there was none */
+  bug: string | null;
+  /** whether a lower third showed the card's headline, presenter, role and location */
+  lowerThird: boolean;
+  /** what the ticker crawled, or null when there was none */
+  ticker: string | null;
+}
+
+/** What a take has when no graphic was on it, as with every take made before there were graphics. */
+export const NO_GRAPHICS: GraphicsCard = { theme: 'classic', bug: null, lowerThird: false, ticker: null };
+
 /** What a story looked like when a take was recorded, so a graphic can be put on that take again later. */
 export interface StoryCard {
   typeId: string;
@@ -148,6 +176,7 @@ export interface StoryCard {
   presenter: string;
   role: string;
   location: string;
+  graphics: GraphicsCard;
 }
 
 /** A recording of a story. The video bytes are stored beside it under the same id. */
@@ -179,10 +208,10 @@ export function statusOf(take: TakeMeta | null | undefined): StoryStatus {
   return take.refined ? 'ready' : 'edit';
 }
 
-/** A story as the card a take keeps. */
-export function cardOf(story: Story): StoryCard {
+/** A story as the card a take keeps, with the graphics that were on it. */
+export function cardOf(story: Story, graphics: GraphicsCard = NO_GRAPHICS): StoryCard {
   const { typeId, headline, presenter, role, location } = story;
-  return { typeId, headline, presenter, role, location };
+  return { typeId, headline, presenter, role, location, graphics };
 }
 
 /** Each story's current take. A story whose takes carry no current flag falls back to the latest of them. */
@@ -242,6 +271,10 @@ export function newStory(typeId = 'top-story', patch: StoryPatch = {}, custom: r
     seconds: type.seconds,
     script: '',
     scriptId: null,
+    showBug: true,
+    showLowerThird: true,
+    showTicker: false,
+    lookId: null,
     ...patch,
   };
 }
@@ -281,13 +314,18 @@ export function newScript(name = 'New script', now = Date.now()): Script {
   return { id: uid('sc_'), name, touchedAt: now, sections: [newSection()] };
 }
 
-/** `base` when no script has that name yet, else "base 2", "base 3" and so on. Names compare without regard to case. */
-export function freshScriptName(scripts: readonly Script[], base = 'New script'): string {
-  const taken = new Set(scripts.map((s) => s.name.trim().toLowerCase()));
+/** `base` when nothing in the list has that name yet, else "base 2", "base 3" and so on. Names compare without regard to case. */
+export function freshName(items: readonly { name: string }[], base: string): string {
+  const taken = new Set(items.map((s) => s.name.trim().toLowerCase()));
   for (let n = 1; ; n++) {
     const name = n === 1 ? base : `${base} ${n}`;
     if (!taken.has(name.toLowerCase())) return name;
   }
+}
+
+/** A name for a new script that no other script has. */
+export function freshScriptName(scripts: readonly Script[], base = 'New script'): string {
+  return freshName(scripts, base);
 }
 
 /** A copy of the script with a new name, cut to length. A name with nothing in it changes nothing. */
@@ -355,6 +393,12 @@ export function unlinkScript(show: Show, scriptId: string): Show {
   return { ...show, stories: show.stories.map((s) => (s.scriptId === scriptId ? { ...s, scriptId: null, script: '' } : s)) };
 }
 
+/** A copy of the show where the stories filmed in this look leave the camera as it is. */
+export function unlinkLook(show: Show, lookId: string): Show {
+  if (!show.stories.some((s) => s.lookId === lookId)) return show;
+  return { ...show, stories: show.stories.map((s) => (s.lookId === lookId ? { ...s, lookId: null } : s)) };
+}
+
 /** How many stories, across all the shows, read each script. */
 export function scriptUsage(shows: readonly Show[]): Map<string, number> {
   const uses = new Map<string, number>();
@@ -409,8 +453,8 @@ export function plannedSeconds(show: Show): number {
   return show.stories.reduce((sum, s) => sum + s.seconds, 0);
 }
 
-/** Cuts a text to a length without leaving half of an emoji or other surrogate pair at the end. */
-function cut(value: unknown, max: number): string {
+/** Cuts a text to a length without leaving half of an emoji or other surrogate pair at the end. Anything but a text is an empty one. */
+export function cut(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
   if (value.length <= max) return value;
   const last = value.charCodeAt(max - 1);
@@ -424,12 +468,14 @@ function fit(patch: StoryPatch): StoryPatch {
     if (next[key] !== undefined) next[key] = cut(next[key], key === 'slug' ? LIMITS.name : LIMITS.field);
   }
   if (next.script !== undefined) next.script = cut(next.script, LIMITS.text);
+  if (next.lookId !== undefined) next.lookId = idOf(next.lookId);
   return next;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const finite = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
-const idOf = (v: unknown): string | null => (typeof v === 'string' && v !== '' && v.length <= 64 ? v : null);
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+export const finite = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+/** A saved item's id: a text of up to 64 characters, or null. */
+export const idOf = (v: unknown): string | null => (typeof v === 'string' && v !== '' && v.length <= 64 ? v : null);
 
 function sanitizeStory(raw: unknown): Story | null {
   if (!isRecord(raw)) return null;
@@ -449,6 +495,10 @@ function sanitizeStory(raw: unknown): Story | null {
     seconds: clampSeconds(finite(raw.seconds, SECONDS.fallback)),
     script: cut(raw.script, LIMITS.text),
     scriptId: idOf(raw.scriptId),
+    showBug: raw.showBug !== false,
+    showLowerThird: raw.showLowerThird !== false,
+    showTicker: raw.showTicker === true,
+    lookId: idOf(raw.lookId),
   };
 }
 
@@ -501,6 +551,18 @@ export function sanitizeTypes(raw: unknown): RundownType[] {
   return types;
 }
 
+/** A take's graphics read back from storage. A take with none on record (one made before there were graphics) had none. */
+function sanitizeGraphicsCard(raw: unknown): GraphicsCard {
+  if (!isRecord(raw)) return NO_GRAPHICS;
+  const words = (v: unknown, max: number) => cut(v, max).trim() || null;
+  return {
+    theme: THEME_IDS.find((id) => id === raw.theme) ?? NO_GRAPHICS.theme,
+    bug: words(raw.bug, LIMITS.name),
+    lowerThird: raw.lowerThird === true,
+    ticker: words(raw.ticker, LIMITS.ticker),
+  };
+}
+
 /** A take's record read back from storage or a backup, or null when it isn't one. */
 export function sanitizeTake(raw: unknown): TakeMeta | null {
   if (!isRecord(raw)) return null;
@@ -528,6 +590,7 @@ export function sanitizeTake(raw: unknown): TakeMeta | null {
       presenter: cut(card.presenter, LIMITS.field),
       role: cut(card.role, LIMITS.field),
       location: cut(card.location, LIMITS.field),
+      graphics: sanitizeGraphicsCard(card.graphics),
     },
   };
 }

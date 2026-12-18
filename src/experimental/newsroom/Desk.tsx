@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, Clapperboard, Film, Info, Pencil, Plus, ScrollText, Tags, Trash2, Video } from 'lucide-react';
+import { ChevronDown, Clapperboard, Film, Info, Palette, Pencil, Plus, ScrollText, Tags, Trash2, Video } from 'lucide-react';
 import { errorMessage } from '../../lib/errors';
 import { plural } from '../../lib/format';
 import { formatTime } from '../../lib/util';
@@ -26,7 +26,7 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
   const custom = useNewsroom((s) => s.types);
   const seenIntro = useNewsroom((s) => s.seenIntro);
   const saving = useNewsroom((s) => s.unsaved.some((u) => u.saving));
-  const { editStory, editScript, reviewStory, manageTypes } = useNewsroomActions();
+  const { editStory, editScript, reviewStory, manageTypes, openGraphics } = useNewsroomActions();
   const [opening, setOpening] = useState(false);
   const current = useMemo(() => currentTakes(takes), [takes]);
   if (!show) return null;
@@ -186,7 +186,7 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
         Add story
       </button>
 
-      <div className="btn-row">
+      <div className="btn-row nr-tools">
         <button type="button" className="secondary-btn" aria-haspopup="dialog" onClick={() => editScript()}>
           <ScrollText size={20} aria-hidden />
           Scripts
@@ -194,6 +194,10 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
         <button type="button" className="secondary-btn" aria-haspopup="dialog" onClick={manageTypes}>
           <Tags size={20} aria-hidden />
           Types
+        </button>
+        <button type="button" className="secondary-btn" aria-haspopup="dialog" onClick={openGraphics}>
+          <Palette size={20} aria-hidden />
+          Graphics
         </button>
       </div>
 

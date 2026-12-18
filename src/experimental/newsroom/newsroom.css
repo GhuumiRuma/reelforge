@@ -693,3 +693,28 @@
   flex: 1 1 150px;
   min-width: 0;
 }
+
+/* ------------------------------------------------------------------ graphics and looks */
+
+/* Two tools to a row where they fit, the last one as wide as the row; all three on a wide one. */
+.btn-row.nr-tools {
+  flex-wrap: wrap;
+}
+
+.btn-row.nr-tools > * {
+  flex: 1 1 140px;
+}
+
+/* A stand-in for the picture the graphics sit over. It is the same in light and dark: the graphics are made for any picture. */
+.nr-gfx-preview {
+  overflow: hidden;
+  border-radius: calc(12px * var(--rs));
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, #5b6472, #2a2f39);
+}
+
+.nr-gfx-preview canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}

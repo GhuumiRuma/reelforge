@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent, WheelEvent } from 'react';
 import { ChevronDown, ChevronUp, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { clamp, formatTime } from '../../lib/util';
@@ -7,9 +7,9 @@ import { useNewsroomActions } from './context';
 import { countWords, scriptTextFor } from './model';
 import { pixelsPerSecond, nudge, progressOf, READ_LINE, secondsLeft, stepPage, stepScroll, stepWpm, WPM } from './prompter';
 import { activeStory, useNewsroom } from './store';
+import { useReducedMotion } from './useReducedMotion';
 import './newsroom.css';
 
-const REDUCED = '(prefers-reduced-motion: reduce)';
 /** How far an arrow key moves the text, in pixels. */
 const ARROW = 48;
 /** How far a finger has to move before a touch on the script is a drag and not a tap, in pixels. */
@@ -19,21 +19,6 @@ interface Drag {
   id: number;
   y: number;
   moved: boolean;
-}
-
-function watchMotion(notify: () => void): () => void {
-  const query = window.matchMedia?.(REDUCED);
-  query?.addEventListener('change', notify);
-  return () => query?.removeEventListener('change', notify);
-}
-
-/** Whether the system asks for less motion. Then the script moves a page at a time and never scrolls by itself. */
-function useReducedMotion(): boolean {
-  return useSyncExternalStore(
-    watchMotion,
-    () => window.matchMedia?.(REDUCED).matches ?? false,
-    () => false,
-  );
 }
 
 /**

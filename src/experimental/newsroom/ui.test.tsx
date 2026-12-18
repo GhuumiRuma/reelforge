@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { initialLiveState, pictureOf } from '../../engine/live/state';
 import type { CameraKitState } from '../../ui/camera/kit';
+import { DEFAULT_GRAPHICS, GRAPHICS_LIMITS, type SavedLook } from './graphics';
 import { cardOf, newScript, newShow, updateStory, type Script, type Show, type TakeMeta } from './model';
 import { DEFAULT_PREFS } from './prompter';
 import type { NewsroomState, UnsavedTake } from './store';
@@ -15,6 +17,7 @@ vi.mock('./store', async (importOriginal) => {
 });
 
 const { Desk } = await import('./Desk');
+const { GraphicsSheet } = await import('./GraphicsSheet');
 const { NewsroomScreen } = await import('./NewsroomScreen');
 const { PrompterDock } = await import('./PrompterDock');
 const { PrompterSheet } = await import('./PrompterSheet');
@@ -53,6 +56,8 @@ function open(over: Partial<NewsroomState> = {}, script = SCRIPT): Show {
     takes: [],
     unsaved: [],
     prefs: DEFAULT_PREFS,
+    graphics: DEFAULT_GRAPHICS,
+    looks: [],
     showId: show.id,
     storyId: show.stories[1].id,
     seenIntro: true,
@@ -91,6 +96,8 @@ function takeOf(show: Show, at: number, over: Partial<TakeMeta> = {}): TakeMeta 
 }
 
 const unsaved = (show: Show, error: string | null): UnsavedTake => ({ meta: takeOf(show, 1), file: new File(['x'], 'Take.webm'), saving: error === null, error });
+
+const look = (name: string): SavedLook => ({ id: `lk_${name.toLowerCase().replace(/\W+/g, '_')}`, name, picture: pictureOf(initialLiveState()) });
 
 beforeEach(() => open());
 
@@ -188,6 +195,14 @@ describe('the story strip', () => {
     expect(renderToStaticMarkup(<SegmentStrip {...recording} />)).not.toContain(review);
   });
 
+  it('opens the graphics and looks between takes, even with no story chosen, and not during one', () => {
+    const graphics = 'aria-label="Graphics and looks"';
+    expect(renderToStaticMarkup(<SegmentStrip {...idle} />)).toContain(graphics);
+    for (const state of [counting, recording]) expect(renderToStaticMarkup(<SegmentStrip {...state} />)).not.toContain(graphics);
+    open({ storyId: null });
+    expect(renderToStaticMarkup(<SegmentStrip {...idle} />)).toContain(graphics);
+  });
+
   it('tells of a take that wasn’t saved between takes, and not during one', () => {
     const show = open();
     fake.state = { ...fake.state, unsaved: [unsaved(show, 'The phone is full.')] };
@@ -230,10 +245,10 @@ describe('the desk', () => {
     expect(html).not.toContain('aria-label="Review takes of Top story"');
   });
 
-  it('opens the script library and the story types, and shows its first-run note only until it is dismissed', () => {
+  it('opens the script library, the story types and the graphics, and shows its first-run note only until it is dismissed', () => {
     const html = desk();
-    expect(html).toContain('Scripts</button>');
-    expect(html).toContain('Types</button>');
+    expect(html).toContain('class="btn-row nr-tools"');
+    for (const tool of ['Scripts', 'Types', 'Graphics']) expect(html).toContain(`${tool}</button>`);
     expect(html).not.toContain('The teleprompter is only for you');
     open({ seenIntro: false });
     const intro = desk();
@@ -311,7 +326,8 @@ describe('the story sheet', () => {
     expect(html).toContain('value="Top story"');
     expect(html).toContain('aria-pressed="true">Top story</button>');
     expect(html).toContain('aria-pressed="true">Its own</button>');
-    expect(html.match(/aria-pressed="true"/g)).toHaveLength(2);
+    // the type, where the words come from, and the look, which is none
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(3);
     expect(html).toContain(`>${SCRIPT}</textarea>`);
     expect(html).toContain('5 words · about 00:02 at 150 wpm · planned 01:00');
   });
@@ -341,6 +357,61 @@ describe('the story sheet', () => {
 
   it('leaves nothing to draw for a story that is gone', () => {
     expect(renderToStaticMarkup(<StorySheet storyId="st_gone" compact={false} onClose={() => undefined} />)).toBe('');
+  });
+
+  describe('the graphics of a story', () => {
+    /** The chosen story, changed as `patch` says. */
+    function change(patch: Parameters<typeof updateStory>[2], over: Partial<NewsroomState> = {}) {
+      const show = open(over);
+      fake.state = { ...fake.state, shows: [updateStory(show, show.stories[1].id, patch)] };
+    }
+    const switched = (html: string, label: string) => html.match(new RegExp(`aria-checked="(true|false)"><span>${label}<`))?.[1];
+
+    it('sets the words of its lower third, and which of the graphics are on', () => {
+      change({ headline: 'Budget vote', presenter: 'Ava Lin', role: 'Reporter', location: 'City Hall', showBug: false, showTicker: true });
+      const html = sheet(false);
+      for (const [label, value] of [['Headline', 'Budget vote'], ['Presenter', 'Ava Lin'], ['Role', 'Reporter'], ['Location', 'City Hall']]) {
+        expect(html).toMatch(new RegExp(`>${label}</label><input[^>]*value="${value}"`));
+      }
+      expect(switched(html, 'Network bug')).toBe('false');
+      expect(switched(html, 'Lower third')).toBe('true');
+      expect(switched(html, 'Ticker')).toBe('true');
+    });
+
+    it('starts with the bug and the lower third on and the ticker off, as a new story has them', () => {
+      const html = sheet(false);
+      expect([switched(html, 'Network bug'), switched(html, 'Lower third'), switched(html, 'Ticker')]).toEqual(['true', 'true', 'false']);
+    });
+
+    it('is filmed as the camera is set, until a saved look is chosen, and says how to make one', () => {
+      const html = sheet(false);
+      expect(html).toContain('aria-pressed="true">Unchanged</button>');
+      expect(html).toContain('Set the camera the way you like it, then save it as a look in the camera.');
+      expect(html).not.toContain('The camera takes on this look when the story opens.');
+    });
+
+    it('offers each saved look, and marks the one the story is filmed in', () => {
+      change({ lookId: look('Outdoor').id }, { looks: [look('Studio'), look('Outdoor')] });
+      const html = sheet(false);
+      expect(html).toContain('aria-pressed="true">Outdoor</button>');
+      expect(html).toContain('aria-pressed="false">Studio</button>');
+      expect(html).toContain('aria-pressed="false">Unchanged</button>');
+      expect(html).toContain('The camera takes on this look when the story opens. Unchanged leaves it as you set it.');
+    });
+
+    it('counts a look that was deleted as none, so the story is never filmed in a look that isn’t there', () => {
+      change({ lookId: 'lk_gone' }, { looks: [look('Studio')] });
+      const html = sheet(false);
+      expect(html).toContain('aria-pressed="true">Unchanged</button>');
+      expect(html).toContain('aria-pressed="false">Studio</button>');
+    });
+
+    it('is the same in the camera, where a story is set as it is about to be filmed', () => {
+      change({ presenter: 'Ava Lin' });
+      const html = sheet(true);
+      expect(html).toContain('Graphics in this story');
+      expect(html).toMatch(/>Presenter<\/label><input[^>]*value="Ava Lin"/);
+    });
   });
 
   describe('reading from a script', () => {
@@ -480,6 +551,83 @@ describe('the story types', () => {
   });
 });
 
+describe('the graphics and looks', () => {
+  const sheet = (live: boolean) => renderToStaticMarkup(<GraphicsSheet live={live} onClose={() => undefined} />);
+  /** Whether the button that saves the camera as a look can't be pressed. */
+  const saveDisabled = (html: string) => /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Save current look/.test(html);
+
+  it('sets the theme, the names and the ticker for every story, at the desk and in the camera', () => {
+    for (const live of [false, true]) {
+      const html = sheet(live);
+      expect(html).toContain('Graphics and looks</h2>');
+      expect(html).toContain('aria-label="Theme of the graphics"');
+      expect(html).toContain('aria-pressed="true">Classic</button>');
+      expect(html).toContain('aria-pressed="false">Glomerulus</button>');
+      for (const label of ['Network name', 'Ticker tag', 'Ticker slogan', 'Ticker headlines']) expect(html).toContain(`>${label}</label>`);
+      expect(html).toContain('value="HEADLINES"');
+      expect(html).toContain('aria-label="Ticker speed"');
+      expect(html).toContain('120 px/s');
+      expect(html).toContain('Left empty, the ticker runs the headlines of the show’s own stories.');
+    }
+  });
+
+  it('suggests the name of the show for the network until another is typed', () => {
+    expect(sheet(true)).toContain('placeholder="Evening news"');
+    open({ graphics: { ...DEFAULT_GRAPHICS, theme: 'glomerulus', network: 'Channel 9', tickerSpeed: 200 } });
+    const html = sheet(true);
+    expect(html).toContain('value="Channel 9"');
+    expect(html).toContain('aria-pressed="true">Glomerulus</button>');
+    expect(html).toContain('200 px/s');
+  });
+
+  it('shows the graphics as they sit over the picture at the desk, where there is no camera to show them', () => {
+    const desk = sheet(false);
+    expect(desk).toContain('class="sheet tall"');
+    expect(desk).toContain('<canvas');
+    expect(desk).toContain('aria-label="The network bug, the lower third and the ticker, as they sit over the picture"');
+    expect(desk.indexOf('<canvas')).toBeLessThan(desk.indexOf('Theme of the graphics'));
+    expect(desk.indexOf('Theme of the graphics')).toBeLessThan(desk.indexOf('>Looks</span>'));
+    const camera = sheet(true);
+    expect(camera).not.toContain('class="sheet tall"');
+    expect(camera).not.toContain('<canvas');
+  });
+
+  it('lists the looks at the desk to rename and delete, and says how one is made when there are none', () => {
+    const none = sheet(false);
+    expect(none).toContain('No looks yet');
+    expect(none).toContain('Open the camera, set the picture, and save it as a look there.');
+    expect(none).not.toContain('aria-label="Your looks"');
+    open({ looks: [look('Studio'), look('Outdoor')] });
+    const html = sheet(false);
+    expect(html).toContain('aria-label="Your looks"');
+    expect(html).toContain('value="Studio"');
+    expect(html).toContain('aria-label="Name of look 2"');
+    expect(html).toContain('aria-label="Delete Outdoor"');
+    expect(html).toContain('Choose one in a story to film it that way.');
+    expect(html).not.toContain('No looks yet');
+    expect(html).not.toContain('Save current look');
+  });
+
+  it('puts a look on the camera with a tap, ahead of the style, and saves the picture as it is set', () => {
+    open({ looks: [look('Studio')] });
+    const html = sheet(true);
+    for (const chip of ['Plain', 'Studio']) expect(html).toContain(`>${chip}</button>`);
+    expect(html).toContain('Save current look</button>');
+    expect(saveDisabled(html)).toBe(false);
+    expect(html).toContain('Set the picture the way you like it, then save it. A look keeps the filter, makeup, cutout, backdrop, frame and zoom.');
+    expect(html.indexOf('Save current look')).toBeLessThan(html.indexOf('Theme of the graphics'));
+    expect(html).not.toContain('aria-label="Your looks"');
+  });
+
+  it('stops offering to save a look when there can be no more', () => {
+    open({ looks: Array.from({ length: GRAPHICS_LIMITS.looks }, (_, i) => look(`Look ${i + 1}`)) });
+    const html = sheet(true);
+    expect(saveDisabled(html)).toBe(true);
+    expect(html).toContain('That’s the most looks there can be. Delete one at the desk to save another.');
+    expect(html).not.toContain('Set the picture the way you like it');
+  });
+});
+
 describe('looking over takes', () => {
   const review = (compact = false) => renderToStaticMarkup(<ReviewSheet storyId={fake.state.storyId!} compact={compact} onClose={() => undefined} />);
 
@@ -520,6 +668,14 @@ describe('looking over takes', () => {
     expect(review()).toContain('Open in editor');
     expect(review(true)).not.toContain('Open in editor');
     expect(review(true)).toContain('Delete take');
+  });
+
+  it('says which graphics the take it opens on was filmed with', () => {
+    const show = twoTakes();
+    expect(review()).toContain('No graphics are in this take.');
+    const card = cardOf(show.stories[1], { theme: 'classic', bug: 'Evening news', lowerThird: true, ticker: null });
+    fake.state = { ...fake.state, takes: [takeOf(show, 1, { id: 'tk_old', current: true, card }), takeOf(show, 1, { id: 'tk_new', createdAt: NOW + 60_000, current: false })] };
+    expect(review()).toContain('Graphics in this take: the network bug and a lower third.');
   });
 
   it('draws nothing for a story with no takes', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_TYPES,
   LIMITS,
+  NO_GRAPHICS,
   RETYPE_TO,
   SECONDS,
   addSection,
@@ -11,6 +12,7 @@ import {
   cardOf,
   countWords,
   currentTakes,
+  freshName,
   freshScriptName,
   moveSection,
   moveStory,
@@ -40,6 +42,7 @@ import {
   statusOf,
   takesOf,
   typeOf,
+  unlinkLook,
   unlinkScript,
   updateSection,
   updateStory,
@@ -60,7 +63,7 @@ const take = (patch: Partial<TakeMeta> = {}): TakeMeta => ({
   name: 'Take.mp4',
   current: false,
   refined: false,
-  card: { typeId: 'top-story', headline: '', presenter: '', role: '', location: '' },
+  card: { typeId: 'top-story', headline: '', presenter: '', role: '', location: '', graphics: NO_GRAPHICS },
   ...patch,
 });
 
@@ -131,7 +134,9 @@ describe('takes', () => {
 
   it('keeps the story’s words and name for the take', () => {
     const story = newStory('guest', { headline: 'H', presenter: 'P', role: 'R', location: 'L' });
-    expect(cardOf(story)).toEqual({ typeId: 'guest', headline: 'H', presenter: 'P', role: 'R', location: 'L' });
+    expect(cardOf(story)).toEqual({ typeId: 'guest', headline: 'H', presenter: 'P', role: 'R', location: 'L', graphics: NO_GRAPHICS });
+    const graphics = { theme: 'glomerulus' as const, bug: 'WXYZ', lowerThird: true, ticker: 'Top of the hour' };
+    expect(cardOf(story, graphics).graphics).toEqual(graphics);
   });
 });
 
@@ -195,6 +200,16 @@ describe('the running order', () => {
     expect(typeOf('gone').name).toBe('Story');
     expect(newStory('gone').slug).toBe('New story');
   });
+
+  it('starts a story with the bug and the lower third on, the ticker off and the camera left as it is', () => {
+    expect(newStory()).toMatchObject({ showBug: true, showLowerThird: true, showTicker: false, lookId: null });
+    const show = newShow('S', 1);
+    const [first, second] = show.stories;
+    const changed = updateStory(show, first.id, { showTicker: true, lookId: 'lk_1' });
+    expect(changed.stories[0]).toMatchObject({ showTicker: true, lookId: 'lk_1' });
+    expect(changed.stories[1]).toBe(second);
+    expect(updateStory(changed, first.id, { lookId: 'x'.repeat(200) }).stories[0].lookId).toBeNull();
+  });
 });
 
 describe('reading data back', () => {
@@ -237,6 +252,35 @@ describe('reading data back', () => {
       refined: false,
     });
     expect(sanitizeTake({ id: 't' })).toBeNull();
+  });
+
+  it('reads a story’s graphics back, defaulting the bug and lower third on and the ticker off', () => {
+    const [plain, set, odd] = sanitizeShow({
+      id: 'sh_1',
+      stories: [
+        { id: 'a' },
+        { id: 'b', showBug: false, showLowerThird: false, showTicker: true, lookId: 'lk_1' },
+        { id: 'c', showBug: 'no', showTicker: 'yes', lookId: 7 },
+      ],
+    })!.stories;
+    expect(plain).toMatchObject({ showBug: true, showLowerThird: true, showTicker: false, lookId: null });
+    expect(set).toMatchObject({ showBug: false, showLowerThird: false, showTicker: true, lookId: 'lk_1' });
+    expect(odd).toMatchObject({ showBug: true, showTicker: false, lookId: null });
+  });
+
+  it('reads a take’s graphics back, and none for a take made before there were graphics', () => {
+    const card = { typeId: 'open', headline: 'H' };
+    expect(sanitizeTake({ id: 't', showId: 's', storyId: 'x', card })!.card.graphics).toEqual(NO_GRAPHICS);
+    const graphics = { theme: 'glomerulus', bug: '  WXYZ  ', lowerThird: true, ticker: 'x'.repeat(LIMITS.ticker + 50) };
+    expect(sanitizeTake({ id: 't', showId: 's', storyId: 'x', card: { ...card, graphics } })!.card.graphics).toEqual({
+      theme: 'glomerulus',
+      bug: 'WXYZ',
+      lowerThird: true,
+      ticker: 'x'.repeat(LIMITS.ticker),
+    });
+    const junk = { theme: 'neon', bug: '   ', lowerThird: 'yes', ticker: 5 };
+    expect(sanitizeTake({ id: 't', showId: 's', storyId: 'x', card: { ...card, graphics: junk } })!.card.graphics).toEqual(NO_GRAPHICS);
+    expect(sanitizeTake({ id: 't', showId: 's', storyId: 'x', card: { ...card, graphics: 'junk' } })!.card.graphics).toEqual(NO_GRAPHICS);
   });
 
   it('reads back only the custom types that make sense, and never more than the cap', () => {
@@ -368,6 +412,19 @@ describe('the script library', () => {
     expect(fixed.stories.slice(0, 2).every((s) => s.scriptId === null && s.script === '')).toBe(true);
     expect(fixed.stories[2].script).toBe(show.stories[2].script);
     expect(unlinkScript(show, 'sc_1')).toBe(show);
+  });
+
+  it('names anything new so that no two match, whatever their case', () => {
+    expect(freshName([], 'Look')).toBe('Look');
+    expect(freshName([{ name: ' LOOK ' }, { name: 'look 2' }], 'Look')).toBe('Look 3');
+  });
+
+  it('sends the stories filmed in a deleted look back to leaving the camera as it is', () => {
+    const show = newShow('S', 1);
+    const tagged = { ...show, stories: show.stories.map((s, i) => (i < 2 ? { ...s, lookId: 'lk_1' } : { ...s, lookId: 'lk_2' })) };
+    const fixed = unlinkLook(tagged, 'lk_1');
+    expect(fixed.stories.map((s) => s.lookId)).toEqual([null, null, 'lk_2', 'lk_2', 'lk_2']);
+    expect(unlinkLook(show, 'lk_1')).toBe(show);
   });
 
   it('counts the stories that read each script, across shows', () => {

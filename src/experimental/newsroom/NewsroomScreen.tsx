@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { initialLiveState, pictureOf, type LivePicture } from '../../engine/live/state';
 import { goHome } from '../../lib/route';
 import { Camera } from '../../ui/Camera';
+import type { CameraKit, CameraKitLook } from '../../ui/camera/kit';
 import { Progress } from '../../ui/common';
 import { NewsroomProvider, type NewsroomActions } from './context';
 import { Desk } from './Desk';
+import { GraphicsSheet } from './GraphicsSheet';
 import { newsroomKit } from './newsroomKit';
 import { PrompterSheet } from './PrompterSheet';
 import { ReviewSheet } from './ReviewSheet';
 import { ScriptsSheet } from './ScriptsSheet';
 import { StorySheet } from './StorySheet';
-import { useNewsroom } from './store';
+import { activeStory, useNewsroom } from './store';
 import { TypesSheet } from './TypesSheet';
+import { useOverlays } from './useOverlays';
 import './newsroom.css';
 
 type Mode = 'desk' | 'camera';
@@ -19,7 +23,7 @@ type Mode = 'desk' | 'camera';
 /** A sheet that is open: which one, and the story or script it is about when it is about one. */
 interface Layer {
   key: number;
-  kind: 'story' | 'scripts' | 'types' | 'review' | 'prompter';
+  kind: 'story' | 'scripts' | 'types' | 'review' | 'prompter' | 'graphics';
   id?: string;
 }
 
@@ -41,6 +45,7 @@ function LayerSheet({ layer, under, compact, close }: LayerSheetProps) {
       {kind === 'scripts' && <ScriptsSheet scriptId={id} onClose={onClose} />}
       {kind === 'types' && <TypesSheet onClose={onClose} />}
       {kind === 'prompter' && <PrompterSheet onClose={onClose} />}
+      {kind === 'graphics' && <GraphicsSheet live={compact} onClose={onClose} />}
     </div>
   );
 }
@@ -58,27 +63,57 @@ export function NewsroomScreen() {
   const problem = useNewsroom((s) => s.problem);
   const [mode, setMode] = useState<Mode>('desk');
   const [layers, setLayers] = useState<Layer[]>([]);
+  // how the camera's picture is set, for saving a look; null until the camera has opened
+  const picture = useRef<LivePicture | null>(null);
+  const [lookRequest, setLookRequest] = useState<CameraKitLook | null>(null);
   const scrolled = useRef(0);
   const keys = useRef(0);
+  const overlays = useOverlays();
 
   useEffect(() => {
     void useNewsroom.getState().load();
   }, []);
 
   // the sheets go with the camera: a compact one, like the teleprompter's, can be left open under its Done button
-  const kit = useMemo(
+  const base = useMemo(
     () =>
-      newsroomKit(() => {
-        setLayers([]);
-        setMode('desk');
-      }),
+      newsroomKit(
+        () => {
+          picture.current = null;
+          setLookRequest(null);
+          setLayers([]);
+          setMode('desk');
+        },
+        (now) => {
+          picture.current = now;
+        },
+      ),
     [],
+  );
+  // what the camera is given changes with the story and its graphics. The parts and the callbacks are always base's own
+  const kit = useMemo<CameraKit>(
+    () => ({
+      ...base,
+      // the graphics a take is filed under are the ones it began with, so the sheet that sets them gives way to it
+      onBegin: () => {
+        base.onBegin?.();
+        setLayers((all) => (all.some((l) => l.kind === 'graphics') ? all.filter((l) => l.kind !== 'graphics') : all));
+      },
+      overlays,
+      look: lookRequest,
+    }),
+    [base, overlays, lookRequest],
   );
   const open = useCallback((kind: Layer['kind'], id?: string) => {
     const key = ++keys.current;
     setLayers((all) => (all.some((l) => l.kind === kind && l.id === id) ? all : [...all, { key, kind, id }]));
   }, []);
   const close = useCallback((key: number) => setLayers((all) => all.filter((l) => l.key !== key)), []);
+  const applyLook = useCallback((id: string | null) => {
+    const found = id === null ? pictureOf(initialLiveState()) : useNewsroom.getState().looks.find((l) => l.id === id)?.picture;
+    // a look that is gone, as after an undo, leaves the picture as it is
+    if (found) setLookRequest({ picture: found });
+  }, []);
   const actions = useMemo<NewsroomActions>(
     () => ({
       editStory: (id) => {
@@ -89,9 +124,19 @@ export function NewsroomScreen() {
       reviewStory: (id) => open('review', id),
       openPrompter: () => open('prompter'),
       manageTypes: () => open('types'),
+      openGraphics: () => open('graphics'),
+      applyLook,
+      currentPicture: () => picture.current,
     }),
-    [open],
+    [open, applyLook],
   );
+
+  // a story that has a look is filmed in it. One that doesn't leaves the camera as it was, so a run of stories shares a setup
+  const storyId = useNewsroom((s) => s.storyId);
+  const lookId = useNewsroom((s) => activeStory(s)?.lookId ?? null);
+  useEffect(() => {
+    if (mode === 'camera' && lookId) applyLook(lookId);
+  }, [mode, storyId, lookId, applyLook]);
 
   const record = () => {
     scrolled.current = window.scrollY;

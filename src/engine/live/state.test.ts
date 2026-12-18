@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_MAKEUP } from '../../lib/magicMirror';
 import { hexToRgb } from '../../lib/util';
 import {
   AUTO_GREEN_BACKDROP,
@@ -11,6 +12,7 @@ import {
   type GreenState,
   type ItemPatch,
   type LiveItem,
+  type LivePicture,
   type LiveState,
   type StickerLive,
   type TextLive,
@@ -22,8 +24,10 @@ import {
   liveReducer,
   newSticker,
   newText,
+  pictureOf,
   pictureOnly,
   pinchDelta,
+  readPicture,
   spawnPosition,
   wrapDegrees,
 } from './state';
@@ -188,6 +192,118 @@ describe('the picture on its own', () => {
     expect(raw).toMatchObject({ look: 'none', backdrop: 'none', frame: 'film', mirror: false, green: { mode: 'off', color: '#112233', similarity: 0.3 } });
     expect(raw.items).toBe(state.items);
     expect(state).toMatchObject({ look: 'noir', backdrop: 'aurora', green: { mode: 'color' } });
+  });
+});
+
+describe('taking on a look', () => {
+  const makeup = readPicture({ makeup: DEFAULT_MAKEUP })!.makeup;
+  const kept: LivePicture = {
+    look: 'noir',
+    lookAmount: 0.6,
+    green: { ...DEFAULT_GREEN, mode: 'subject' },
+    backdrop: 'aurora',
+    frame: 'film',
+    camera: { zoom: 2, framing: 'fill' },
+  };
+
+  it('replaces how the picture looks, and keeps what was placed on it and which way the camera faces', () => {
+    const state: LiveState = { ...withItems(sticker('a')), mirror: false, look: 'sepia', frame: 'dots', makeup };
+    const next = liveReducer(state, { type: 'preset', value: kept });
+    expect(next).toMatchObject({ ...kept, mirror: false });
+    expect(next.makeup).toBeUndefined();
+    expect(next.items).toBe(state.items);
+  });
+
+  it('puts what a look leaves out back to where the camera starts, so a look never inherits the one before it', () => {
+    const busy: LiveState = {
+      ...initialLiveState(),
+      look: 'noir',
+      lookAmount: 0.2,
+      makeup,
+      green: { ...DEFAULT_GREEN, mode: 'color', color: '#112233' },
+      backdrop: 'aurora',
+      frame: 'film',
+      camera: { zoom: 3, framing: 'fill' },
+    };
+    const next = liveReducer(busy, { type: 'preset', value: { look: 'warm' } });
+    expect(next).toEqual({ ...initialLiveState(), look: 'warm' });
+  });
+
+  it('keeps the photo or video backdrop out, and shows the transparency grid in its place', () => {
+    const media: LiveState = { ...initialLiveState(), backdrop: 'media', green: { ...DEFAULT_GREEN, mode: 'subject' } };
+    expect(pictureOf(media)).toMatchObject({ backdrop: AUTO_GREEN_BACKDROP, green: { mode: 'subject' } });
+    expect(readPicture({ backdrop: 'media' })).toMatchObject({ backdrop: 'none', green: { mode: 'off' } });
+  });
+
+  it('turns the cutout on for a backdrop and gives a cutout a backdrop, as choosing them does', () => {
+    expect(readPicture({ backdrop: 'aurora' })).toMatchObject({ backdrop: 'aurora', green: { mode: 'subject' } });
+    expect(readPicture({ green: { mode: 'subject' } })).toMatchObject({ backdrop: AUTO_GREEN_BACKDROP, green: { mode: 'subject' } });
+    expect(readPicture({ green: { mode: 'color', color: '#112233' } })).toMatchObject({ backdrop: 'none', green: { mode: 'color', color: '#112233' } });
+  });
+
+  it('uses only what the camera can use from a value that was kept wrong', () => {
+    const junk = {
+      look: 42,
+      lookAmount: 9,
+      frame: '',
+      backdrop: {},
+      makeup: 'lips',
+      camera: { zoom: 99, framing: 'wide' },
+      green: { mode: 'sideways', color: 'red', similarity: Number.POSITIVE_INFINITY },
+    };
+    expect(readPicture(junk)).toEqual({
+      look: 'none',
+      lookAmount: 1,
+      green: DEFAULT_GREEN,
+      backdrop: 'none',
+      frame: 'none',
+      camera: { zoom: MAX_CAMERA_ZOOM, framing: 'fit' },
+    });
+    expect(readPicture({ look: 'x'.repeat(65), lookAmount: -1, camera: { zoom: Number.NaN } })).toMatchObject({
+      look: 'none',
+      lookAmount: 0,
+      camera: { zoom: MIN_CAMERA_ZOOM },
+    });
+  });
+
+  it('keeps makeup that is whole and drops what is not', () => {
+    expect(readPicture({ makeup: DEFAULT_MAKEUP })!.makeup).toEqual(DEFAULT_MAKEUP);
+    expect(readPicture({ makeup: { lips: { color: '#b33f59', amount: 2 } } })!.makeup).toBeUndefined();
+  });
+
+  it('hands back a picture that makes the same picture again, through storage too', () => {
+    const state: LiveState = {
+      ...withItems(sticker('a')),
+      look: 'noir',
+      lookAmount: 0.4,
+      makeup,
+      green: { ...DEFAULT_GREEN, mode: 'color', color: '#112233', similarity: 0.3 },
+      backdrop: 'aurora',
+      frame: 'film',
+      camera: { zoom: 1.5, framing: 'fill' },
+    };
+    const picture = pictureOf(state);
+    expect(Object.keys(picture).sort()).toEqual(['backdrop', 'camera', 'frame', 'green', 'look', 'lookAmount', 'makeup']);
+    expect(picture.makeup).toEqual(makeup);
+    expect(readPicture(picture)).toEqual(picture);
+    expect(readPicture(JSON.parse(JSON.stringify(picture)))).toEqual(picture);
+    expect(pictureOf(liveReducer(initialLiveState(), { type: 'preset', value: picture }))).toEqual(picture);
+  });
+
+  it('describes the camera as it starts, with nothing taken on', () => {
+    expect(pictureOf(initialLiveState())).toEqual({
+      look: 'none',
+      lookAmount: 1,
+      green: DEFAULT_GREEN,
+      backdrop: 'none',
+      frame: 'none',
+      camera: { zoom: MIN_CAMERA_ZOOM, framing: 'fit' },
+    });
+  });
+
+  it('reads only objects', () => {
+    for (const raw of [null, undefined, 7, 'noir', true, []]) expect(readPicture(raw)).toBeNull();
+    expect(readPicture({})).toEqual(pictureOf(initialLiveState()));
   });
 });
 
