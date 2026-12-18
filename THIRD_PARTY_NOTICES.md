@@ -134,9 +134,9 @@ are ONNX conversions of OpenAI's `openai/whisper-tiny` and
 the MIT License, and Hugging Face lists the original models as Apache 2.0.
 
 The MODNet model is also not part of Reelly?. The first time automatic
-background removal is used, the device downloads `Xenova/modnet` from Hugging
-Face. It is an ONNX conversion of MODNet and runs entirely on the device; no
-input image or video is sent to Hugging Face.
+background removal is used, the device downloads the full-precision
+`Xenova/modnet` ONNX weights (about 26 MB) from Hugging Face. The model runs
+entirely on the device; no input image or video is sent to Hugging Face.
 
 ## Other packages
 

@@ -171,7 +171,7 @@ When `readBackgroundRemoval(item).mode` is `"subject"`:
 2. preview may reuse a nearby cached matte; export requests the exact frame key;
 3. `subjectMatte` downscales the browser source to at most 512 px, normalizes it
    to RGBA, and transfers its pixel buffer to `background/background.worker.ts`;
-4. the worker lazily loads `Xenova/modnet`, runs requests serially in WASM, and
+4. the worker lazily loads full-precision `Xenova/modnet`, runs requests serially in WASM, and
    returns channel 3 as a compact `Uint8Array`;
 5. `background/background.ts` expands that alpha plane into an RGBA canvas, remembers it
    in a 12-entry LRU cache, and resolves the pending promise; and
