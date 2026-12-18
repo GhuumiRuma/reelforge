@@ -159,10 +159,15 @@ let queue: Promise<void> = Promise.resolve();
 /** Shows and scripts with changes that are not saved yet. */
 const dirty = new Set<string>();
 const dirtyScripts = new Set<string>();
+/** Required writes whose latest attempt failed, by the document or setting they would update. */
+const failedSaves = new Map<string, Error>();
 let binding: Binding | null = null;
 let loading: Promise<void> | null = null;
 let listening = false;
 let failing = false;
+
+const saveError = (error: unknown): Error =>
+  error instanceof Error ? error : new Error(errorMessage(error, "Couldn't save your changes."));
 
 /** Runs `job` after every job queued before it, whether or not those succeeded. */
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -174,14 +179,30 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Saves a required change and keeps its failure visible to backup and restore until a later attempt succeeds. */
+function enqueueRequired<T>(key: string, job: () => Promise<T>): Promise<T> {
+  return enqueue(job).then(
+    (result) => {
+      failedSaves.delete(key);
+      return result;
+    },
+    (error) => {
+      failedSaves.set(key, saveError(error));
+      throw error;
+    },
+  );
+}
+
 /** Saves what is waiting in `ids`, as it stands now. It stops at the first failure and keeps that one and the rest waiting. */
-async function drain(ids: Set<string>, save: (id: string) => Promise<void>): Promise<boolean> {
+async function drain(kind: string, ids: Set<string>, save: (id: string) => Promise<void>): Promise<boolean> {
   for (const id of [...ids]) {
     ids.delete(id);
     try {
       await save(id);
+      failedSaves.delete(`${kind}:${id}`);
     } catch (error) {
       ids.add(id);
+      failedSaves.set(`${kind}:${id}`, saveError(error));
       if (!failing) toast(`Couldn't save your changes. ${errorMessage(error)}`, 'error');
       failing = true;
       return false;
@@ -193,11 +214,11 @@ async function drain(ids: Set<string>, save: (id: string) => Promise<void>): Pro
 function saveDocs(): Promise<void> {
   return enqueue(async () => {
     const now = () => useNewsroom.getState();
-    const shows = await drain(dirty, async (id) => {
+    const shows = await drain('document', dirty, async (id) => {
       const show = now().shows.find((s) => s.id === id);
       if (show) await storage.putShow(show);
     });
-    const scripts = await drain(dirtyScripts, async (id) => {
+    const scripts = await drain('document', dirtyScripts, async (id) => {
       const script = now().scripts.find((s) => s.id === id);
       await (script ? storage.putScript(script) : storage.deleteScript(id));
     });
@@ -212,23 +233,28 @@ function remember(key: string, value: unknown): void {
   enqueue(() => storage.putSetting(key, value)).catch(() => undefined);
 }
 
+/** Saves a setting included in the backup, so a failed write cannot be mistaken for settled data. */
+function rememberRequired(key: string, value: unknown): Promise<void> {
+  return enqueueRequired(`setting:${key}`, () => storage.putSetting(key, value));
+}
+
 /** Saves the custom types straight away: they change rarely, and a story that uses one needs it back. */
 function saveTypes(types: readonly RundownType[]): void {
-  enqueue(() => storage.putSetting('types', types)).catch((error) => toast(`Couldn't save your types. ${errorMessage(error)}`, 'error'));
+  rememberRequired('types', types).catch((error) => toast(`Couldn't save your types. ${errorMessage(error)}`, 'error'));
 }
 
 let prefsChanged = false;
 const rememberPrefs = debounce(() => {
   if (!prefsChanged) return;
   prefsChanged = false;
-  remember('prefs', useNewsroom.getState().prefs);
+  rememberRequired('prefs', useNewsroom.getState().prefs).catch(() => undefined);
 }, 400);
 
 let graphicsChanged = false;
 const rememberGraphics = debounce(() => {
   if (!graphicsChanged) return;
   graphicsChanged = false;
-  remember('graphics', useNewsroom.getState().graphics);
+  rememberRequired('graphics', useNewsroom.getState().graphics).catch(() => undefined);
 }, 400);
 
 /** A look is worth telling about when it can't be kept, unlike a choice such as the speed. A rename is saved once the typing pauses. */
@@ -236,7 +262,7 @@ let looksChanged = false;
 const saveLooks = debounce(() => {
   if (!looksChanged) return;
   looksChanged = false;
-  enqueue(() => storage.putSetting('looks', useNewsroom.getState().looks)).catch((error) => toast(`Couldn't save your looks. ${errorMessage(error)}`, 'error'));
+  rememberRequired('looks', useNewsroom.getState().looks).catch((error) => toast(`Couldn't save your looks. ${errorMessage(error)}`, 'error'));
 }, 400);
 
 /** Starts saving whatever is waiting, and resolves once everything queued so far has been written. */
@@ -246,6 +272,18 @@ export function flushSaves(): Promise<void> {
   rememberGraphics.flush();
   saveLooks.flush();
   return queue;
+}
+
+/** Waits for queued saves and rejects when backup or restore would otherwise read unsaved Newsroom state. */
+export async function flushSavesChecked(): Promise<void> {
+  await flushSaves();
+  const failed = failedSaves.values().next();
+  if (!failed.done) throw failed.value;
+  const state = useNewsroom.getState();
+  if (dirty.size || dirtyScripts.size || state.unsaved.length) {
+    const take = state.unsaved.find((entry) => entry.error)?.error;
+    throw new Error(`The Newsroom still has changes that couldn't be saved.${take ? ` ${take}` : ''}`);
+  }
 }
 
 /**
@@ -550,7 +588,9 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
       takes: s.takes.filter((t) => t.showId !== id),
       unsaved: s.unsaved.filter((u) => u.meta.showId !== id),
     }));
-    enqueue(() => storage.deleteShowData(id)).catch((error) => toast(`Couldn't delete the show. ${errorMessage(error)}`, 'error'));
+    enqueueRequired(`document:${id}`, () => storage.deleteShowData(id)).catch((error) =>
+      toast(`Couldn't delete the show. ${errorMessage(error)}`, 'error'),
+    );
     if (fresh) {
       dirty.add(fresh.id);
       autosave();
@@ -596,7 +636,7 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
       storyId: s.storyId === id ? (rest.stories[at] ?? rest.stories[at - 1])?.id ?? null : s.storyId,
     }));
     remember('storyId', get().storyId);
-    enqueue(async () => {
+    enqueueRequired(`document:${show.id}`, async () => {
       const latest = get().shows.find((s) => s.id === show.id);
       if (latest) await storage.deleteStory(latest, id);
     }).catch((error) => toast(`Couldn't delete the story. ${errorMessage(error)}`, 'error'));

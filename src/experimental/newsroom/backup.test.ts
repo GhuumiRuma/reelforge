@@ -186,6 +186,24 @@ describe('backing up the Newsroom', () => {
     expect(summary.extras[0]).toEqual({ label: 'Newsroom shows', count: 2 });
   });
 
+  it('does not back up stale documents after a save fails', async () => {
+    const seeded = await open();
+    await seeded.storage.putShow(show);
+    vi.doMock('./db', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('./db')>()),
+      putShow: () => Promise.reject(new Error('full')),
+    }));
+    try {
+      const o = await open();
+      await o.api().load();
+      o.api().renameShow(show.id, 'Pending name');
+
+      await expect(backUp(o)).rejects.toThrow('full');
+    } finally {
+      vi.doUnmock('./db');
+    }
+  });
+
   it('leaves out a take whose story is gone, which would belong to nothing', async () => {
     const o = await open();
     await seed(o);
@@ -271,6 +289,29 @@ describe('restoring the Newsroom', () => {
     expect(again.extras).toEqual(ZERO);
     expect(again.dropped).toBe(0);
     expect(await takeIds(to)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('does not merge or refresh while an unsaved take remains', async () => {
+    const from = await open();
+    await seed(from);
+    const { blob } = await backUp(from);
+    await empty(from);
+    vi.doMock('./db', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('./db')>()),
+      saveTake: () => Promise.reject(new Error('recording is locked')),
+    }));
+    try {
+      const to = await open();
+      await to.api().load();
+      await to.api().finishTake({ file: new File(['video'], 'Pending.mp4', { type: 'video/mp4' }), seconds: 1, speed: 1 });
+
+      await expect(restore(to, blob)).rejects.toThrow("The Newsroom still has changes that couldn't be saved.");
+      expect(to.api().status).toBe('ready');
+      expect(to.api().unsaved).toHaveLength(1);
+      expect((await to.storage.loadAll()).shows.some((s) => s.id === show.id)).toBe(false);
+    } finally {
+      vi.doUnmock('./db');
+    }
   });
 
   it('stops when asked, still has the Newsroom read what was added, and adds the rest when it is run again', async () => {

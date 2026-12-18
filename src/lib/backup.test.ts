@@ -753,6 +753,21 @@ describe('a feature that keeps its own data', () => {
     expect(await bytesOf(source.slice(ref.offset, ref.offset + ref.size))).toEqual(new Uint8Array(40).fill(7));
   });
 
+  it('keeps a prototype-named file through backup and restore', async () => {
+    const feature = two();
+    feature.notes.set('__proto__', 'prototype');
+    feature.files.set('__proto__', blobOf(8, 3, 'video/webm'));
+    const opened = await openBackup((await backUp(withNotes(feature))).blob);
+    const ref = opened.index.extras?.notes?.files.__proto__;
+
+    expect(Object.hasOwn(opened.index.extras?.notes?.files ?? {}, '__proto__')).toBe(true);
+    expect(ref).toBeDefined();
+
+    const target = withNotes(new NotesFeature(), new FakeStore());
+    await restoreBackup(opened, target);
+    expect(await bytesOf(notesOf(target).files.get('__proto__')!)).toEqual(new Uint8Array(8).fill(3));
+  });
+
   it('adds nothing to the backup of a build that has no such feature', async () => {
     const { blob } = await backUp(seeded());
     expect(await textOf(blob)).not.toContain('"extras"');

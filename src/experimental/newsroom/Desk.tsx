@@ -87,7 +87,7 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
 
   /** Sends each story's current take to the editor, in rundown order. */
   const openInEditor = async () => {
-    if (opening) return;
+    if (opening || saving) return;
     setOpening(true);
     try {
       const { files, speeds, missing } = await assemble(show, takes);
@@ -203,7 +203,7 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
 
       {recorded > 0 && (
         <div className="nr-assemble">
-          <button type="button" className="secondary-btn block" disabled={opening} onClick={() => void openInEditor()}>
+          <button type="button" className="secondary-btn block" disabled={opening || saving} onClick={() => void openInEditor()}>
             <Film size={20} aria-hidden />
             Open show in editor
           </button>

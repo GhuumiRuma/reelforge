@@ -11,7 +11,7 @@ import * as storage from './db';
 import { canAddLook, sanitizeGraphics, sanitizeLooks } from './graphics';
 import { LIMITS, canAddType, isRecord, sanitizeScript, sanitizeShow, sanitizeTake, sanitizeTypes, type TakeMeta } from './model';
 import { sanitizePrefs } from './prompter';
-import { flushSaves, refreshFromStorage } from './store';
+import { flushSavesChecked, refreshFromStorage } from './store';
 
 /** The settings worth carrying to another phone. Which show and story were open, and whether the note was read, are not. */
 const KEPT = ['types', 'prefs', 'graphics', 'looks'] as const;
@@ -21,7 +21,7 @@ const MOST = { shows: LIMITS.shows * 5, scripts: LIMITS.scripts * 5 } as const;
 
 async function gather(files: boolean, check: () => void): Promise<ExtraGathered> {
   // what is waiting to be saved goes into the backup too
-  await flushSaves();
+  await flushSavesChecked();
   check();
   const all = await storage.loadAll();
   const settings: Record<string, unknown> = {};
@@ -121,7 +121,7 @@ async function restore(
   run: { check(): void; step(bytes: number): void },
 ): Promise<{ counts: ExtraCount[]; dropped: number }> {
   // a change that is waiting to be saved goes in first, so that it is compared with the backup as it is
-  await flushSaves();
+  await flushSavesChecked();
   try {
     if (!isRecord(data)) return { counts: [], dropped: 1 };
     const scripts = readList(data.scripts, sanitizeScript, MOST.scripts);

@@ -245,6 +245,15 @@ describe('the desk', () => {
     expect(html).not.toContain('aria-label="Review takes of Top story"');
   });
 
+  it('waits to open the show in the editor while a take is saving', () => {
+    const show = open();
+    fake.state = { ...fake.state, takes: [takeOf(show, 0)], unsaved: [unsaved(show, null)] };
+    expect(desk()).toContain('<div class="nr-assemble"><button type="button" class="secondary-btn block" disabled="">');
+
+    fake.state = { ...fake.state, unsaved: [] };
+    expect(desk()).toContain('<div class="nr-assemble"><button type="button" class="secondary-btn block">');
+  });
+
   it('opens the script library, the story types and the graphics, and shows its first-run note only until it is dismissed', () => {
     const html = desk();
     expect(html).toContain('class="btn-row nr-tools"');

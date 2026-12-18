@@ -406,7 +406,7 @@ export async function writeBackup(store: BackupStore, sink: BackupSink, opts: Ba
 
   const extras: Record<string, ExtraEntry> = {};
   for (const g of gathered.extras) {
-    const files: Record<string, BlobRef> = {};
+    const files: Record<string, BlobRef> = Object.create(null);
     for (const { id } of g.files) {
       check();
       const blob = await g.extra.file(id);
