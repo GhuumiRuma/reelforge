@@ -34,18 +34,18 @@ function face(openness = 1) {
   return points;
 }
 
-function draw(planes: Plane[], points = face(), look: Partial<FaceShape> = {}) {
+function draw(planes: Plane[], points = face(), look: Partial<FaceShape> = {}, size = 256) {
   const cell = cellAround(points)!;
-  const masks = new FaceMasks(256);
+  const masks = new FaceMasks(size);
   expect(masks.build(points, cell, planes, { ...shape, ...look })).toBe(true);
   // The mask's value at a spot in the picture.
   const at = (plane: Plane, x: number, y: number) => {
     const spot = align(cell, x, y);
-    const column = Math.floor((spot.x / cell.width + 0.5) * 256);
-    const row = Math.floor((spot.y / cell.height + 0.5) * 256);
-    return masks.plane(plane)[row * 256 + column] ?? 0;
+    const column = Math.floor((spot.x / cell.width + 0.5) * size);
+    const row = Math.floor((spot.y / cell.height + 0.5) * size);
+    return masks.plane(plane)[row * size + column] ?? 0;
   };
-  const scale = 256 / cell.width;
+  const scale = size / cell.width;
   return { at, scale };
 }
 
@@ -113,6 +113,30 @@ it('fills each brow as a band as wide as the hairs, tapering at the tail', () =>
   const brow = (x: number, y: number) => at('brows', x, y);
   expect(thickness(brow, 215, 180, 215)).toBeGreaterThanOrEqual(10);
   expect(thickness(brow, 162, 180, 215)).toBeLessThan(thickness(brow, 215, 180, 215));
+});
+
+it('sets the lower lashes in an even row along the lower lash line', () => {
+  // Fine enough a mask to tell the separate hairs apart.
+  const { at } = draw(['lowerLashes'], face(), {}, 768);
+  // The left eye's lower lid runs from x = 170 (outer) to 260, dipping 10 px. Cross the hairs just under it.
+  for (const below of [2, 3]) {
+    let inside = false;
+    let start = 0;
+    const centres: number[] = [];
+    for (let x = 172; x <= 236; x += 0.25) {
+      const value = at('lowerLashes', x, 250 + 10 * Math.sin(Math.PI * (x - 170) / 90) + below);
+      if (!inside && value > 0.6) {
+        inside = true;
+        start = x;
+      } else if (inside && value < 0.3) {
+        inside = false;
+        centres.push((start + x) / 2);
+      }
+    }
+    const gaps = centres.slice(1).map((centre, i) => centre - centres[i]);
+    expect(centres.length).toBeGreaterThanOrEqual(17);
+    expect(Math.max(...gaps)).toBeLessThan(Math.min(...gaps) * 1.6);
+  }
 });
 
 it('keeps a closed eye shut and draws no waterline or long lower lashes on it', () => {

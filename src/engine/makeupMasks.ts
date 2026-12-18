@@ -171,6 +171,15 @@ function upwardNormals(line: Vec[]) {
   return upness < 0 ? normals.map((normal) => mul(normal, -1)) : normals;
 }
 
+// Directions averaged with their neighbours `radius` points either side.
+function smoothed(normals: Vec[], radius: number) {
+  return normals.map((_, i) => {
+    let sum = v(0, 0);
+    for (let j = Math.max(i - radius, 0); j <= Math.min(i + radius, normals.length - 1); j++) sum = add(sum, normals[j]);
+    return unit(sum);
+  });
+}
+
 // The outline of a stripe that follows a line and is half[i] wide each side of point i.
 function ribbon(line: Vec[], half: number[]) {
   const n = line.length;
@@ -202,10 +211,18 @@ interface Strands {
   length: (k: number, share: number) => number;
   fan: number;
   splay: number;
+  // How far roots stray from even spacing and hairs from their neighbours' angle, how evenly the lean toward the outer
+  // corner carries along the lid (an exponent on the distance from the inner corner) and how much the tips curl.
+  drift: number;
+  wobble: number;
+  sweep: number;
+  curl: number;
 }
 
-const strands = (count: number, halfBase: number, lean: number, length: Strands['length'], fan = 1, splay = 0.14): Strands =>
-  ({ count, halfBase, lean, length, fan, splay });
+type StrandFeel = Partial<Pick<Strands, 'drift' | 'wobble' | 'sweep' | 'curl'>>;
+
+const strands = (count: number, halfBase: number, lean: number, length: Strands['length'], fan = 1, splay = 0.14,
+  feel: StrandFeel = {}): Strands => ({ count, halfBase, lean, length, fan, splay, drift: 0.7, wobble: 0.24, sweep: 2, curl: 0.32, ...feel });
 
 // Real upper lashes are short and sparse at the tear duct, grow through the middle, are longest across the outer third
 // and dip a little right at the corner. `share` runs from the outer corner (0) to the inner one (1); `from` is where
@@ -880,18 +897,18 @@ export class FaceMasks {
         const offset = f - (strands.fan - 1) / 2;
         const jitter = scatter(k * 7 + f * 3 + 1) - 0.5;
         // Roots are not evenly spaced: hairs bunch a little and leave small gaps.
-        const drift = (scatter(k * 13 + f * 5 + 2) - 0.5) * 0.7 / strands.count * reach;
+        const drift = (scatter(k * 13 + f * 5 + 2) - 0.5) * strands.drift / strands.count * reach;
         const t0 = clamp(share + drift + offset * 0.3 / strands.count * reach, 0, 1);
         const root = along(lid, t0);
         const normal = unit(along(normals, t0));
         const outward = direction(along(lid, Math.min(t0 + 0.03, 1)), along(lid, Math.max(t0 - 0.03, 0)));
-        const lean = unit(add(normal, mul(outward, strands.lean * (1 - t0) * (1 - t0))));
+        const lean = unit(add(normal, mul(outward, strands.lean * (1 - t0) ** strands.sweep)));
         // Fan the hairs out around the strand's own direction, each pointing a little its own way so neighbours cross.
-        const turn = offset * strands.splay + jitter * 0.24;
+        const turn = offset * strands.splay + jitter * strands.wobble;
         const sin = Math.sin(turn);
         const cos = Math.cos(turn);
         const towards = v(lean.x * cos - lean.y * sin, lean.x * sin + lean.y * cos);
-        const size = longest * strands.length(k, share) * (1 - 0.14 * Math.abs(offset)) * (1 + 0.2 * jitter);
+        const size = longest * strands.length(k, share) * (1 - 0.14 * Math.abs(offset)) * (1 + 0.8 * strands.wobble * jitter);
         const curl = unit(sub(normal, mul(outward, 0.4)));
         // The fine short hairs toward the nose are thinner as well as shorter.
         const width = strands.halfBase * this.faceWidth * (1 - 0.4 * smoothStep(0.5, 1, t0));
@@ -899,7 +916,7 @@ export class FaceMasks {
         const half: number[] = [];
         for (let j = 0; j < steps; j++) {
           const t = j / (steps - 1);
-          centre.push(add(add(root, mul(towards, size * t)), mul(curl, size * 0.32 * t * t)));
+          centre.push(add(add(root, mul(towards, size * t)), mul(curl, size * strands.curl * t * t)));
           half.push(width * (1 - t ** 1.3) + tipHalf);
         }
         // Dense at the root and thinning out toward a fine, slightly see-through tip, the way a coated hair looks,
@@ -970,15 +987,20 @@ export class FaceMasks {
       }
     }
     if (build.has('lowerLashes')) {
-      const down = up.map((normal) => mul(normal, -1));
-      // Fine, uneven hairs that are longest at the outer corner and thin out toward the nose, not a row of even ticks.
+      // Directions smoothed along the lid, so the hairs fan evenly instead of following every wobble in the landmarks.
+      const down = smoothed(up, 4).map((normal) => mul(normal, -1));
+      // Short, fine hairs sprung from the lash line, longest at the outer corner and thinning toward the nose, each
+      // sweeping a little toward the outer corner so the row follows the lid as real lower lashes do.
       const longest = (0.014 + 0.035 * shape.lowerLashLength) * this.faceWidth * (0.2 + 0.8 * open);
-      const fine = strands(22, 0.0017, 1.1, (k, share) => (0.45 + 0.55 * scatter(k * 3 + 2)) * (1 - 0.55 * share), 1);
+      const fine = strands(24, 0.0015, 0.8, (k, share) => (0.78 + 0.22 * scatter(k * 3 + 2)) * (1 - 0.55 * share), 1, 0.14,
+        { drift: 0.15, wobble: 0.06, sweep: 1, curl: 0.1 });
+      const reach = 0.88;
       const lashes = this.plane('lowerLashes');
-      this.drawStrands(lashes, lid, down, fine, longest, 0.88);
-      // A faint line at their roots, as mascara leaves, so the hairs grow from the lid rather than float under it.
-      const rootHalf = lid.map((_, i) => 0.0022 * this.faceWidth * (1 - smoothStep(0.5, 0.9, i / (n - 1))));
-      this.fill(lashes, ribbon(lid.map((point, i) => add(point, mul(down[i], rootHalf[i]))), rootHalf), 'strongest', 0.35 * clamp(open * 2, 0, 1));
+      this.drawStrands(lashes, lid, down, fine, longest, reach);
+      // A soft line along their roots, as mascara leaves, running the whole row so no hair floats under the lid.
+      const rootHalf = lid.map((_, i) => 0.0022 * this.faceWidth * (1 - 0.5 * (i / (n - 1)) / reach)
+        * (1 - smoothStep(reach - 0.12, reach + 0.02, i / (n - 1))));
+      this.fill(lashes, ribbon(lid.map((point, i) => add(point, mul(down[i], rootHalf[i]))), rootHalf), 'strongest', 0.5 * clamp(open * 2, 0, 1));
     }
   }
 
