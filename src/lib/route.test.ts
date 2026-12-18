@@ -18,19 +18,23 @@ it('reads every screen from the hash and falls back to Home', async () => {
   expect(parseRoute('#/studio')).toEqual({ name: 'studio' });
   expect(parseRoute('#/camera')).toEqual({ name: 'camera' });
   expect(parseRoute('#/cloud')).toEqual({ name: 'cloud' });
+  expect(parseRoute('#/newsroom')).toEqual({ name: 'newsroom' });
   expect(parseRoute('#/p/p_abc-123')).toEqual({ name: 'editor', id: 'p_abc-123' });
   // Near misses are not screens.
   expect(parseRoute('#/cameras')).toEqual({ name: 'home' });
   expect(parseRoute('#/cloudy')).toEqual({ name: 'home' });
+  expect(parseRoute('#/newsrooms')).toEqual({ name: 'home' });
   expect(parseRoute('#/p/')).toEqual({ name: 'home' });
 });
 
-it('pushes the camera and the cloud files on top of Home', async () => {
-  const { openCamera, openCloud } = await load();
+it('pushes the camera, the cloud files and the Newsroom on top of Home', async () => {
+  const { openCamera, openCloud, openNewsroom } = await load();
   openCamera();
   expect(location.hash).toBe('#/camera');
   openCloud();
   expect(location.hash).toBe('#/cloud');
+  openNewsroom();
+  expect(location.hash).toBe('#/newsroom');
 });
 
 it('hands a recording to an already open studio without replacing its route', async () => {

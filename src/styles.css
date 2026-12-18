@@ -3812,6 +3812,8 @@ html[data-kb] .cx-bar {
   inset: 0;
   z-index: 10;
   display: grid;
+  /* One row the height of the screen, so the controls over the picture can't grow past it: the rail takes up the slack. */
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   background: #000;
   color: var(--text);

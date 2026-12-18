@@ -7,4 +7,4 @@ import type { Experimental } from './types';
 
 export type { SocialLink, YouTubeDownloadedSection } from './types';
 
-export const experimental: Experimental = { YouTubeDownload: null, SocialDownload: null, HomeButton: null, LibraryConnect: null };
+export const experimental: Experimental = { YouTubeDownload: null, SocialDownload: null, HomeButton: null, LibraryConnect: null, Newsroom: null };

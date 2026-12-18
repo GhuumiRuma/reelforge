@@ -12,13 +12,15 @@ export type Route =
   | { name: 'editor'; id: string }
   | { name: 'studio' }
   | { name: 'camera' }
-  | { name: 'cloud' };
+  | { name: 'cloud' }
+  | { name: 'newsroom' };
 
 /** Parses a location hash, falling back to Home for unknown or incomplete paths. */
 export function parseRoute(hash: string): Route {
   if (/^#\/studio\b/.test(hash)) return { name: 'studio' };
   if (/^#\/camera\b/.test(hash)) return { name: 'camera' };
   if (/^#\/cloud\b/.test(hash)) return { name: 'cloud' };
+  if (/^#\/newsroom\b/.test(hash)) return { name: 'newsroom' };
   const m = /^#\/p\/([\w-]+)/.exec(hash);
   return m ? { name: 'editor', id: m[1] } : { name: 'home' };
 }
@@ -110,6 +112,12 @@ export function openCamera() {
 export function openCloud() {
   pushedFromHome = true;
   location.hash = '#/cloud';
+}
+
+/** Opens the Newsroom. Only Reelly? Experimental has one; elsewhere the route shows Home. */
+export function openNewsroom() {
+  pushedFromHome = true;
+  location.hash = '#/newsroom';
 }
 
 /**

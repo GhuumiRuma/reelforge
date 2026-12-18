@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { experimental } from '@experimental';
 import { build, type Alias } from 'vite';
 import { describe, expect, it } from 'vitest';
 import config, { buildId, experimentalOnly, privateFeaturesPath } from '../../vite.config';
@@ -33,6 +34,11 @@ describe('the Experimental features section', () => {
     };
     expect(target('production')).toMatch(/\/src\/experimental\/off\.ts$/);
     expect(target('experimental')).toMatch(/\/src\/experimental\/index\.ts$/);
+  });
+
+  it('keeps the Newsroom out of every build but the experimental one: its slot is empty, so Home and the route have nothing to open', () => {
+    // Vitest resolves @experimental the way a public build does
+    expect(experimental.Newsroom).toBeNull();
   });
 });
 
