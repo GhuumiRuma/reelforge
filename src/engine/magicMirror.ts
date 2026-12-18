@@ -106,7 +106,7 @@ function shapeOf({ makeup: m }: FaceLook): FaceShape {
     shadowSpread: m.eyeshadow.spread, browThickness: m.brows.thickness, linerThickness: m.eyeliner.thickness,
     linerWing: m.eyeliner.wing, linerWingAngle: m.eyeliner.wingAngle, lashStyle: m.lashes.style as FaceShape['lashStyle'],
     lashLength: m.lashes.length, lowerLashLength: m.lowerLashes.length, waterlineLength: m.waterline.length,
-    blushLift: m.blush.lift, blushSize: m.blush.size, highlightSoftness: m.highlight.softness,
+    blushLift: m.blush.lift, blushSize: m.blush.size, highlightSoftness: m.highlight.softness, lipFullness: m.lips.fullness,
   };
 }
 
@@ -170,39 +170,45 @@ function pixelBox(cell: FaceCell, [x0, y0, x1, y1]: number[], pad: number, width
   };
 }
 
+/** The masks for faces of one mask size, and the buffers and canvases that go with them. */
+interface SizeScratch {
+  masks: FaceMasks;
+  values: Float32Array;
+  light?: Float32Array;
+  glitter?: Float32Array;
+  sample?: HTMLCanvasElement;
+  plane?: HTMLCanvasElement;
+  image?: ImageData;
+  glints?: Float32Array;
+  glintCanvas?: HTMLCanvasElement;
+  glintImage?: ImageData;
+}
+
 /** Scratch shared by every face painted on this thread. */
 const scratch = {
-  masks: new Map<number, FaceMasks>(),
-  glitter: new Map<number, Float32Array>(),
-  plane: undefined as HTMLCanvasElement | undefined,
-  image: undefined as ImageData | undefined,
-  sample: undefined as HTMLCanvasElement | undefined,
+  sizes: new Map<number, SizeScratch>(),
   soft: undefined as HTMLCanvasElement | undefined,
   work: undefined as HTMLCanvasElement | undefined,
-  values: new Float32Array(0),
-  light: new Float32Array(0),
-  glints: new Float32Array(0),
-  glintCanvas: undefined as HTMLCanvasElement | undefined,
 };
 
-// The masks for a face of this size, kept for the few sizes used most recently (least recent first in the map) with
-// their glitter. A face moving nearer or further passes through every size, and keeping them all would hold tens of
-// megabytes; as many are kept as faces are tracked, so several faces of different sizes don't rebuild them every frame.
-function masksFor(size: number) {
-  const masks = scratch.masks.get(size) ?? new FaceMasks(size);
-  scratch.masks.delete(size);
-  scratch.masks.set(size, masks);
-  for (const stale of scratch.masks.keys()) {
-    if (scratch.masks.size <= MAX_FACES) break;
-    scratch.masks.delete(stale);
-    scratch.glitter.delete(stale);
+// The masks and buffers for a face of this size, kept for the few sizes used most recently (least recent first in the
+// map). A face moving nearer or further passes through every size, and keeping them all would hold tens of megabytes; as
+// many are kept as faces are tracked, so several faces of different sizes don't rebuild or reallocate them every frame.
+function scratchFor(size: number) {
+  const sized = scratch.sizes.get(size) ?? { masks: new FaceMasks(size), values: new Float32Array(size * size) };
+  scratch.sizes.delete(size);
+  scratch.sizes.set(size, sized);
+  for (const stale of scratch.sizes.keys()) {
+    if (scratch.sizes.size <= MAX_FACES) break;
+    scratch.sizes.delete(stale);
   }
-  return masks;
+  return sized;
 }
 
 // Scattered specks of varied brightness, so metallic lips sparkle instead of forming a regular grid of dots.
-function glitterFor(size: number) {
-  let glitter = scratch.glitter.get(size);
+function glitterFor(sized: SizeScratch) {
+  const size = sized.masks.size;
+  let glitter = sized.glitter;
   if (!glitter) {
     glitter = new Float32Array(size * size);
     const cells = Math.round(size / 1.5);
@@ -214,7 +220,7 @@ function glitterFor(size: number) {
         glitter[y * size + x] = speck >= 0.975 ? 0.4 + 0.6 * hash(gy + 17.3, gx + 5.1) : 0;
       }
     }
-    scratch.glitter.set(size, glitter);
+    sized.glitter = glitter;
   }
   return glitter;
 }
@@ -224,9 +230,9 @@ const lumaAt = (picture: Uint8ClampedArray, i: number) =>
 
 // Where the bare lid catches the light, from 0 on its shaded parts to 1 on its brightest, measured against the lid's own
 // average so it follows the lighting whatever the skin tone or exposure.
-function litLid(lid: Float32Array, picture: Uint8ClampedArray, count: number) {
-  if (scratch.light.length !== count) scratch.light = new Float32Array(count);
-  const light = scratch.light;
+function litLid(sized: SizeScratch, lid: Float32Array, picture: Uint8ClampedArray) {
+  const count = lid.length;
+  const light = sized.light ??= new Float32Array(count);
   let sum = 0;
   let weight = 0;
   for (let i = 0; i < count; i++) {
@@ -241,7 +247,7 @@ function litLid(lid: Float32Array, picture: Uint8ClampedArray, count: number) {
 
 interface Glints {
   cell: FaceCell;
-  size: number;
+  sized: SizeScratch;
   lid: Float32Array;
   light: Float32Array;
   sheen: Float32Array;
@@ -258,7 +264,8 @@ interface Glints {
  * way pigment flakes catch the light; and they gather where the lid is lit. Each flake faces its own way, so they
  * twinkle as the head turns.
  */
-function sparkle(ctx: CanvasRenderingContext2D, { cell, size, lid, light, sheen, anchor, pose, ink, amount }: Glints) {
+function sparkle(ctx: CanvasRenderingContext2D, { cell, sized, lid, light, sheen, anchor, pose, ink, amount }: Glints) {
+  const size = sized.masks.size;
   let c0 = size;
   let c1 = -1;
   let r0 = size;
@@ -279,9 +286,14 @@ function sparkle(ctx: CanvasRenderingContext2D, { cell, size, lid, light, sheen,
   const y1 = ((r1 + 1) / size - 0.5) * cell.height;
   const { left, top, width, height } = pixelBox(cell, [x0, y0, x1, y1], 3, ctx.canvas.width, ctx.canvas.height);
   if (width <= 0 || height <= 0) return;
-  if (scratch.glints.length < width * height * 3) scratch.glints = new Float32Array(width * height * 3);
-  const glow = scratch.glints;
-  glow.fill(0, 0, width * height * 3);
+  // The sheet and its buffers are kept for faces of this size, and only their top-left width × height is used, so a lid
+  // that moves or turns doesn't reallocate them.
+  const sheet = sized.glintCanvas = regionCanvas(width, height, sized.glintCanvas);
+  const sheetCtx = sheet.getContext('2d')!;
+  const stride = sheet.width;
+  if (sized.glints?.length !== stride * sheet.height * 3) sized.glints = new Float32Array(stride * sheet.height * 3);
+  const glow = sized.glints;
+  glow.fill(0, 0, stride * height * 3);
 
   const at = (plane: Float32Array, x: number, y: number) => {
     const u = (x / cell.width + 0.5) * size - 0.5;
@@ -300,7 +312,7 @@ function sparkle(ctx: CanvasRenderingContext2D, { cell, size, lid, light, sheen,
     for (let y = Math.max(cy - reach, 0); y <= Math.min(cy + reach, height - 1); y++) {
       for (let x = Math.max(cx - reach, 0); x <= Math.min(cx + reach, width - 1); x++) {
         const weight = strength * Math.exp(-((x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2) / (2 * sigma * sigma));
-        const k = (y * width + x) * 3;
+        const k = (y * stride + x) * 3;
         glow[k] += weight * tint[0];
         glow[k + 1] += weight * tint[1];
         glow[k + 2] += weight * tint[2];
@@ -334,33 +346,37 @@ function sparkle(ctx: CanvasRenderingContext2D, { cell, size, lid, light, sheen,
     }
   }
 
-  const sheet = scratch.glintCanvas = canvas(width, height, scratch.glintCanvas);
-  const sheetCtx = sheet.getContext('2d')!;
-  const image = sheetCtx.createImageData(width, height);
-  for (let p = 0, k = 0; p < width * height; p++, k += 3) {
-    if (!(glow[k] || glow[k + 1] || glow[k + 2])) continue;
-    image.data[p * 4] = Math.min(255, Math.round(glow[k] * 255));
-    image.data[p * 4 + 1] = Math.min(255, Math.round(glow[k + 1] * 255));
-    image.data[p * 4 + 2] = Math.min(255, Math.round(glow[k + 2] * 255));
-    image.data[p * 4 + 3] = 255;
+  if (sized.glintImage?.width !== stride || sized.glintImage.height !== sheet.height) {
+    sized.glintImage = sheetCtx.createImageData(stride, sheet.height);
   }
-  sheetCtx.putImageData(image, 0, 0);
+  const image = sized.glintImage;
+  // Unlit pixels are written too, as the image still holds the last sheet.
+  for (let y = 0; y < height; y++) {
+    for (let p = y * stride, k = p * 3; p < y * stride + width; p++, k += 3) {
+      image.data[p * 4] = Math.min(255, Math.round(glow[k] * 255));
+      image.data[p * 4 + 1] = Math.min(255, Math.round(glow[k + 1] * 255));
+      image.data[p * 4 + 2] = Math.min(255, Math.round(glow[k + 2] * 255));
+      image.data[p * 4 + 3] = glow[k] || glow[k + 1] || glow[k + 2] ? 255 : 0;
+    }
+  }
+  sheetCtx.putImageData(image, 0, 0, 0, 0, width, height);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'lighter';
-  ctx.drawImage(sheet, left, top);
+  ctx.drawImage(sheet, 0, 0, width, height, left, top, width, height);
   ctx.restore();
 }
 
 // StreamStudio's colour estimate: the middle colour of the spots the skin mask is sure of, then the mean of those near it,
-// so a fringe or shadow doesn't pull it off.
+// so a fringe or shadow doesn't pull it off. Only clear spots, such as those off the picture, are left out: getImageData
+// gives the colour of partly see-through ones unpremultiplied.
 function skinColour(skin: Float32Array, picture: Uint8ClampedArray, size: number): RGB | undefined {
   const spots: RGB[] = [];
   for (let gy = 0; gy < 32; gy++) {
     const row = Math.min(Math.floor((gy + 0.5) * size / 32), size - 1);
     for (let gx = 0; gx < 32; gx++) {
       const i = row * size + Math.min(Math.floor((gx + 0.5) * size / 32), size - 1);
-      if (skin[i] < 0.95 || picture[i * 4 + 3] < 255) continue;
+      if (skin[i] < 0.95 || !picture[i * 4 + 3]) continue;
       spots.push([picture[i * 4] / 255, picture[i * 4 + 1] / 255, picture[i * 4 + 2] / 255]);
     }
   }
@@ -404,12 +420,12 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   const needs = planesFor(look);
   if (fade <= 0.001 || !needs.size) return;
   const size = maskSize(cell);
-  const masks = masksFor(size);
+  const sized = scratchFor(size);
+  const masks = sized.masks;
   if (!masks.build(points, cell, needs, shapeOf(look), eyeKeep(points))) return;
   const built = masks.built;
   const count = size * size;
-  if (scratch.values.length !== count) scratch.values = new Float32Array(count);
-  const values = scratch.values;
+  const values = sized.values;
   const cos = Math.cos(cell.roll);
   const sin = Math.sin(cell.roll);
   const kx = size / cell.width;
@@ -419,7 +435,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   // find where the bare lid catches the light. Copying and reading it back is costly, so only those planes do it.
   let picture: Uint8ClampedArray | undefined;
   if (built.has('skin') || built.has('teeth') || built.has('lidSheen')) {
-    const sample = scratch.sample = canvas(size, size, scratch.sample);
+    const sample = sized.sample ??= canvas(size, size);
     const sampler = sample.getContext('2d', { willReadFrequently: true })!;
     sampler.setTransform(1, 0, 0, 1, 0, 0);
     sampler.clearRect(0, 0, size, size);
@@ -441,10 +457,9 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
     }
   }
 
-  const plane = scratch.plane = canvas(size, size, scratch.plane);
+  const plane = sized.plane ??= canvas(size, size);
   const planeCtx = plane.getContext('2d')!;
-  if (!scratch.image || scratch.image.width !== size) scratch.image = planeCtx.createImageData(size, size);
-  const image = scratch.image;
+  const image = sized.image ??= planeCtx.createImageData(size, size);
   // Puts alpha values (each 0 to 1) in the plane canvas, in one colour.
   const upload = (alpha: Float32Array, ink: RGB) => {
     const data = image.data;
@@ -638,14 +653,14 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
         // across its rounded middle, and glints of the pigment there.
         const sheen = masks.plane('lidSheen');
         const shine = blend(rgb(shadow.color), [1, 1, 1], 0.6);
-        const light = litLid(lid, picture, count);
+        const light = litLid(sized, lid, picture);
         for (let i = 0; i < count; i++) values[i] = smoothStep(0, 1, lid[i]) * (0.35 * sheen[i] + 0.65 * light[i]) * amount * 0.45;
         solid(values, shine, 'screen');
         const point = (index: number) => align(cell, points[index * 3], points[index * 3 + 1]);
         const nose = point(REGIONS.noseTip);
         const [right, left] = EYE_MESH.map((eye) => point(eye.inner));
         sparkle(ctx, {
-          cell, size, lid, light, sheen, ink: rgb(shadow.color), amount: amount * fade,
+          cell, sized, lid, light, sheen, ink: rgb(shadow.color), amount: amount * fade,
           anchor: { x: (right.x + left.x) / 2, y: (right.y + left.y) / 2 },
           pose: [nose.x / cell.faceWidth, nose.y / cell.faceWidth, cell.roll],
         });
@@ -678,7 +693,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
     for (let i = 0; i < count; i++) values[i] = lips.opacity * (lipMask[i] + (full ? full[i] * lips.fullness : 0));
     paint(values, ink, depth);
     if (lips.finish === 'metallic') {
-      const glitter = glitterFor(size);
+      const glitter = glitterFor(sized);
       for (let i = 0; i < count; i++) values[i] = glitter[i] * 0.4 * lips.opacity * lipMask[i];
       solid(values, [1, 1, 1], 'lighter');
     }
@@ -694,6 +709,8 @@ type Entry = {
   signature?: string;
   frame?: FrameSource;
   faces?: Point[][];
+  // Whether the frame painted last had any pixel that wasn't opaque.
+  seeThrough?: boolean;
   used?: boolean;
 };
 
@@ -704,6 +721,27 @@ const MAX_INFERENCE_SIDE = 384;
 function opaque(source: TexImageSource) {
   return source instanceof HTMLVideoElement
     || ('getContext' in source && (source as HTMLCanvasElement).getContext('2d')?.getContextAttributes?.().alpha === false);
+}
+
+// Makes the partly see-through pixels of a picture opaque in their own colours, which getImageData gives unpremultiplied.
+// Clear pixels have no colour, so they stay clear and the skin sampling leaves them out. Returns whether any pixel wasn't
+// opaque.
+function makeOpaque(ctx: CanvasRenderingContext2D, width: number, height: number) {
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const data = pixels.data;
+  let partly = false;
+  let clear = false;
+  for (let k = 3; k < data.length; k += 4) {
+    if (data[k] === 255) continue;
+    if (data[k]) {
+      data[k] = 255;
+      partly = true;
+    } else {
+      clear = true;
+    }
+  }
+  if (partly) ctx.putImageData(pixels, 0, 0);
+  return partly || clear;
 }
 
 /** Landmarks belong to a single source frame, never to a time window around it. */
@@ -760,13 +798,16 @@ export class MakeupFrames {
       if (entry.faces?.length) {
         scaleLook(paint);
         const faces = paint.who === 'main' ? [mainFace(entry.faces)] : entry.faces;
+        // Blend modes mix paint with what is under it, alpha included, so on a see-through picture it would come out the
+        // wrong colour and fill in the clear parts. Such a picture is painted as an opaque copy and then given its own alpha
+        // back. A frame found to be opaque isn't read back again when only the look changes.
+        const seeThrough = entry.seeThrough = !opaque(input)
+          && (entry.version !== frame.version || entry.seeThrough !== false) && makeOpaque(ctx, width, height);
         for (const face of faces) paintMakeup(ctx, face, paint);
-        if (!opaque(input)) {
-          // Blend modes composite over the picture, so paint would also fill in its see-through parts. Drawing the source
-          // back 'destination-atop' restores its own alpha and keeps the paint only as far as the source was there.
+        if (seeThrough) {
           ctx.save();
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.globalCompositeOperation = 'destination-atop';
+          ctx.globalCompositeOperation = 'destination-in';
           ctx.drawImage(input, 0, 0, width, height);
           ctx.restore();
         }

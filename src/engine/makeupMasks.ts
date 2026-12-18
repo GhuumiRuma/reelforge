@@ -27,6 +27,8 @@ export interface FaceShape {
   blushLift: number;
   blushSize: number;
   highlightSoftness: number;
+  // How much fuller the lips are made, from 0 to 1. The lip liner moves out with it to the edge of the wider colour.
+  lipFullness: number;
 }
 
 interface Eye {
@@ -312,6 +314,19 @@ function facePitch(points: ArrayLike<number>, roll = faceRoll(points)) {
   return Math.atan2((points[top + 2] || 0) - (points[chin + 2] || 0), down);
 }
 
+// With the head tipped back the underside of the jaw comes into view below the mesh's jawline, as much as a tenth of
+// the face's width once it is well back.
+const JAW_DROP = 0.1;
+const JAW_DROP_START = 10 * Math.PI / 180;
+const JAW_DROP_END = 50 * Math.PI / 180;
+
+/** How far below the mesh's jawline the jaw's edge shows, as a share of the face's width. */
+const jawDropAt = (points: ArrayLike<number>, roll: number) =>
+  JAW_DROP * smoothStep(JAW_DROP_START, JAW_DROP_END, facePitch(points, roll));
+
+// Where the face's edge is only a guess, from the head tipping back, it is softer so a miss never shows as a line.
+const jawBlur = (jawDrop: number) => 0.005 + 0.08 * jawDrop;
+
 /** How much of a face's makeup is drawn as it turns toward profile, from all of it to none. */
 export const visibleAt = (yaw: number) => 1 - smoothStep(40 * Math.PI / 180, 65 * Math.PI / 180, yaw);
 
@@ -336,14 +351,26 @@ export function cellAround(points: ArrayLike<number>): FaceCell | undefined {
     maxAcross = Math.max(maxAcross, b);
   }
   const centreAlong = (minAlong + maxAlong) / 2;
-  const centreAcross = (minAcross + maxAcross) / 2;
+  let centreAcross = (minAcross + maxAcross) / 2;
+  let height = Math.max(maxAcross - minAcross, 1) * (1 + 2 * MARGIN);
+  const faceWidth = Math.max(faceWidthOf(points), 1);
+  // Tipped back, the face's edge is drawn below the chin, on the underside of the jaw, then pushed out to the edge you
+  // can see (by up to 0.016 of the face's width) and blurred, and contour is blurred a little more after it is cut to
+  // that edge. Tipping back also foreshortens the face and so shrinks the margin, so the cell grows down to keep all of
+  // that in where the margin falls short.
+  const drop = jawDropAt(points, roll);
+  const shortfall = maxAcross + (drop + 0.03 + 3 * jawBlur(drop)) * faceWidth - (centreAcross + height / 2);
+  if (shortfall > 0) {
+    centreAcross += shortfall / 2;
+    height += shortfall;
+  }
   const cell = {
     cx: centreAlong * cos - centreAcross * sin,
     cy: centreAlong * sin + centreAcross * cos,
     roll,
     width: Math.max(maxAlong - minAlong, 1) * (1 + 2 * MARGIN),
-    height: Math.max(maxAcross - minAcross, 1) * (1 + 2 * MARGIN),
-    faceWidth: Math.max(faceWidthOf(points), 1),
+    height,
+    faceWidth,
   };
   return cell.faceWidth >= 4 && Number.isFinite(cell.cx + cell.cy + cell.roll) ? cell : undefined;
 }
@@ -364,6 +391,29 @@ export function unalign(cell: FaceCell, x: number, y: number): Vec {
 }
 
 type MaskBlend = 'strongest' | 'add' | 'cut';
+
+// The part of a polygon inside the square from 0 to `size` each way: each side of the square in turn cuts it where its
+// edges cross that side (Sutherland and Hodgman's method).
+function clipToSquare(polygon: Vec[], size: number) {
+  for (const [axis, limit, sign] of [['x', 0, 1], ['x', size, -1], ['y', 0, 1], ['y', size, -1]] as const) {
+    if (polygon.length < 3) break;
+    const kept: Vec[] = [];
+    let previous = polygon[polygon.length - 1];
+    let wasIn = (previous[axis] - limit) * sign >= 0;
+    for (const point of polygon) {
+      const isIn = (point[axis] - limit) * sign >= 0;
+      if (isIn !== wasIn) {
+        const cut = lerp(previous, point, (limit - previous[axis]) / (point[axis] - previous[axis]));
+        kept.push(axis === 'x' ? v(limit, cut.y) : v(cut.x, limit));
+      }
+      if (isIn) kept.push(point);
+      previous = point;
+      wasIn = isIn;
+    }
+    polygon = kept;
+  }
+  return polygon;
+}
 
 /**
  * Draws soft-edged shapes into a square mask. A shape's edge comes from how much of each pixel it really covers
@@ -386,12 +436,21 @@ class MaskRaster {
   fill(polygon: Vec[], mask: Float32Array, blend: MaskBlend, strength = 1) {
     if (polygon.length < 3 || strength <= 0) return;
     const size = this.size;
+    let inside = true;
+    for (const point of polygon) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+      if (point.x < 0 || point.x > size || point.y < 0 || point.y > size) inside = false;
+    }
+    if (!inside) {
+      polygon = clipToSquare(polygon, size);
+      if (polygon.length < 3) return;
+    }
     let top = Infinity;
     let bottom = -Infinity;
     let left = Infinity;
     let right = -Infinity;
+    // Clamping only catches rounding in where a shape was cut at the mask's edge.
     for (const point of polygon) {
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
       const x = clamp(point.x, 0, size);
       const y = clamp(point.y, 0, size);
       top = Math.min(top, y);
@@ -540,11 +599,6 @@ class MaskRaster {
 const LID_BANDS: [number, number][] = [[1, 0.4], [0.85, 0.6], [0.7, 0.8], [0.55, 1]];
 const FAR_CHEEK_START = 15 * Math.PI / 180;
 const FAR_CHEEK_END = 35 * Math.PI / 180;
-// With the head tipped back the underside of the jaw comes into view below the mesh's jawline, as much as a tenth of
-// the face's width once it is well back.
-const JAW_DROP = 0.1;
-const JAW_DROP_START = 10 * Math.PI / 180;
-const JAW_DROP_END = 50 * Math.PI / 180;
 
 /**
  * Draws the parts of one face as soft masks in its own cell. One instance works on one face at a time.
@@ -580,7 +634,7 @@ export class FaceMasks {
     for (let i = 0; i < 468 * 3; i++) if (!Number.isFinite(points[i])) return false;
     this.cell = cell;
     this.seeFarCheek(points, cell.roll);
-    this.jawDrop = JAW_DROP * smoothStep(JAW_DROP_START, JAW_DROP_END, facePitch(points, cell.roll));
+    this.jawDrop = jawDropAt(points, cell.roll);
     const count = Math.floor(points.length / 3);
     this.aligned = Array.from({ length: count }, (_, i) => align(cell, points[i * 3], points[i * 3 + 1]));
     const build = new Set(needs);
@@ -595,7 +649,7 @@ export class FaceMasks {
     }
     if (build.has('brows')) this.drawBrows(shape.browThickness, eyeKeep);
     if (build.has('browSide')) this.drawBrowSides(eyeKeep);
-    if (has('lips', 'teeth', 'lipLine', 'lipGloss', 'lipFull')) this.drawMouth(build);
+    if (has('lips', 'teeth', 'lipLine', 'lipGloss', 'lipFull')) this.drawMouth(build, shape.lipFullness);
     if (has('blush', 'contour', 'highlight')) this.drawCheeksAndContours(build, shape);
     this.keep = 1;
     this.built = build;
@@ -711,9 +765,7 @@ export class FaceMasks {
     outline.fill(0);
     const ears = this.earLine;
     const fw = this.faceWidth;
-    // Where the edge is only a guess, from the head tipping back, it is softer so a miss never shows as a line.
-    const blur = 0.005 + 0.08 * this.jawDrop;
-    this.drawFace(outline, 1, blur, (point) => add(this.silhouette(point),
+    this.drawFace(outline, 1, jawBlur(this.jawDrop), (point) => add(this.silhouette(point),
       mul(direction(this.faceMiddle, point), (0.006 + 0.01 * smoothStep(0, 0.4 * fw, point.y - ears)) * fw)));
     for (let i = 0; i < plane.length; i++) plane[i] = Math.min(plane[i] * outline[i], 1);
   }
@@ -754,13 +806,14 @@ export class FaceMasks {
     this.soften(plane, blur);
   }
 
-  private drawMouth(build: Set<Plane>) {
+  private drawMouth(build: Set<Plane>, fullness: number) {
     const outer = this.gather(REGIONS.lipsOuter);
     const inner = this.gather(REGIONS.lipsInner);
+    const fuller = this.fullerLips(outer, inner);
     if (build.has('lipFull')) {
-      // The band just past the real edge of the lips, more above and below than at the sides.
+      // The band just past the real edge of the lips, out to where fuller lips would end.
       const band = this.plane('lipFull');
-      this.fill(band, stretch(outer, UNIT_X, 1.04, 1.35));
+      this.fill(band, fuller);
       this.fill(band, outer, 'cut');
       this.soften(band, 0.007);
     }
@@ -776,22 +829,23 @@ export class FaceMasks {
       this.soften(teeth, 0.003);
     }
     if (build.has('lipLine')) {
-      // A thin ring along the outer edge of the lips.
-      const centre = middle(outer);
+      // A thin ring along the outer edge of the lips, moved out with their fullness to outline the wider colour.
+      const edge = fullness > 0 ? outer.map((point, i) => lerp(point, fuller[i], fullness)) : outer;
+      const centre = middle(edge);
       let turning = 0;
-      for (let i = 0; i < outer.length; i++) {
-        const a = sub(outer[i], centre);
-        const b = sub(outer[(i + 1) % outer.length], centre);
+      for (let i = 0; i < edge.length; i++) {
+        const a = sub(edge[i], centre);
+        const b = sub(edge[(i + 1) % edge.length], centre);
         turning += a.x * b.y - a.y * b.x;
       }
       const half = 0.006 * this.faceWidth;
       const out1: Vec[] = [];
       const in1: Vec[] = [];
-      for (let i = 0; i < outer.length; i++) {
-        const d = direction(outer[(i + outer.length - 1) % outer.length], outer[(i + 1) % outer.length]);
+      for (let i = 0; i < edge.length; i++) {
+        const d = direction(edge[(i + edge.length - 1) % edge.length], edge[(i + 1) % edge.length]);
         const normal = turning > 0 ? v(d.y, -d.x) : v(-d.y, d.x);
-        out1.push(add(outer[i], mul(normal, half)));
-        in1.push(sub(outer[i], mul(normal, half)));
+        out1.push(add(edge[i], mul(normal, half)));
+        in1.push(sub(edge[i], mul(normal, half)));
       }
       const liner = this.plane('lipLine');
       this.fill(liner, out1);
@@ -810,6 +864,25 @@ export class FaceMasks {
         0.14 * mouthWidth, Math.max(0.35 * upperHeight, 0.006 * this.faceWidth), 0.5);
       for (let i = 0; i < gloss.length; i++) gloss[i] *= lips[i];
     }
+  }
+
+  // Where the outer edge of the lips would be if they were fuller. Each point moves straight out from its partner on the
+  // inner edge by 35% of the lip's thickness there, so the lips grow in proportion to themselves and opening the mouth
+  // doesn't push the edge further out. Where the two edges meet at the corners, the corners still go out along the mouth
+  // by at least 4% of their distance from its middle. A closed mouth gains about as much as when the whole edge was
+  // scaled about its middle, by 4% across and 35% up and down.
+  private fullerLips(outer: Vec[], inner: Vec[]) {
+    const right = this.at(REGIONS.mouthRight);
+    const left = this.at(REGIONS.mouthLeft);
+    const across = direction(right, left);
+    const mid = lerp(right, left, 0.5);
+    return outer.map((point, i) => {
+      const push = mul(sub(point, inner[i]), 0.35);
+      const least = 0.04 * dot(sub(point, mid), across);
+      const sideways = dot(push, across);
+      const more = least > 0 ? Math.max(least - sideways, 0) : Math.min(least - sideways, 0);
+      return add(add(point, push), mul(across, more));
+    });
   }
 
   private drawEyes(build: Set<Plane>, shape: FaceShape, eyeKeep: [number, number]) {

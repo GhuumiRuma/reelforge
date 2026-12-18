@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readFaceLook } from '../lib/faceLook';
 import { DEFAULT_MAKEUP } from '../lib/magicMirror';
 import { MakeupFrames, prepareMakeup } from './magicMirror';
+import { REGIONS } from './makeupMasks';
 
 const detect = vi.hoisted(() => vi.fn());
 vi.mock('@mediapipe/tasks-vision', () => ({
@@ -39,7 +40,7 @@ function landmarks(shift = 0) {
 const context = {
   clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), putImageData: vi.fn(),
   getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })),
-  createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+  createImageData: vi.fn((w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) })),
 };
 
 async function setup() {
@@ -69,17 +70,25 @@ async function setup() {
 const placed = (setTransform: ReturnType<typeof vi.fn>) => setTransform.mock.calls
   .filter((call) => call[1] === 0 && call[2] === -0 && call[0] === 1 && call[4] > 100).map((call) => Math.round(call[4]));
 
-// The glint sheets drawn since the spies were last cleared. Each is put into its own canvas and drawn once, at the frame
+// The glint sheets drawn since the spies were last cleared, each with the pixels it lights in the frame. A sheet is the only
+// image put with a dirty rectangle, into the top left of a canvas kept for it, and is drawn from there once, at the frame
 // position it covers.
-const glintSheets = () => context.drawImage.mock.calls.filter((call) => call.length === 3 && call[1] > 0).map(([sheet, left, top]) => {
-  const image = context.putImageData.mock.calls.map((put) => put[0]).reverse()
-    .find((data) => data.width === sheet.width && data.height === sheet.height);
-  const lit: [number, number][] = [];
-  for (let p = 0; p < image.width * image.height; p++) {
-    if (image.data[p * 4 + 3]) lit.push([left + p % image.width, top + Math.floor(p / image.width)]);
-  }
-  return { left, top, lit, data: image.data };
-});
+const glintSheets = () => {
+  const { calls, contexts } = context.putImageData.mock;
+  const sheets = new Map(calls.flatMap((put, i) =>
+    put.length === 7 ? [[(contexts[i] as { canvas: unknown }).canvas, put[0] as ImageData] as const] : []));
+  return context.drawImage.mock.calls.filter((call) => call.length === 9 && sheets.has(call[0]))
+    .map(([sheet, , , width, height, left, top]) => {
+      const image = sheets.get(sheet)!;
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let y = 0; y < height; y++) data.set(image.data.subarray(y * image.width * 4, (y * image.width + width) * 4), y * width * 4);
+      const lit: [number, number][] = [];
+      for (let p = 0; p < width * height; p++) {
+        if (data[p * 4 + 3]) lit.push([left + p % width, top + Math.floor(p / width)]);
+      }
+      return { left, top, lit, data };
+    });
+};
 
 it('reuses the output canvas but repaints for each decoded frame', async () => {
   const { frames, putImageData } = await setup();
@@ -104,7 +113,8 @@ it('reuses the output canvas but repaints for each decoded frame', async () => {
 
 it('reads back the picture under a face only for the skin work, whitening and shimmer that look at it', async () => {
   const { frames, getImageData } = await setup();
-  const source = document.createElement('canvas');
+  // A camera feed is never see-through, so nothing but the paint reads it back.
+  const source = document.createElement('video');
   const readbacks = (version: number, look: object) => {
     getImageData.mockClear();
     frames.apply('clip', { source, version }, readFaceLook(look));
@@ -203,23 +213,56 @@ it('tracks the captured pixels once per camera frame and drops paint immediately
   expect(detect).toHaveBeenCalledTimes(4);
 });
 
-it('gives a see-through picture back its own alpha after painting, but not a camera feed, which has none', async () => {
-  const { frames, drawImage } = await setup();
+it('keeps the buffers for faces of each size from one frame to the next when making up everyone', async () => {
+  const { frames, getImageData, createImageData } = await setup();
+  const far = landmarks().map(({ x, y, z }) => ({ x: 0.2 + (x - 0.5) * 0.5, y: 0.5 + (y - 0.5) * 0.5, z }));
+  detect.mockReturnValue({ faceLandmarks: [landmarks(150), far] });
+  // A camera feed is never see-through, so only the faces are read back.
+  const source = document.createElement('video');
+  const look = readFaceLook({ who: 'everyone', makeup: { eyeshadow: { on: true, opacity: 0.6, shimmer: 1 } } });
+  frames.apply('clip', { source, version: 1 }, look);
+  // Each face is read back at its own mask size, and glints.
+  expect(new Set(getImageData.mock.calls.map((call) => call[2])).size).toBe(2);
+  expect(glintSheets()).toHaveLength(2);
+  const created = vi.mocked(document.createElement).mock.calls.length;
+  createImageData.mockClear();
+  frames.apply('clip', { source, version: 2 }, look);
+  frames.apply('clip', { source, version: 3 }, look);
+  expect(document.createElement).toHaveBeenCalledTimes(created);
+  expect(createImageData).not.toHaveBeenCalled();
+});
+
+it('paints a see-through picture as an opaque copy and gives it back its own alpha, but not a camera feed, which has none', async () => {
+  const { frames, drawImage, getImageData, putImageData } = await setup();
   const modes: (string | undefined)[] = [];
   drawImage.mockImplementation(function (this: { globalCompositeOperation?: string }) {
     modes.push(this.globalCompositeOperation);
   });
+  // Grey at half alpha, but for one clear pixel, which has no colour.
+  const pixels = new Uint8ClampedArray(1000 * 1000 * 4).fill(102);
+  for (let k = 3; k < pixels.length; k += 4) pixels[k] = 128;
+  pixels.fill(0, 0, 4);
+  getImageData.mockImplementation((_x: number, _y: number, w: number, h: number) =>
+    ({ data: w === 1000 ? pixels : new Uint8ClampedArray(w * h * 4) }));
   const look = readFaceLook({ makeup: { blush: { on: true } } });
   const picture = document.createElement('canvas');
   frames.apply('image', { source: picture, version: 1 }, look);
+  // The opaque copy is put back before the face is sampled or painted, and the clear pixel stays clear.
+  expect(getImageData).toHaveBeenCalledWith(0, 0, 1000, 1000);
+  expect(putImageData.mock.calls[0][0].data).toBe(pixels);
+  expect(putImageData.mock.invocationCallOrder[0]).toBeLessThan(drawImage.mock.invocationCallOrder[2]);
+  expect([...pixels.subarray(0, 8)]).toEqual([0, 0, 0, 0, 102, 102, 102, 255]);
   expect(drawImage.mock.lastCall).toEqual([picture, 0, 0, 1000, 1000]);
-  expect(modes.at(-1)).toBe('destination-atop');
+  expect(modes.at(-1)).toBe('destination-in');
 
   modes.length = 0;
+  getImageData.mockClear();
   frames.apply('camera', { source: document.createElement('video'), version: 1 }, look);
   expect(modes.length).toBeGreaterThan(1);
-  expect(modes).not.toContain('destination-atop');
+  expect(modes).not.toContain('destination-in');
+  expect(getImageData).not.toHaveBeenCalledWith(0, 0, 1000, 1000);
   drawImage.mockReset();
+  getImageData.mockReset();
 });
 
 it('keeps the eye sharpening buffer from one frame to the next', async () => {
@@ -270,5 +313,75 @@ it('keeps the face-region buffers at one size while the face drifts a little nea
   expect(widths.size).toBe(2);
   expect([...sizes.values()].map((seen) => seen.size)).toEqual([1, 1]);
   drawImage.mockReset();
+});
+
+it('reads a picture back once to find it opaque, and paints it as it is until the frame changes', async () => {
+  const { frames, drawImage, getImageData, putImageData } = await setup();
+  getImageData.mockImplementation((_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }));
+  const picture = document.createElement('canvas');
+  frames.apply('image', { source: picture, version: 1 }, readFaceLook({ makeup: { blush: { on: true } } }));
+  frames.apply('image', { source: picture, version: 1 }, readFaceLook({ makeup: { blush: { on: true }, contour: { on: true } } }));
+  const frameReads = () => getImageData.mock.calls.filter((call) => call[2] === 1000).length;
+  expect(frameReads()).toBe(1);
+  expect(putImageData.mock.calls.filter(([image]) => image.data.length === 1000 * 1000 * 4)).toEqual([]);
+  // The picture is drawn once for each paint, and never again to restore its alpha.
+  expect(drawImage.mock.calls.filter((call) => call[0] === picture)).toHaveLength(2);
+  frames.apply('image', { source: picture, version: 2 }, readFaceLook({ makeup: { blush: { on: true } } }));
+  expect(frameReads()).toBe(2);
+  getImageData.mockReset();
+});
+
+it('reads the skin colour from opaque and see-through samples but not clear ones, and keeps blush off hair', async () => {
+  const { frames, getImageData, putImageData } = await setup();
+  // The test face with an outline and lips, so it has skin and cheeks to take blush.
+  const face = landmarks();
+  const set = (index: number, x: number, y: number) => { face[index] = { x: x / 1000, y: y / 1000, z: 0 }; };
+  REGIONS.oval.forEach((index, k) => set(index, 500 + 200 * Math.sin(Math.PI * k / 18), 475 - 275 * Math.cos(Math.PI * k / 18)));
+  REGIONS.lipsOuter.forEach((index, k) => set(index, 500 - 60 * Math.cos(Math.PI * k / 10), 640 - 25 * Math.sin(Math.PI * k / 10)));
+  REGIONS.lipsInner.forEach((index, k) => set(index, 500 - 45 * Math.cos(Math.PI * k / 10), 640 - 8 * Math.sin(Math.PI * k / 10)));
+  detect.mockReturnValue({ faceLandmarks: [face] });
+  const source = document.createElement('video');
+  const look = readFaceLook({ makeup: { blush: { on: true } } });
+  const skin = [200, 150, 120];
+  const hair = [40, 30, 25];
+  let version = 0;
+  // Each mask is put from the same buffer, so it is copied as it goes up.
+  const puts: ImageData[] = [];
+  putImageData.mockImplementation((image: ImageData) => {
+    puts.push({ ...image, data: image.data.slice() });
+  });
+  // The blush mask put up for a face whose sampled pixels are coloured by `colour`, with the mask's size.
+  const blush = (colour: (i: number, size: number) => number[]) => {
+    getImageData.mockImplementation((_x: number, _y: number, w: number, h: number) => {
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) data.set(colour(i, w), i * 4);
+      return { data };
+    });
+    puts.length = 0;
+    frames.apply('camera', { source, version: ++version }, look);
+    expect(puts).toHaveLength(1);
+    return { size: puts[0].width, alpha: puts[0].data.filter((_, k) => k % 4 === 3) };
+  };
+
+  for (const alpha of [255, 128]) {
+    const bare = blush(() => [...skin, alpha]);
+    const cheek = (i: number) => bare.alpha[i] > 0 && i % bare.size < bare.size / 2;
+    expect(bare.alpha.some((_, i) => cheek(i))).toBe(true);
+    // Hair over the left cheek takes the blush off it, and leaves the rest as it was.
+    const combed = blush((i) => [...(cheek(i) ? hair : skin), alpha]);
+    expect(combed.alpha.every((a, i) => (cheek(i) ? a === 0 : a === bare.alpha[i]))).toBe(true);
+  }
+
+  // Clear pixels, like those off the picture, read as black. Over half the face is clear, but the colour comes from the
+  // rest, so the blush stays on the skin and comes off the clear part.
+  const bare = blush(() => [...skin, 255]);
+  const half = blush((i, size) => (i % size < size * 0.4 ? [...skin, 255] : [0, 0, 0, 0]));
+  const kept = [...bare.alpha.keys()].filter((i) => bare.alpha[i] > 0 && i % bare.size < bare.size * 0.4);
+  const gone = [...bare.alpha.keys()].filter((i) => bare.alpha[i] > 0 && i % bare.size >= bare.size / 2);
+  expect(kept.length && gone.length).toBeGreaterThan(0);
+  expect(kept.every((i) => half.alpha[i] === bare.alpha[i])).toBe(true);
+  expect(gone.every((i) => half.alpha[i] === 0)).toBe(true);
+  getImageData.mockReset();
+  putImageData.mockReset();
 });
 

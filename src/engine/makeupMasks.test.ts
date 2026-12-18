@@ -4,6 +4,7 @@ import { align, cellAround, EYES, FaceMasks, REGIONS, type FaceShape, type Plane
 const shape: FaceShape = {
   shadowSpread: 0.5, browThickness: 0.5, linerThickness: 0.6, linerWing: 0.6, linerWingAngle: 0.25, lashStyle: 'natural',
   lashLength: 0.6, lowerLashLength: 0.6, waterlineLength: 1, blushLift: 0.5, blushSize: 0.5, highlightSoftness: 0.6,
+  lipFullness: 0,
 };
 
 // A flat, front-on face in picture pixels: ears 400 px apart and each eye 90 px wide.
@@ -291,6 +292,50 @@ it('follows the edge of the jaw down onto its underside when the head is tipped 
   expect(back.at('contour', x, y - 20)).toBeLessThan(back.at('contour', x, y + 30) / 2);
 });
 
+// The outlined face tipped back `degrees`: shorter in the picture, and with its chin nearer the camera than its forehead
+// unless `depth` is false.
+function tippedBack(degrees: number, depth = true) {
+  const angle = degrees * Math.PI / 180;
+  const points = outlined();
+  for (let i = 0; i < 478; i++) points[i * 3 + 1] = 330 + (points[i * 3 + 1] - 330) * Math.cos(angle);
+  if (depth) points[REGIONS.chin * 3 + 2] = -540 * Math.sin(angle);
+  return points;
+}
+
+it('makes room below the chin for the underside of the jaw when tipping back foreshortens the face', () => {
+  const { at } = draw(['contour'], tippedBack(60));
+  // The chin is now at y = 465 and the jaw's edge shows 40 px below it. The shade reaches down to that edge and fades
+  // out inside the cell rather than being cut off at its edge.
+  expect(at('contour', 300, 500)).toBeGreaterThan(0.15);
+  expect(at('contour', 260, 500)).toBeGreaterThan(0.2);
+  expect(at('contour', 300, 530)).toBeLessThan(0.01);
+  // Tipped back only a little, a face keeps the cell it would have facing the camera.
+  expect(cellAround(tippedBack(25))).toEqual(cellAround(tippedBack(25, false)));
+});
+
+it('draws the part of a shape inside the cell just as it is when the shape runs past the edge of the cell', () => {
+  const points = outlined();
+  // Cells 1024 px square at 8 px a mask pixel, with a face width so small that the skin isn't blurred: one round the
+  // whole face, and others moved whole mask pixels from it so that each edge of the cell cuts across the face.
+  const skin = (dx: number, dy: number) => {
+    const masks = new FaceMasks(128);
+    const cell = { cx: 300 + 8 * dx, cy: 330 + 8 * dy, roll: 0, width: 1024, height: 1024, faceWidth: 4 };
+    expect(masks.build(points, cell, ['skin'], shape)).toBe(true);
+    return masks.plane('skin');
+  };
+  const whole = skin(0, 0);
+  for (const [dx, dy] of [[52, 48], [-52, -48]]) {
+    const cut = skin(dx, dy);
+    let worst = 0;
+    for (let row = Math.max(0, -dy); row < Math.min(128, 128 - dy); row++) {
+      for (let column = Math.max(0, -dx); column < Math.min(128, 128 - dx); column++) {
+        worst = Math.max(worst, Math.abs(cut[row * 128 + column] - whole[(row + dy) * 128 + column + dx]));
+      }
+    }
+    expect(worst, `${dx}, ${dy}`).toBeLessThan(1e-4);
+  }
+});
+
 // The outlined face with a nose down the middle from between the brows (y = 200) to its tip (y = 358), its bridge 15 px
 // either side of the middle.
 function nosed() {
@@ -354,4 +399,50 @@ it('fades the tint beside a brow with its eye when that eye is turned away', () 
   for (const x of [142, 438]) expect(front.at('browSide', x, 210), String(x)).toBeGreaterThan(0.3);
   expect(turned.at('browSide', 142, 210)).toBe(front.at('browSide', 142, 210));
   expect(turned.at('browSide', 438, 210)).toBeCloseTo(0.25 * front.at('browSide', 438, 210), 3);
+});
+
+// The face with lips between corners at (250, 450) and (350, 450), the upper one 16 px thick in the middle and the lower
+// one 20 px, parted by `gap` px in the middle.
+function mouthed(gap = 0) {
+  const points = face();
+  const set = (index: number, x: number, y: number) => {
+    points[index * 3] = x;
+    points[index * 3 + 1] = y;
+  };
+  // Both rings run from the person's right corner along the upper lip to the left one and back along the lower lip.
+  for (let k = 0; k < 20; k++) {
+    const upper = k <= 10;
+    const bulge = Math.sin(Math.PI * (upper ? k : k - 10) / 10);
+    const seam = 450 + (upper ? -1 : 1) * bulge * gap / 2;
+    const x = upper ? 250 + 10 * k : 350 - 10 * (k - 10);
+    set(REGIONS.lipsInner[k], x, seam);
+    set(REGIONS.lipsOuter[k], x, seam + (upper ? -16 : 20) * bulge);
+  }
+  return points;
+}
+
+it('keeps the band that makes the lips fuller in proportion to the lips however far the mouth opens', () => {
+  // The band's area in square pixels.
+  const area = (gap: number) => {
+    const { at } = draw(['lipFull'], mouthed(gap), {}, 512);
+    let sum = 0;
+    for (let x = 230; x <= 370; x++) for (let y = 390; y <= 510; y++) sum += at('lipFull', x, y);
+    return sum;
+  };
+  // Parting the lips lengthens their edge a little, but growing the edge about the mouth's middle would also widen the
+  // band above and below by a share of the gap, nearly doubling it here.
+  expect(area(30)).toBeLessThan(area(0) * 1.2);
+});
+
+it('moves the lip liner out with the fullness to outline the wider colour', () => {
+  // In the middle the upper lip's edge is at y = 434 and the lower's at 470. Full lips reach 35% of each lip's thickness
+  // further out, to 428.4 and 477.
+  const bare = draw(['lipLine'], mouthed(), {}, 768);
+  const full = draw(['lipLine'], mouthed(), { lipFullness: 1 }, 768);
+  for (const [edge, fuller] of [[434, 428.4], [470, 477]]) {
+    expect(bare.at('lipLine', 300, edge), String(edge)).toBeGreaterThan(0.5);
+    expect(bare.at('lipLine', 300, fuller), String(edge)).toBeLessThan(0.05);
+    expect(full.at('lipLine', 300, fuller), String(edge)).toBeGreaterThan(0.5);
+    expect(full.at('lipLine', 300, edge), String(edge)).toBeLessThan(0.05);
+  }
 });

@@ -241,7 +241,7 @@ class ElementFrames implements SeqSource {
         this.canvas.width = w;
         this.canvas.height = h;
       }
-      this.canvas.getContext('2d')!.drawImage(v, 0, 0, w, h);
+      this.canvas.getContext('2d', { alpha: false })!.drawImage(v, 0, 0, w, h);
       this.last = st;
       this.version = ++exportVersion;
     }
