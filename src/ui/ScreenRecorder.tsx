@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { backRewinding, backTargetDepth, whenBackStackClear } from '../lib/back';
-import { openStudioSource } from '../lib/route';
-import { isNative } from '../lib/native';
-import { toast } from '../state/store';
+import { backRewinding, backTargetDepth, whenBackStackClear } from '../lib/navigation/back';
+import { openStudioSource } from '../lib/navigation/route';
+import { isNative } from '../lib/platform/native';
+import { toast } from '../state/editor/store';
 
 /** Lives above routes so a recording can continue while navigating inside Reelly?. */
 export function ScreenRecorder() {

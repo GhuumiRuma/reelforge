@@ -1,0 +1,73 @@
+/* ------------------------------------------------------------------ home actions, clip library */
+
+.home-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.home-actions .new-project {
+  min-height: 72px;
+  padding: 0 14px;
+  gap: 10px;
+}
+
+.new-project.alt {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.new-project.alt:active {
+  background: var(--raised-2);
+}
+
+.new-project.alt svg {
+  color: var(--accent);
+}
+
+.new-project.alt.wide {
+  grid-column: 1 / -1;
+  min-height: 64px;
+}
+
+/* The camera starts a project, so its button stays in reach however far the clips scroll. */
+.home-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding: 0 0 calc(16px + var(--sab));
+  pointer-events: none;
+}
+
+.dock-camera {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  /* A ring in the page color keeps the button apart from the clips that scroll under it. */
+  box-shadow:
+    0 0 0 4px var(--stage),
+    var(--shadow-pop);
+  pointer-events: auto;
+  transition:
+    transform 0.15s var(--ease-out),
+    background-color 0.15s;
+}
+
+.dock-camera:active {
+  background: var(--accent-press);
+  transform: scale(0.94);
+}
+
+@media (hover: hover) {
+  .dock-camera:hover {
+    background: var(--accent-press);
+  }
+}

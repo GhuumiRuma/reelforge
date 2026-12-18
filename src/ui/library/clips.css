@@ -1,0 +1,83 @@
+.clips {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.clips .chips {
+  margin: 0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));
+  padding: 2px calc(16px + var(--sar)) 2px calc(16px + var(--sal));
+}
+
+.clips-search,
+.studio-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.screen-recording {
+  position: fixed;
+  z-index: 100;
+  right: calc(12px + var(--sar));
+  max-width: calc(100% - 24px - var(--sal) - var(--sar));
+  bottom: calc(12px + var(--sab));
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px 2px 12px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: calc(12px * var(--rs));
+  box-shadow: var(--shadow-pop);
+}
+
+.clips-search > svg,
+.studio-search > svg {
+  position: absolute;
+  left: 14px;
+  color: var(--dim);
+  pointer-events: none;
+}
+
+.clips-search .input,
+.studio-search .input {
+  padding-left: 42px;
+}
+
+.studio-search .input {
+  padding-right: 52px;
+}
+
+.studio-search .icon-btn {
+  position: absolute;
+  right: 2px;
+}
+
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.clip-player {
+  width: 100%;
+  max-height: 55dvh;
+  border-radius: calc(10px * var(--rs));
+  background: #000;
+}
+
+.clip-audio {
+  width: 100%;
+}
+
+.clip-image {
+  display: block;
+  width: 100%;
+  max-height: 55dvh;
+  object-fit: contain;
+  border-radius: calc(10px * var(--rs));
+  background: #000;
+}

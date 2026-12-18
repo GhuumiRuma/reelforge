@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Redo2, TriangleAlert, Undo2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { plural } from '../../lib/format';
-import { formatTime } from '../../lib/util';
-import { confirmDialog, promptDialog } from '../../ui/dialog';
+import { plural } from '../../lib/shared/format';
+import { formatTime } from '../../lib/shared/util';
+import { confirmDialog, promptDialog } from '../../ui/shared/dialog';
 import { activeShow, useNewsroom } from './store';
 import { readSeconds, type StoryStatus } from './model';
 

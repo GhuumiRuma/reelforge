@@ -7,14 +7,14 @@
  * video is held in memory from the moment it is recorded until it is saved, so a save that fails can be tried again.
  */
 import { create } from 'zustand';
-import type { TakeResult } from '../../engine/live/session';
-import type { LivePicture } from '../../engine/live/state';
-import { errorMessage } from '../../lib/errors';
-import { plural } from '../../lib/format';
-import { debounce, uid } from '../../lib/util';
-import { toast } from '../../state/store';
-import * as storage from './db';
-import type { StoryTakes } from './db';
+import type { TakeResult } from '../../engine/camera/session';
+import type { LivePicture } from '../../engine/camera/state';
+import { errorMessage } from '../../lib/shared/errors';
+import { plural } from '../../lib/shared/format';
+import { debounce, uid } from '../../lib/shared/util';
+import { toast } from '../../state/editor/store';
+import * as storage from './storage/db';
+import type { StoryTakes } from './storage/db';
 import {
   DEFAULT_GRAPHICS,
   GRAPHICS_LIMITS,
@@ -28,7 +28,7 @@ import {
   sanitizeLooks,
   type GraphicsPrefs,
   type SavedLook,
-} from './graphics';
+} from './graphics/graphics';
 import {
   LIMITS,
   addSection as addToScript,
@@ -65,7 +65,7 @@ import {
   type StoryPatch,
   type TakeMeta,
 } from './model';
-import { DEFAULT_PREFS, sanitizePrefs, type PrompterPrefs } from './prompter';
+import { DEFAULT_PREFS, sanitizePrefs, type PrompterPrefs } from './prompter/prompter';
 
 /** A take whose video is held in memory until it has been saved. */
 export interface UnsavedTake {

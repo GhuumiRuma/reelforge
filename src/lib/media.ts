@@ -9,7 +9,7 @@
 import { ALL_FORMATS, AudioBufferSink, BlobSource, CanvasSink, Input } from 'mediabunny';
 import type { MediaAsset, MediaKind } from '../types';
 import { getMedia, getPeaks, getThumbs, putMedia, putPeaks, putThumbs, type PeakRecord } from './db';
-import { clamp, uid } from './util';
+import { clamp, uid } from './shared/util';
 
 /** Fires `update` with `detail = assetId` whenever thumbnails or waveforms become available. */
 export const mediaEvents = new EventTarget();

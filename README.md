@@ -81,7 +81,7 @@ Tap the camera button at the bottom of the home screen to film a vertical video 
 
 Nothing is uploaded. Auto cutout runs the on-device model that Clip studio uses and downloads it once the first time. Going back with takes recorded asks before it discards them.
 
-New effects are one `registerEffect` call in `src/engine/live/effects.ts`; see [the engine notes](docs/modules/engine.md#live-camera-path).
+New effects are one `registerEffect` call in `src/engine/camera/effects/effects.ts`; see [the engine notes](docs/modules/engine.md#live-camera-path).
 
 ## Browse your cloud files
 
@@ -223,7 +223,7 @@ Android installs a new APK over an installed app only when both are signed with 
 
 ### Hosting Reelly? in another app
 
-A desktop app that shows Reelly? in a web view can give it the same reach as the Android app. Before Reelly? starts, the host calls `registerHostNetwork()` from `src/lib/hostNetwork.ts` with an object whose `request()` makes an HTTP request for the page, skipping browser CORS rules and sending headers like User-Agent and Referer, and returns the status, headers and a stream of the body. Search YouTube then switches on, as it does in the Android app (downloading from YouTube, TikTok and Instagram only in the Experimental build). The host keeps cookies between requests, and decides which addresses a page may reach. Without a host, nothing changes. Stream Studio's editor window does this.
+A desktop app that shows Reelly? in a web view can give it the same reach as the Android app. Before Reelly? starts, the host calls `registerHostNetwork()` from `src/lib/platform/hostNetwork.ts` with an object whose `request()` makes an HTTP request for the page, skipping browser CORS rules and sending headers like User-Agent and Referer, and returns the status, headers and a stream of the body. Search YouTube then switches on, as it does in the Android app (downloading from YouTube, TikTok and Instagram only in the Experimental build). The host keeps cookies between requests, and decides which addresses a page may reach. Without a host, nothing changes. Stream Studio's editor window does this.
 
 Built with React, TypeScript, Vite, [Mediabunny](https://mediabunny.dev) (WebCodecs), WebGL2 and [Transformers.js](https://huggingface.co/docs/transformers.js) (Whisper).
 

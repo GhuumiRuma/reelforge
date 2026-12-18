@@ -151,7 +151,7 @@ fields. The connection is the typed address plus those IDs, the same as that
 library's setup code. Only brokers set up or updated with `-Update` have the
 endpoint: a 404 or another version asks for that update or the whole setup
 code, which always works. The path is `LIBRARY_SETUP_PATH` in
-`src/experimental/libraryConnect.ts`.
+`src/experimental/library/libraryConnect.ts`.
 
 The existing broker must include the companion StreamStudio Reels changes.
 Reelly? sends `X-StreamStudio-Library-Capabilities: reels`, lists

@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { EffectDef, Painter } from '../../engine/live/effects';
+import type { EffectDef, Painter } from '../../engine/camera/effects/effects';
 
 /** Tiles are painted once at this size: sharp enough on a phone, and cheap enough to paint dozens of. */
 const TILE = 96;

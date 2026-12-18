@@ -1,0 +1,291 @@
+/* ------------------------------------------------------------------ camera */
+
+.cam {
+  /* The camera is dark whatever theme the app is in. The shared sliders, segments and buttons inside it read these. */
+  --stage: #0b0b0f;
+  --panel: #16161d;
+  --raised: #1d1d26;
+  --raised-2: #262632;
+  --line: #262631;
+  --text: #f4f4f7;
+  --dim: #9a9aa8;
+  /* the accent that reads on black, so a chosen accent color still shows up here */
+  --accent: var(--accent-bright);
+  --danger: var(--accent-bright);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --shadow-pop: 0 6px 24px rgba(0, 0, 0, 0.45);
+  --mark: #5a5a6a;
+  --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  --seg-on: #34343f;
+  --seg-on-shadow: none;
+  --swatch-ring: rgba(255, 255, 255, 0.18);
+  --switch-off: #3a3a48;
+  color-scheme: dark;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  /* One row the height of the screen, so the controls over the picture can't grow past it: the rail takes up the slack. */
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  background: #000;
+  color: var(--text);
+  container-type: size;
+}
+
+/* The picture is always 9:16, centered, so what you see is what a take records. A taller screen letterboxes it. */
+.cam-stage {
+  position: relative;
+  grid-area: 1 / 1;
+  width: min(100vw, calc(100dvh * 9 / 16));
+  width: min(100cqw, calc(100cqh * 9 / 16));
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  background: #000;
+}
+
+.cam-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.cam-view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cam-view video {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The controls sit over the picture. The layer lets touches through, and each control takes its own. */
+.cam-ui {
+  position: relative;
+  z-index: 2;
+  grid-area: 1 / 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(100vw, max(320px, calc(100dvh * 9 / 16)));
+  width: min(100cqw, max(320px, calc(100cqh * 9 / 16)));
+  height: 100%;
+  padding-bottom: var(--kb);
+  pointer-events: none;
+}
+
+.cam-top {
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: calc(var(--sat) + 8px) calc(12px + var(--sar)) 0 calc(12px + var(--sal));
+}
+
+.cam-takebar {
+  display: flex;
+  overflow: hidden;
+  gap: 2px;
+  height: 8px;
+  padding: 2px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.cam-takebar i {
+  flex: 0 1 0%;
+  min-width: 2px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--on-media-text);
+}
+
+.cam-takebar i.live {
+  background: var(--accent-fill);
+}
+
+.cam-top-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+}
+
+.cam-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.66);
+  color: var(--on-media-text);
+  pointer-events: auto;
+}
+
+.cam-close:active {
+  background: rgba(0, 0, 0, 0.85);
+}
+
+.cam-readout {
+  grid-column: 2;
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--on-media-text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cam-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  animation: cam-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes cam-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* The settings that apply to the next take, down the right edge. Short screens tighten them rather than push the controls off. */
+.cam-rail {
+  grid-row: 2;
+  justify-self: end;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 100%;
+  padding: 12px calc(12px + var(--sar)) 12px 12px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.cam-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.cam-rail-btn {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 52px;
+  min-height: 56px;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, 0.66);
+  color: var(--on-media-text);
+  pointer-events: auto;
+  transition:
+    background-color 0.15s,
+    transform 0.15s var(--ease-out);
+}
+
+.cam-rail-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cam-rail-icon {
+  display: grid;
+  place-items: center;
+}
+
+.cam-rail-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+/* An accent fill with white text is the one pairing here that holds 4.5:1 over any picture. */
+.cam-rail-btn[data-on],
+.cam-rail-btn[aria-pressed='true'],
+.cam-tab[aria-expanded='true'] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.cam-count {
+  grid-row: 2;
+  place-self: center;
+  display: grid;
+  place-items: center;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--on-media-text);
+  font-size: 96px;
+  font-weight: 800;
+  line-height: 1;
+  animation: cam-tick 0.22s var(--ease-out);
+}
+
+@keyframes cam-tick {
+  from {
+    opacity: 0.4;
+    transform: scale(1.25);
+  }
+}
+
+.cam-bottom {
+  grid-row: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal));
+  pointer-events: none;
+}
+
+html[data-kb] .cam-bottom {
+  padding-bottom: 8px;
+}
+
+/* while the keyboard is up for text, the tray is all that is left above it */
+.cam-ui[data-typing] .cam-tabs,
+.cam-ui[data-typing] .cam-controls {
+  display: none;
+}
+
+.cam-tray-wrap {
+  pointer-events: auto;
+}
+
+.cam-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(42dvh, 340px);
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(14, 14, 18, 0.94);
+  box-shadow: var(--shadow-pop);
+  animation: cam-rise 0.2s var(--ease-out);
+}
+
+.cam-tray > * {
+  flex-shrink: 0;
+}
+
+@keyframes cam-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

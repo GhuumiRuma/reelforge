@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { openStudioSource } from '../lib/route';
-import { toast } from '../state/store';
+import { openStudioSource } from '../lib/navigation/route';
+import { toast } from '../state/editor/store';
 
 let ScreenRecorder: typeof import('./ScreenRecorder').ScreenRecorder;
 
@@ -24,9 +24,9 @@ vi.mock('react', async (original) => ({
     }
   },
 }));
-vi.mock('../lib/route', () => ({ openStudioSource: vi.fn() }));
-vi.mock('../state/store', () => ({ toast: vi.fn() }));
-vi.mock('../lib/native', () => ({ isNative: () => harness.native }));
+vi.mock('../lib/navigation/route', () => ({ openStudioSource: vi.fn() }));
+vi.mock('../state/editor/store', () => ({ toast: vi.fn() }));
+vi.mock('../lib/platform/native', () => ({ isNative: () => harness.native }));
 
 class MockRecorder {
   state = 'inactive';
@@ -86,7 +86,7 @@ it('records the selected screen, stops its tracks and opens the result in studio
 });
 
 it('stops capture immediately but keeps the export mounted until the sheet has closed and rewound', async () => {
-  const { pushBack, afterClosing } = await import('../lib/back');
+  const { pushBack, afterClosing } = await import('../lib/navigation/back');
   const track = await startRecording();
   const dismiss = vi.fn();
   const close = pushBack(dismiss);

@@ -8,7 +8,7 @@
  * reaches the rest of the app only through `@experimental`.
  */
 import type { Innertube } from 'youtubei.js/agnostic';
-import { hasHostNetwork } from './hostNetwork';
+import { hasHostNetwork } from './platform/hostNetwork';
 import { anyFetch, isNative } from './native';
 
 /** Search/details metadata normalized from youtubei.js into app-safe plain data. */

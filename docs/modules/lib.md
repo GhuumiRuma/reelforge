@@ -19,24 +19,24 @@ describes how those contracts cooperate.
 
 | Subsystem | Files | Primary responsibility |
 | --- | --- | --- |
-| Timeline domain helpers | `defaults.ts`, `layout.ts`, `clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
-| Persistence | `db.ts`, `backup.ts`, `backupStore.ts`, `backupReminder.ts`, `build.ts` | IndexedDB schema, backup container (with a section for each feature that keeps its own data), merge restore, live preference adapter and update reminders |
-| Cloud storage | `cloudStorage.ts`, `cloudBrowse.ts`, `cloudTransfer.ts`, `azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
-| Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
-| Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
-| Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
-| External media adapters | `youtube.ts`, `route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in Reelly? Experimental), and expose hash routes (home, Studio, editor, camera, cloud files, and the Newsroom, which only Reelly? Experimental has) |
-| General utilities | `util.ts`, `abort.ts`, `bytes.ts`, `errors.ts`, `format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
+| Timeline domain helpers | `editor/defaults.ts`, `editor/layout.ts`, `editor/clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
+| Persistence | `db.ts`, `backup/backup.ts`, `backup/backupStore.ts`, `backup/backupReminder.ts`, `build.ts` | IndexedDB schema, backup container (with a section for each feature that keeps its own data), merge restore, live preference adapter and update reminders |
+| Cloud storage | `cloud/storage/cloudStorage.ts`, `cloud/transfers/cloudBrowse.ts`, `cloud/transfers/cloudTransfer.ts`, `cloud/authentication/azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
+| Media | `media.ts`, `library/library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
+| Text/appearance | `editor/text.ts`, `effects/filters.ts`, `effects/color.ts`, `effects/background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
+| Device/browser glue | `platform/device.ts`, `platform/native.ts`, `platform/haptics.ts`, `navigation/back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
+| External media adapters | `youtube.ts`, `navigation/route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in Reelly? Experimental), and expose hash routes (home, Studio, editor, camera, cloud files, and the Newsroom, which only Reelly? Experimental has) |
+| General utilities | `shared/util.ts`, `shared/abort.ts`, `shared/bytes.ts`, `shared/errors.ts`, `shared/format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
 
 ## File and public-API index
 
 ### Project construction and timeline behavior
 
-- **`defaults.ts`** — `DEFAULT_ADJUST`, `DEFAULT_TEXT_STYLE`, `defaultProjectName`,
+- **`editor/defaults.ts`** — `DEFAULT_ADJUST`, `DEFAULT_TEXT_STYLE`, `defaultProjectName`,
   `defaultVisual`, `newProject`, `videoItem`, `imageItem`, `colorItem`, `textItem`,
   `audioItem`, `aspectFor`. Factories create independent nested objects and
   stable client IDs; they do not persist the project.
-- **`layout.ts`** — `MIN_DUR`, `FREE_TRACKS`, `ALL_TRACKS`, `itemEnd`,
+- **`editor/layout.ts`** — `MIN_DUR`, `FREE_TRACKS`, `ALL_TRACKS`, `itemEnd`,
   `clonePlain`, `canvasSize`, `transitionOverlap`, `layoutMain`,
   `compactLanes`, `normalize`, `mainEnd`, `projectDuration`, `allItems`,
   `findItem`, `maxDuration`, `sourceTime`, `laneFree`, `pickLane`, `laneCount`,
@@ -44,7 +44,7 @@ describes how those contracts cooperate.
   `KeyValues`/`sampleKeyframes`, `splitItem`, `deleteItem`, `duplicateItem`,
   `moveMainItem`, `moveFreeItem`, `applyTrim`, `setSpeed`, `upsertKeyframe`.
   Editing functions mutate the supplied project, then normalize it.
-- **`clip.ts`** — `MIN_CLIP`, `RangeCheck`/`checkClipRange`,
+- **`editor/clip.ts`** — `MIN_CLIP`, `RangeCheck`/`checkClipRange`,
   `CropRect`/`CropAspect`, `FULL_CROP`, `CROP_ASPECTS`, `aspectRatio`,
   `cropForAspect`, `moveCrop`, `resizeCrop`, `isFullCrop`, `cropPixels`,
   `parseYouTubeId`, `parseYouTubeStart`, `isDirectMediaUrl`, `looksLikeLink`,
@@ -60,13 +60,13 @@ describes how those contracts cooperate.
   `putClip`, `updateClipMeta`, `deleteClip`, `listFolders`, `putFolder`,
   `deleteFolder`, `projectMediaIds`, `gcMedia`, `storageInfo`,
   `requestPersistence`, plus `ThumbRecord`, `PeakRecord` and `ClipRecord`.
-- **`backupStore.ts`** — `appStore`, the production `BackupStore` bridge from
+- **`backup/backupStore.ts`** — `appStore`, the production `BackupStore` bridge from
   abstract backup operations to IndexedDB and localStorage, with immediate
   application of restored theme/look preferences. Its `extras` is
   `experimental.BackupExtras`, read each time it is asked for rather than when
   the module loads, because a feature's code (the Newsroom's store) imports this
   module in turn.
-- **`cloudStorage.ts`** — `AzureBlobConnection` discriminates Microsoft and SAS
+- **`cloud/storage/cloudStorage.ts`** — `AzureBlobConnection` discriminates Microsoft and SAS
   connections; validates container URLs, tests access with a `GET` and uploads
   cancellable block blobs. `discoverStorageTenant` reads the directory from the
   storage account's anonymous `WWW-Authenticate` challenge, so the tenant ID is
@@ -84,18 +84,18 @@ describes how those contracts cooperate.
   `CloudFolder`/`CloudFile`/`CloudEntry`/`CloudListing`, `ListOptions`,
   `DownloadOptions`/`DownloadProgress`, `canListCloudFiles`, `signedBlobUrl`,
   `containerLabel`, `parseBlobList`, `listAzureBlobs` and `downloadAzureBlob`.
-- **`cloudBrowse.ts`** — pure helpers behind the file explorer: `fileKind`,
+- **`cloud/transfers/cloudBrowse.ts`** — pure helpers behind the file explorer: `fileKind`,
   `mimeFor`, `isMedia`, `isVisual`, `displayName`, `breadcrumbs`,
   `relativeFolder`, `parentPrefix`, `filterEntries`, `sortEntries`,
   `mergeEntries`, `toggleSelected`, `selectedFiles`, `selectionSummary`,
   `saveNames`, `explainCloudError`, plus `FileKind`, `KindFilter`, `SortKey`,
   `Crumb` and `CloudProblem`. No I/O.
-- **`cloudTransfer.ts`** — `downloadToDevice` saves a selection (Android:
+- **`cloud/transfers/cloudTransfer.ts`** — `downloadToDevice` saves a selection (Android:
   `Documents/ReelForge/Cloud`, never replacing an existing file; browsers: one
   download per file) and `fetchAsFiles` returns it as `File`s for a new project;
   `overallFraction`, `downloadSummary`, `TransferProgress`, `TransferOptions`,
   `DeviceDownload` and `FetchedFiles` describe progress and results.
-- **`azureIdentity.ts`** — Android identity bridge. `ReelForgeIdentityPlugin`
+- **`cloud/authentication/azureIdentity.ts`** — Android identity bridge. `ReelForgeIdentityPlugin`
   uses AppAuth's browser authorization-code/PKCE flow, keeps refresh tokens in
   native memory and supplies a fresh access token for verification, each upload
   block and commit. `keepMicrosoftSignIn` asks it to also keep the sign-in in a
@@ -107,14 +107,14 @@ describes how those contracts cooperate.
   then puts back the copy from before the renewal. Any other refusal rejects
   with `SIGNED_OUT` and deletes a kept copy. Disconnect cancels pending sign-in and clears native
   tokens, kept or not.
-- **`backup.ts`** — `BACKUP_EXTENSION`, `BACKUP_MIME`, `SETTING_KEYS`,
+- **`backup/backup.ts`** — `BACKUP_EXTENSION`, `BACKUP_MIME`, `SETTING_KEYS`,
   `BlobRef`, `BackupExtra`, `ExtraCount`, `ExtraEntry`, `ExtraGathered`,
   `ExtraFiles`, `BackupIndex`, `BackupStore`, `BackupSink`, `BlobSink`,
   `BackupProblem`/`BackupError`, `backupFileName`, `BackupOptions`,
   `BackupSummary`, `BackupEstimate`, `estimateBackup`, `writeBackup`,
   `OpenedBackup`, `openBackup`, `RestoreOptions`/`RestoreSummary`,
   `restoreBackup`.
-- **`backupReminder.ts`** — `LAST_BUILD_KEY`, `LAST_BACKUP_KEY`,
+- **`backup/backupReminder.ts`** — `LAST_BUILD_KEY`, `LAST_BACKUP_KEY`,
   `RECENT_BACKUP_MS`, `ReminderInput`/`ReminderEnv`, `shouldRemind`,
   `readLastBackup`, `markBackedUp`, `checkReminder`,
   `reminderForThisLaunch`, `answerReminder`.
@@ -133,47 +133,47 @@ describes how those contracts cooperate.
   `getImage`/`peekImage`; `ThumbStrip`, `getThumbStrip`, `ensureThumbs`;
   `PEAK_RATE`, `getPeaksSync`, `ensurePeaks`, `decodeWholeAudio`,
   `captureFrame`.
-- **`library.ts`** — `clipFile`, `clipAssetId`, `importClip`. A saved clip is
+- **`library/library.ts`** — `clipFile`, `clipAssetId`, `importClip`. A saved clip is
   converted to a `File`, probed once if needed, and registered with the stable
   project-media ID `m_<clip id>`.
 
 ### Rendering support
 
-- **`text.ts`** — `FONTS`, `closestWeight`, `fontCss`, `fontEvents`,
+- **`editor/text.ts`** — `FONTS`, `closestWeight`, `fontCss`, `fontEvents`,
   `ensureFont`, `isFontReady`, `TEXT_PRESETS`, `CAPTION_PRESETS`,
   `TextRenderOpts`,
   `renderTextCanvas`, `textCharCount`.
-- **`filters.ts`** — `FxParams`, `ADJUST_KEYS`, `ADJUST_DEFS`, `FilterDef`,
+- **`effects/filters.ts`** — `FxParams`, `ADJUST_KEYS`, `ADJUST_DEFS`, `FilterDef`,
   `FILTERS`, `fxFromPreset`, `computeFx`. A `null` result tells the renderer
   that no effect pass is needed. `fxFromPreset` scales one preset by an amount
   and is what the live camera uses; `computeFx` adds a clip's manual adjustments
   on top of it.
-- **`color.ts`** — `RGB`, `HSL`, `parseHex`, `toRgb`, `toHex`, `toHsl`,
+- **`effects/color.ts`** — `RGB`, `HSL`, `parseHex`, `toRgb`, `toHex`, `toHsl`,
   `fromHsl`, `luminance`, `ratio`, `contrast`, `nearestLightness`. These
   routines are pure and use WCAG sRGB luminance.
-- **`background.ts`** — `DEFAULT_BACKGROUND_REMOVAL`, `isBackgroundRemoval`,
+- **`effects/background.ts`** — `DEFAULT_BACKGROUND_REMOVAL`, `isBackgroundRemoval`,
   `normalizeBackgroundRemoval`, `readBackgroundRemoval`,
   `writeBackgroundRemoval`, `hasBackgroundRemoval`. It keeps modern
   `backgroundRemoval` and legacy `chroma` representations in sync.
 
 ### Platform, routing and external services
 
-- **`back.ts`** — `pushBack`, `useBack`, `backDepth`, `settled`, `afterClosing`, `whenBackStackClear`;
+- **`navigation/back.ts`** — `pushBack`, `useBack`, `backDepth`, `settled`, `afterClosing`, `whenBackStackClear`;
   maintains a stack over browser history so the top sheet consumes Android/iOS
   back. A screen that closes a sheet and then navigates awaits `afterClosing()`
   first, so the sheet's history entry is gone before the route changes.
-- **`device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
+- **`platform/device.ts`** — `trackKeyboard`, `primeKeyboard`, `pickFiles`,
   `shareFile`, `canEncodeVideo`, `acquireWakeLock`, `holdWakeLock`.
-- **`native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
+- **`platform/native.ts`** — `isNative`, `nativeSystemBars`, `nativeFetch`, `nativePut`, `anyFetch`,
   `nativeNet`, `NativeNet`, `HttpRequest`, `HttpTextResponse`, `WriteOptions`, `nativeShare`, `nativeSave`, `nativeSavedFileExists`.
-- **`backgroundDownload.ts`** — `BackgroundDownloadPlan`,
+- **`effects/backgroundDownload.ts`** — `BackgroundDownloadPlan`,
   `BackgroundDownloadJob`, `startBackgroundDownload`,
   `listBackgroundDownloads`, `readBackgroundDownload`,
   `cancelBackgroundDownload`, `discardBackgroundDownload`. It hands resolved
   Android media URLs to the system downloader and recovers durable files later.
-- **`haptics.ts`** — `haptic`, using Vibration on Android and a hidden native
+- **`platform/haptics.ts`** — `haptic`, using Vibration on Android and a hidden native
   switch compatibility path on iOS.
-- **`route.ts`** — `Route`, `parseRoute`, `useRoute`, `openProject`, `openStudio`,
+- **`navigation/route.ts`** — `Route`, `parseRoute`, `useRoute`, `openProject`, `openStudio`,
   `openStudioSource`, `takeStudioSource`, `openCamera`, `openCloud`,
   `openNewsroom`, `goHome`. Routing is hash based (`#/studio`, `#/camera`,
   `#/cloud`, `#/newsroom`, `#/p/<id>`) and uses `useSyncExternalStore`.
@@ -188,20 +188,20 @@ describes how those contracts cooperate.
   which is `null` outside Reelly? Experimental.
   TikTok and Instagram downloading (formerly `social.ts`) is likewise
   `socialDownload.ts` there, reached through `experimental.SocialDownload`.
-- **`util.ts`** — `uid`, `clamp`, `lerp`, `easeInOut`, `easeOut`, `backOut`,
+- **`shared/util.ts`** — `uid`, `clamp`, `lerp`, `easeInOut`, `easeOut`, `backOut`,
   `formatTime`, `formatClock`, `parseTime`, `formatDuration`, `formatBytes`,
   `ago`, `hexToRgb`, `rgba`, `debounce`, `isIOS`, `isAndroid`,
   `isStandalone`, `nextFrame`, `sleep`, `even`, `deepClone`, `isNativeApp`,
   `downloadBlob`, `safeFileName`, `splitExtension`, `numberedName`.
-- **`abort.ts`** — `abortError(message = 'Cancelled')`, `throwIfAborted(signal, message?)`,
+- **`shared/abort.ts`** — `abortError(message = 'Cancelled')`, `throwIfAborted(signal, message?)`,
   `isAbortError(error)`. Use these instead of building `DOMException('…', 'AbortError')` or
   comparing `error.name` by hand; the name check works across realms and workers.
-- **`bytes.ts`** — `bytesToBase64`, `base64ToBytes` (throws on invalid input, like `atob`),
+- **`shared/bytes.ts`** — `bytesToBase64`, `base64ToBytes` (throws on invalid input, like `atob`),
   `bytesToHex`. `bytesToBase64` fills one preallocated array instead of building a string per
   32 KiB slice, so a 3 MiB Capacitor chunk encodes in about 11 ms instead of about 210 ms.
-- **`errors.ts`** — `errorMessage(error, fallback?)`: an `Error`'s message, else the fallback,
+- **`shared/errors.ts`** — `errorMessage(error, fallback?)`: an `Error`'s message, else the fallback,
   else the thrown value as text (`''` for `null`/`undefined`).
-- **`format.ts`** — `formatPercent(fraction)` and `plural(n, one, many?)`.
+- **`shared/format.ts`** — `formatPercent(fraction)` and `plural(n, one, many?)`.
 
 ## Main data flows
 
@@ -289,7 +289,7 @@ breaking the editor.
 
 ## Android recovery mirror
 
-`libraryMirror.ts` is a merge-based recovery layer, not another editing
+`library/libraryMirror.ts` is a merge-based recovery layer, not another editing
 database. On Android it writes below a package-owned directory whose final
 component is the Stable or Experimental Android package ID:
 
@@ -361,7 +361,7 @@ Important write behavior:
   `rf-studio`, `rf-export`, `rf-captions` and the MagicMirror makeup presets
   (`MAKEUP_PRESETS_KEY`); unrelated localStorage is not copied.
 - A feature that keeps its own data adds a section through a `BackupExtra` (`id`,
-  `label`, `gather`, `file`, `restore`), so `backup.ts` never learns what the data
+  `label`, `gather`, `file`, `restore`), so `backup/backup.ts` never learns what the data
   is. `store.extras` lists them, and the Newsroom is the only one so far. After the
   media and clips, each extra's `gather` returns its data, what it holds for the
   summary and the files it wants copied. The size of those files is added to
@@ -425,7 +425,12 @@ what is saved.
 
 ## Native, network and external adapters
 
-`native.ts` is the sole Capacitor bridge in this subsystem.
+`platform/native.ts` is the sole Capacitor bridge in this subsystem.
+The top-level `native.ts` and `abort.ts` re-export `platform/native.ts` and
+`shared/abort.ts` for the separately versioned Experimental downloaders.
+`youtube.ts` uses that same `native.ts` entry so both sides share one network boundary.
+Existing desktop hosts can still register through `hostNetwork.ts`, which re-exports
+`platform/hostNetwork.ts` without creating a second network registry.
 
 - `nativeFetch` translates a `Request` into `CapacitorHttp`, reproduces the
   response as a standards `Response`, honors abort checks around the native
@@ -478,7 +483,7 @@ while unexpected formats remain errors at the caller boundary.
 
 ## Browser behavior, routing and UI helpers
 
-`route.ts` stores route snapshots in a tiny external store. `openProject`,
+`navigation/route.ts` stores route snapshots in a tiny external store. `openProject`,
 `openStudio`, `openCamera`, `openCloud` and `openNewsroom` append hash entries
 and mark them as eligible for a one-step history return; routes opened directly
 fall back to hash replacement. `openProject(id, { replace: true })` swaps the
@@ -489,14 +494,14 @@ it opens its show in the editor without `replace`. A sheet's history entry is th
 one a replace would take, so callers close sheets and await `afterClosing()`
 before navigating.
 
-`back.ts` layers modal entries onto browser history independently of route
+`navigation/back.ts` layers modal entries onto browser history independently of route
 hashes. It ignores `popstate` events caused by its own programmatic rewinds and
 queues new pushes until those asynchronous events settle. `useBack` rearms an
 entry if the close callback returns `false`. `whenBackStackClear` defers a
 callback until all targets have closed and history has settled, without
 closing anything itself. Its return value cancels the pending callback.
 
-`device.ts` adapts viewport keyboard height to CSS, primes iOS keyboard focus
+`platform/device.ts` adapts viewport keyboard height to CSS, primes iOS keyboard focus
 inside the original tap, exposes hidden file input results and chooses
 native/Web Share where available. Wake locks and haptics are best-effort.
 The browser drops a screen wake lock whenever the page is hidden, so
@@ -522,7 +527,7 @@ fallback fonts. `fontEvents` asks renderers to retry after an attempt.
 `fxFromPreset` scales one filter preset by an amount; `computeFx` delegates to it
 (multiplying preset parameters by `filterAmount`) and adds manual adjustments.
 The live camera calls `fxFromPreset` directly because it has no adjustments.
-`background.ts` validates untrusted persisted settings, clamps
+`effects/background.ts` validates untrusted persisted settings, clamps
 renderer ranges and translates older chroma-only projects without mutating
 them on read. `writeBackgroundRemoval` makes modern and legacy persisted shapes
 consistent.

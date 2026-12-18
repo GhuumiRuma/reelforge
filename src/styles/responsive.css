@@ -1,0 +1,44 @@
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+
+  .spin {
+    animation: spin 0.9s linear infinite !important;
+  }
+
+  /* a gentle pulse instead of a sliding bar */
+  .progress.indeterminate i {
+    width: 100%;
+    animation: pulse 1.6s ease-in-out infinite !important;
+  }
+
+  @keyframes pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+}
+
+@media (min-width: 700px) {
+  .sheet {
+    left: 50%;
+    right: auto;
+    width: 560px;
+    transform: translateX(-50%);
+    animation-name: sheet-in-wide;
+  }
+
+  @keyframes sheet-in-wide {
+    from {
+      transform: translate(-50%, 100%);
+    }
+    to {
+      transform: translateX(-50%);
+    }
+  }
+}

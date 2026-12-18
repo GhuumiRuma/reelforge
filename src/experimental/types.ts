@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
-import type { BackupExtra } from '../lib/backup';
-import type { LibrarySettings } from '../lib/cloudLibrary';
+import type { BackupExtra } from '../lib/backup/backup';
+import type { LibrarySettings } from '../lib/cloud/storage/cloudLibrary';
 
 /** A feature Reelly? Experimental is trying, as its Experimental features sheet lists it. */
 export interface ExperimentalFeature {

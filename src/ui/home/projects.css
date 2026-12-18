@@ -1,0 +1,234 @@
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.brand svg {
+  color: var(--accent);
+}
+
+.new-project {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 72px;
+  padding: 0 18px;
+  border-radius: calc(16px * var(--rs));
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  text-align: left;
+}
+
+.new-project:active {
+  background: var(--accent-press);
+}
+
+.new-project b {
+  display: block;
+  font-size: 17px;
+}
+
+.new-project small {
+  display: block;
+  font-size: 13px;
+  opacity: 0.9;
+}
+
+.home h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+  margin-top: 4px;
+}
+
+.projects {
+  display: flex;
+  flex-direction: column;
+}
+
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.project-row:last-child {
+  border-bottom: 0;
+}
+
+.project-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 88px;
+  padding: 8px 0;
+  text-align: left;
+  border-radius: calc(12px * var(--rs));
+}
+
+.project-open:active {
+  background: var(--panel);
+}
+
+.cover {
+  flex: none;
+  width: 56px;
+  height: 72px;
+  border-radius: calc(8px * var(--rs));
+  background: var(--raised);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+}
+
+.cover canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.project-open .meta {
+  min-width: 0;
+}
+
+.project-open b {
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-open small {
+  display: block;
+  font-size: 13px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.notice {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  border-radius: calc(14px * var(--rs));
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.notice .body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notice .body p {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.notice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--dim);
+}
+
+.empty b {
+  color: var(--text);
+  font-size: 16px;
+}
+
+.storage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.storage .progress {
+  height: 4px;
+}
+
+.center-screen {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: var(--dim);
+}
+
+/* ------------------------------------------------------------------ aspect picker */
+
+.aspects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.aspect {
+  min-height: 104px;
+  padding: 12px 6px 10px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised);
+  border: 2px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  text-align: center;
+}
+
+.aspect[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+.aspect i {
+  display: block;
+  border: 2px solid var(--text);
+  border-radius: 4px;
+}
+
+.aspect b {
+  font-size: 14px;
+}
+
+.aspect small {
+  display: block;
+  font-size: 11px;
+  color: var(--dim);
+  line-height: 1.2;
+}

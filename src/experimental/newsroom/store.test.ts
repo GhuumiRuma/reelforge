@@ -1,12 +1,12 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialLiveState, pictureOf } from '../../engine/live/state';
-import type { TakeResult } from '../../engine/live/session';
-import { DEFAULT_GRAPHICS, GRAPHICS_LIMITS, TICKER_SPEED } from './graphics';
+import { initialLiveState, pictureOf } from '../../engine/camera/state';
+import type { TakeResult } from '../../engine/camera/session';
+import { DEFAULT_GRAPHICS, GRAPHICS_LIMITS, TICKER_SPEED } from './graphics/graphics';
 import { BUILTIN_TYPES, LIMITS, newScript, newSection, newShow, newStory, type TakeMeta } from './model';
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
-vi.mock('../../state/store', () => ({ toast }));
+vi.mock('../../state/editor/store', () => ({ toast }));
 
 let opened: { flushSaves(): Promise<void>; storage: { closeDb(): Promise<void> } }[] = [];
 
@@ -14,7 +14,7 @@ let opened: { flushSaves(): Promise<void>; storage: { closeDb(): Promise<void> }
 async function open() {
   vi.resetModules();
   const store = await import('./store');
-  const storage = await import('./db');
+  const storage = await import('./storage/db');
   const o = { ...store, storage, api: () => store.useNewsroom.getState() };
   opened.push(o);
   return o;
@@ -39,7 +39,7 @@ afterEach(async () => {
     await o.storage.closeDb();
   }
   opened = [];
-  vi.doUnmock('./db');
+  vi.doUnmock('./storage/db');
 });
 
 const recording = (name = 'Take 1.mp4'): TakeResult => ({ file: new File(['video'], name, { type: 'video/mp4' }), speed: 1, seconds: 4.5 });
@@ -264,8 +264,8 @@ describe('recording', () => {
 
   it('keeps a take that could not be saved, and saves it when tried again', async () => {
     vi.resetModules();
-    vi.doMock('./db', async (importOriginal) => {
-      const real = await importOriginal<typeof import('./db')>();
+    vi.doMock('./storage/db', async (importOriginal) => {
+      const real = await importOriginal<typeof import('./storage/db')>();
       let failures = 1;
       return {
         ...real,
@@ -274,7 +274,7 @@ describe('recording', () => {
       };
     });
     const store = await import('./store');
-    const storage = await import('./db');
+    const storage = await import('./storage/db');
     opened.push({ flushSaves: store.flushSaves, storage });
     const api = () => store.useNewsroom.getState();
 
@@ -294,9 +294,9 @@ describe('recording', () => {
 
   it('lets a take that could not be saved be given up on', async () => {
     vi.resetModules();
-    vi.doMock('./db', async (importOriginal) => ({ ...(await importOriginal<typeof import('./db')>()), saveTake: () => Promise.reject(new Error('no')) }));
+    vi.doMock('./storage/db', async (importOriginal) => ({ ...(await importOriginal<typeof import('./storage/db')>()), saveTake: () => Promise.reject(new Error('no')) }));
     const store = await import('./store');
-    opened.push({ flushSaves: store.flushSaves, storage: await import('./db') });
+    opened.push({ flushSaves: store.flushSaves, storage: await import('./storage/db') });
     const api = () => store.useNewsroom.getState();
 
     await api().load();
@@ -679,9 +679,9 @@ describe('looking over takes', () => {
     expect(o.api().takes).toEqual([]);
 
     vi.resetModules();
-    vi.doMock('./db', async (importOriginal) => ({ ...(await importOriginal<typeof import('./db')>()), setRefined: () => Promise.reject(new Error('no')) }));
+    vi.doMock('./storage/db', async (importOriginal) => ({ ...(await importOriginal<typeof import('./storage/db')>()), setRefined: () => Promise.reject(new Error('no')) }));
     const store = await import('./store');
-    opened.push({ flushSaves: store.flushSaves, storage: await import('./db') });
+    opened.push({ flushSaves: store.flushSaves, storage: await import('./storage/db') });
     await store.useNewsroom.getState().load();
     await store.useNewsroom.getState().setRefined('tk_x', true);
     expect(toast).toHaveBeenCalledWith("Couldn't change the take. no", 'error');

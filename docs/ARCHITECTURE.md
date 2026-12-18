@@ -231,7 +231,7 @@ user-cancelable or platform-specific failures at the UI boundary.
 ## Live camera path
 
 The camera screen is a recorder assembled from the editor's own parts rather than a
-second pipeline. A `LiveSession` in `src/engine/live/` opens the camera and
+second pipeline. A `LiveSession` in `src/engine/camera/` opens the camera and
 microphone, draws every frame through the editor's WebGL compositor onto a
 720 x 1280 canvas and records that canvas, with the microphone track, in a
 `MediaRecorder`. What the creator sees is what is recorded: the grade, green
@@ -258,12 +258,12 @@ flowchart LR
 
 Three boundaries keep it extensible and safe:
 
-- The React screen (`src/ui/Camera.tsx` and `src/ui/camera/`) holds the controls and
+- The React screen (`src/ui/camera/Camera.tsx` and `src/ui/camera/`) holds the controls and
   a `LiveState` that only a pure reducer changes, and hands the latest state to the
   session. It never touches a stream or a recorder, and a pure scene builder turns
   any state into the frame to draw.
 - Looks, backdrops, stickers and frames live in a registry
-  (`src/engine/live/effects.ts`). The trays list whatever is registered and the
+  (`src/engine/camera/effects/effects.ts`). The trays list whatever is registered and the
   compositor draws it, so a new effect is one `registerEffect` call, and the shipped
   set is registered through that same call. Effects paint with the 2D canvas API into
   canvases that are uploaded as textures only when they change.
@@ -321,7 +321,7 @@ which does nothing when it is not used:
   "Delete the last take", and makes its Next button the kit's Done. Leaving waits
   for a running take to stop and reach the kit first, so none is lost.
 - **Graphics over the picture.** `LiveSession.setOverlays` draws a list of
-  `LiveOverlay`s (a box and a painter, `src/engine/live/overlay.ts`) onto the same
+  `LiveOverlay`s (a box and a painter, `src/engine/camera/rendering/overlay.ts`) onto the same
   canvas that is recorded, so the Newsroom's bug, lower third and ticker are baked
   into each take like any other effect. The engine knows nothing about news. A look
   is a `LivePicture`: the part of the camera's state that is how the picture looks,
@@ -349,16 +349,16 @@ footage.
 ## Cloud file explorer
 
 The Azure container that backs optional uploads can also be browsed. The explorer
-(`src/ui/CloudExplorer.tsx`, with `CloudFileSheet.tsx` for one file's details) is a
-read-only screen over three modules in `src/lib/`:
+(`src/ui/cloud/explorer/CloudExplorer.tsx`, with `CloudFileSheet.tsx` for one file's details) is a
+read-only screen over three modules in `src/lib/cloud/`:
 
-- `cloudStorage.ts` talks to Azure. It lists one virtual folder, or everything below
+- `storage/cloudStorage.ts` talks to Azure. It lists one virtual folder, or everything below
   it, a page at a time with Azure's continuation marker, and downloads a blob with
   progress and cancellation. A Microsoft connection authorizes with a bearer token and
   a SAS connection carries its token in the URL.
-- `cloudBrowse.ts` is pure logic with no I/O: file kinds, breadcrumbs, filtering,
+- `transfers/cloudBrowse.ts` is pure logic with no I/O: file kinds, breadcrumbs, filtering,
   sorting, selection and the explanation shown for each kind of failure.
-- `cloudTransfer.ts` moves a selection. It saves the files to the device, or fetches
+- `transfers/cloudTransfer.ts` moves a selection. It saves the files to the device, or fetches
   them as `File`s that `startProject` opens as an ordinary import, so the editor does
   not know they came from the cloud. Only video and photos can start a project.
 
@@ -444,6 +444,17 @@ microphone tracks, the cutout loop and the screen wake lock.
 
 ## Extension guide
 
+Organize `src/` by layer, then feature, then subfeature where useful. For example,
+camera effect trays live in `ui/camera/effects/` and the effect registry lives in
+`engine/camera/effects/`. Keep tests next to the code they exercise. A feature
+does not need a matching folder in every layer. Reserve `ui/shared/` and
+`lib/shared/` for code used across features.
+
+Keep feature CSS beside its UI and global tokens, resets and media rules in
+`src/styles/`. List public styles as direct imports in `src/styles.css` in cascade
+order so the app and CSS tests see the same rules. Experimental styles stay in
+`src/experimental/` and load only through the experimental entry point.
+
 When adding a feature:
 
 1. extend `src/types.ts` only for genuinely persisted domain state;
@@ -456,9 +467,9 @@ When adding a feature:
 8. document the module and every non-trivial public/mutating method.
 
 To add a camera look, backdrop, sticker or frame, call `registerEffect` from
-`src/engine/live/effects.ts` with a definition (a painter draws with the 2D canvas API
+`src/engine/camera/effects/effects.ts` with a definition (a painter draws with the 2D canvas API
 at the size it is given); the trays and the compositor pick it up with no other change.
-Shipped effects belong in `src/engine/live/builtins.ts`, which registers them through
+Shipped effects belong in `src/engine/camera/effects/builtins.ts`, which registers them through
 the same call.
 
 A feature that is not ready for everyone goes in `src/experimental/` and is reached

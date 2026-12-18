@@ -14,8 +14,8 @@ FORM: Category standard (standing exit, chosen by the user); staging is InShot's
     <meta name="color-scheme" content="dark" />
     <script>
       // Applies the saved mode and look before first paint so nobody sees the default for a moment first.
-      // Mirrors src/state/theme.ts (storage keys, "system" default, light background color) and the look that
-      // src/state/appearance.ts saves: its CSS and page colors are applied as they are. prepaint.test.ts runs this.
+      // Mirrors src/state/appearance/theme.ts (storage keys, "system" default, light background color) and the look that
+      // src/state/appearance/appearance.ts saves: its CSS and page colors are applied as they are. prepaint.test.ts runs this.
       (function () {
         var pref = null;
         var saved = null;

@@ -1,0 +1,59 @@
+/* ------------------------------------------------------------------ toolbar */
+
+.toolbar {
+  flex: none;
+  height: calc(var(--tb-h) + var(--sab));
+  padding-bottom: var(--sab);
+  display: flex;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.toolbar .scroller {
+  flex: 1;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  padding: 0 4px;
+}
+
+.toolbar .scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.tool {
+  flex: none;
+  width: 64px;
+  height: var(--tb-h);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.1;
+  color: var(--text);
+  border-radius: calc(12px * var(--rs));
+}
+
+.tool span {
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.tool:active:not(:disabled) {
+  background: var(--raised);
+}
+
+.tool.on,
+.tool.on span {
+  color: var(--accent);
+}
+
+.tool.back {
+  width: 56px;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+}

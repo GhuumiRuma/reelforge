@@ -82,7 +82,7 @@ The camera and the cloud explorer exist to make a project, so they start one wit
 `openProject(id, { replace: true })`: the editor takes over their history entry,
 and Back from it lands on Home rather than on a recording or a list that has been
 used up. A replace takes whatever entry is on top, so a screen first closes its
-sheets and awaits `afterClosing()` from `lib/back.ts`, which resolves once the
+sheets and awaits `afterClosing()` from `lib/navigation/back.ts`, which resolves once the
 closed sheets and dialogs have unmounted and given their entries back.
 `SettingsButton` does the same before it calls `openCloud` from the storage
 sheet's "Browse files" button.
@@ -97,7 +97,7 @@ while only `cloud` displays the temporary cloud source notice.
 
 ### `useEditor`
 
-`src/state/store.ts` owns the persistent editor session:
+`src/state/editor/store.ts` owns the persistent editor session:
 
 - `project` is the current normalized `Project`; `open` resets editor-local state,
   while `close` flushes saves before clearing it.
@@ -122,7 +122,7 @@ Project changes are debounced to IndexedDB for 600 ms. `flushSave`, visibility
 changes, page hide, and editor teardown use the newest pending snapshot; failed
 writes become error toasts. `useTime` is intentionally separate from `useEditor`
 because preview time changes every frame. It stores `time` and `playing`, while
-`src/state/runtime.ts` bridges that reactive state to the currently mounted
+`src/state/editor/runtime.ts` bridges that reactive state to the currently mounted
 `PreviewEngine`.
 
 `selectedItem(state)` resolves selection to `{ item, kind, index }`. UI code uses
@@ -131,7 +131,7 @@ item mutation. Both avoid retaining stale item objects after normalization.
 
 ### `useTheme`
 
-`src/state/theme.ts` owns three values: the saved preference (`system`, `light`,
+`src/state/appearance/theme.ts` owns three values: the saved preference (`system`, `light`,
 or `dark`), the resolved `theme`, and the validated `look` (`style`, `accent`,
 `corners`). Theme/Look storage failures are non-fatal. Initial state is read once,
 `initTheme` applies it at startup, and a media-query listener re-resolves System
@@ -156,7 +156,7 @@ Home mounts and clear it after installation.
 2. Assets trigger asynchronous thumbnail/peak generation. Playback state is reset,
    the normalized project is opened in `useEditor`, and the screen becomes ready.
 3. A Home, camera, explorer, or library action can stage files with
-   `setPendingImport`; `startProject` in `ui/actions.ts` saves an empty project,
+   `setPendingImport`; `startProject` in `ui/editor/actions.ts` saves an empty project,
    stages the files (and a playback speed for each) and opens it. `Editor`
    consumes the entry exactly once and passes the speeds to `importAndInsert`. The
    first import's undo snapshots are pruned so a brand-new project cannot be
@@ -188,7 +188,7 @@ are accepted only by `FITS` predicates in `SheetHost`. Transition and existing
 text-edit sheets identify their item through `sheetArg`; `SheetHost` closes the
 sheet if undo/deletion makes the target invalid.
 
-`ui/actions.ts` is the shared command layer used by toolbar, sheets, gestures, and
+`ui/editor/actions.ts` is the shared command layer used by toolbar, sheets, gestures, and
 keyboard shortcuts:
 
 - project/pending imports and main/overlay insertion;
@@ -211,7 +211,7 @@ throwing into React.
 ### Preview
 
 `Preview` mounts one `PreviewEngine` for the editor route and registers it in
-`state/runtime.ts`. The engine receives the latest project imperatively, reports
+`state/editor/runtime.ts`. The engine receives the latest project imperatively, reports
 play time/state, and exposes frame-space visual `quads`. `Preview` converts quads
 to CSS-space selection boxes, corner controls, and guides.
 
@@ -319,7 +319,7 @@ to that screen and no project is started.
 report what happened and render what they are given.
 
 - `LiveState` (look and strength, green screen, backdrop, frame, mirror, and the
-  placed stickers and text) lives in `liveReducer` from `engine/live/state.ts`.
+  placed stickers and text) lives in `liveReducer` from `engine/camera/state.ts`.
   `useLiveSession` hands each new state to the session with `setState`. Where an
   item is drawn stays in a `QuadStore` outside React, so a drag redraws the
   selection box rather than the screen.
@@ -651,34 +651,34 @@ its folder.
 | File | Main exports and responsibilities |
 | --- | --- |
 | `state/app.ts` | `useApp`, install/update shell state, `BeforeInstallPromptEvent` |
-| `state/store.ts` | `useEditor`, `useTime`, `SheetId`, project history/selection/sheet/zoom/toast/task actions, `flushSave`, `selectedItem`, imperative `toast` |
-| `state/runtime.ts` | `setEngine`, `getEngine`, `duration`, `seek`, `now`, `togglePlay`, `pause` |
-| `state/appearance.ts` | `Look`, style/corner definitions, look parsing/merging/serialization, accent contrast, token/CSS generation |
-| `state/theme.ts` | `useTheme`, preference resolution, storage, DOM/native appearance commit, `initTheme` |
+| `state/editor/store.ts` | `useEditor`, `useTime`, `SheetId`, project history/selection/sheet/zoom/toast/task actions, `flushSave`, `selectedItem`, imperative `toast` |
+| `state/editor/runtime.ts` | `setEngine`, `getEngine`, `duration`, `seek`, `now`, `togglePlay`, `pause` |
+| `state/appearance/appearance.ts` | `Look`, style/corner definitions, look parsing/merging/serialization, accent contrast, token/CSS generation |
+| `state/appearance/theme.ts` | `useTheme`, preference resolution, storage, DOM/native appearance commit, `initTheme` |
 
 ### Screens, shared UI, and canvas components
 
 | File | Main exports and responsibilities |
 | --- | --- |
-| `ui/Home.tsx` | `Home`, update/install/backup notices, project rows/covers, new-project handoff, Cloud files tile, bottom camera dock |
-| `ui/Editor.tsx` | `Editor`, `leave`, top bar/transport/time, editor keyboard shortcuts |
+| `ui/home/Home.tsx` | `Home`, update/install/backup notices, project rows/covers, new-project handoff, Cloud files tile, bottom camera dock |
+| `ui/editor/Editor.tsx` | `Editor`, `leave`, top bar/transport/time, editor keyboard shortcuts |
 | `ui/Studio.tsx` | `Studio`, source discovery/download, crop/range/save, YouTube and local players |
-| `ui/Camera.tsx` | `Camera` (with an optional `kit`), recording/effect/take state, tray and back handling, finish and project launch, or hand-back to a kit |
-| `ui/CloudExplorer.tsx` | `CloudExplorer`, paged folder listing, search/filter/sort, selection, cancellable download and start-project transfers |
-| `ui/CloudFileSheet.tsx` | `CloudFileSheet`, file details, on-demand preview, download and start-project actions |
-| `ui/Preview.tsx` | `Preview`, engine lifecycle, frame hit testing, selection overlay and pose gestures |
-| `ui/Timeline.tsx` | `Timeline`, canvas drawing, scrub/zoom/scroll, trim/move/reorder and cleanup |
-| `ui/Toolbar.tsx` | `Toolbar`, root/item tool descriptors and shared command dispatch |
-| `ui/actions.ts` | import/insert, selection-edit, audio/pose/keyframe, freeze/replace/library/save commands; `startProject`, `setPendingImport`, `takePendingImport` |
-| `ui/Clips.tsx` | `ClipsLibrary`, folder/search/filter management, clip preview/share/save/new-project actions |
-| `ui/BackupSheet.tsx` | `BackupSheet`, cancellable save/check/share/restore state machine |
-| `ui/StorageAccountSheet.tsx` | `StorageAccountSheet`, Azure container connection, optional Browse files entry and explicit file uploads |
-| `ui/AppearanceSheet.tsx` | `AppearanceSheet`, style/accent/corner previews and controls |
-| `ui/BackgroundRemovalControls.tsx` | controlled color/subject cutout settings and model progress |
-| `ui/SettingsButton.tsx` | header settings entry point, storage status, body-portal settings flows, and the hand-off to Cloud files |
-| `ui/common.tsx` | `useSelected`, `updateItem`, `Sheet`, `Slider`, segmented/swatch/toggle/progress controls, preference persistence |
-| `ui/dialog.tsx` | `confirmDialog`, `promptDialog`, `menuDialog`, `DialogHost` |
-| `ui/timelineTheme.ts` | canvas palette and contrast/corner derivation |
+| `ui/camera/Camera.tsx` | `Camera` (with an optional `kit`), recording/effect/take state, tray and back handling, finish and project launch, or hand-back to a kit |
+| `ui/cloud/explorer/CloudExplorer.tsx` | `CloudExplorer`, paged folder listing, search/filter/sort, selection, cancellable download and start-project transfers |
+| `ui/cloud/explorer/CloudFileSheet.tsx` | `CloudFileSheet`, file details, on-demand preview, download and start-project actions |
+| `ui/editor/Preview.tsx` | `Preview`, engine lifecycle, frame hit testing, selection overlay and pose gestures |
+| `ui/editor/timeline/Timeline.tsx` | `Timeline`, canvas drawing, scrub/zoom/scroll, trim/move/reorder and cleanup |
+| `ui/editor/Toolbar.tsx` | `Toolbar`, root/item tool descriptors and shared command dispatch |
+| `ui/editor/actions.ts` | import/insert, selection-edit, audio/pose/keyframe, freeze/replace/library/save commands; `startProject`, `setPendingImport`, `takePendingImport` |
+| `ui/library/Clips.tsx` | `ClipsLibrary`, folder/search/filter management, clip preview/share/save/new-project actions |
+| `ui/settings/BackupSheet.tsx` | `BackupSheet`, cancellable save/check/share/restore state machine |
+| `ui/cloud/accounts/StorageAccountSheet.tsx` | `StorageAccountSheet`, Azure container connection, optional Browse files entry and explicit file uploads |
+| `ui/settings/AppearanceSheet.tsx` | `AppearanceSheet`, style/accent/corner previews and controls |
+| `ui/shared/BackgroundRemovalControls.tsx` | controlled color/subject cutout settings and model progress |
+| `ui/settings/SettingsButton.tsx` | header settings entry point, storage status, body-portal settings flows, and the hand-off to Cloud files |
+| `ui/shared/common.tsx` | `useSelected`, `updateItem`, `Sheet`, `Slider`, segmented/swatch/toggle/progress controls, preference persistence |
+| `ui/shared/dialog.tsx` | `confirmDialog`, `promptDialog`, `menuDialog`, `DialogHost` |
+| `ui/editor/timeline/timelineTheme.ts` | canvas palette and contrast/corner derivation |
 
 ### Camera components
 
@@ -686,29 +686,29 @@ its folder.
 | --- | --- |
 | `ui/camera/useLiveSession.ts` | `useLiveSession`, `LiveCamera`, `QuadStore`: one `LiveSession` per mount, open/flip/torch/retry, problem classification, disposal; hands the session a kit's overlays |
 | `ui/camera/kit.ts` | `CameraKit`, `CameraKitState`, `CameraKitLook`: how another screen uses the camera (its `Top` and `Strip` parts, overlays, look, take and exit callbacks) |
-| `ui/camera/Stage.tsx` | `Stage`: touch layer for drag, pinch, raise, remove, edit and color pick over the live picture |
-| `ui/camera/Controls.tsx` | `TakeBar`, `Readout`, `RecordButton`, `RailButton`, `TabButton`, `TRAY_ID` |
-| `ui/camera/Tray.tsx` | `Tray`, `Tiles`, `Tile`: the shared tray frame and effect tiles |
-| `ui/camera/EffectTrays.tsx` | `useEffects` (registry as external store), `LooksTray`, `FramesTray`, `StickersTray` |
-| `ui/camera/GreenTray.tsx` | `GreenTray`: Off, Green screen or Auto cutout, key color with an eyedropper (off while filming), backdrop tiles (and a photo or video of your own), fine-tune sliders |
-| `ui/camera/TextTray.tsx` | `TextTray`, `TextDraft`, `EMPTY_DRAFT`: type text, pick a preset from the editor's `TEXT_PRESETS`, change placed text; an unplaced draft survives closing the tray |
-| `ui/camera/TimerTray.tsx` | `TimerTray`, `SpeedTray`: countdown, stop-after and per-take speed |
+| `ui/camera/controls/Stage.tsx` | `Stage`: touch layer for drag, pinch, raise, remove, edit and color pick over the live picture |
+| `ui/camera/controls/Controls.tsx` | `TakeBar`, `Readout`, `RecordButton`, `RailButton`, `TabButton`, `TRAY_ID` |
+| `ui/camera/controls/Tray.tsx` | `Tray`, `Tiles`, `Tile`: the shared tray frame and effect tiles |
+| `ui/camera/effects/EffectTrays.tsx` | `useEffects` (registry as external store), `LooksTray`, `FramesTray`, `StickersTray` |
+| `ui/camera/effects/GreenTray.tsx` | `GreenTray`: Off, Green screen or Auto cutout, key color with an eyedropper (off while filming), backdrop tiles (and a photo or video of your own), fine-tune sliders |
+| `ui/camera/effects/TextTray.tsx` | `TextTray`, `TextDraft`, `EMPTY_DRAFT`: type text, pick a preset from the editor's `TEXT_PRESETS`, change placed text; an unplaced draft survives closing the tray |
+| `ui/camera/controls/TimerTray.tsx` | `TimerTray`, `SpeedTray`: countdown, stop-after and per-take speed |
 | `ui/camera/preview.ts` | `tileArt`: the swatch or art each effect tile shows |
 
 ### Editor sheets
 
 | File | Main exports and responsibilities |
 | --- | --- |
-| `ui/sheets/index.tsx` | `SheetHost`, target predicates, invalid-target closure and sheet routing |
-| `ui/sheets/MediaSheet.tsx` | project/library/fresh media and color insertion for main/overlay |
-| `ui/sheets/AudioSheet.tsx` | music, saved/SFX audio, original sound toggle, microphone voiceover |
-| `ui/sheets/CanvasSheet.tsx` | project aspect, all-main-clip fit, background blur/color |
-| `ui/sheets/CaptionsSheet.tsx` | local transcription, caption options/style/replacement, SRT export/delete |
-| `ui/sheets/CropSheet.tsx` | source still loading, color picking, fractional crop geometry/pointer and keyboard edit |
-| `ui/sheets/ExportSheet.tsx` | `resolutionLabel`, `shareOrDownload`, `ExportSheet`, capability/progress/export/still states |
-| `ui/sheets/SoundbiteSheet.tsx` | source-range validation, audio-track insertion, encoded-file sharing/download |
-| `ui/sheets/ClipSheets.tsx` | speed, volume, animation, filter previews, adjust, motion, mask, opacity, background removal, color, transition |
-| `ui/sheets/TextSheets.tsx` | `presetStyle`, `PresetTiles`, `TextEditSheet`, `TextStyleSheet`, `StickerSheet` |
+| `ui/editor/SheetHost.tsx` | `SheetHost`, target predicates, invalid-target closure and sheet routing |
+| `ui/editor/media/MediaSheet.tsx` | project/library/fresh media and color insertion for main/overlay |
+| `ui/editor/audio/AudioSheet.tsx` | music, saved/SFX audio, original sound toggle, microphone voiceover |
+| `ui/editor/canvas/CanvasSheet.tsx` | project aspect, all-main-clip fit, background blur/color |
+| `ui/editor/text/CaptionsSheet.tsx` | local transcription, caption options/style/replacement, SRT export/delete |
+| `ui/editor/media/CropSheet.tsx` | source still loading, color picking, fractional crop geometry/pointer and keyboard edit |
+| `ui/editor/export/ExportSheet.tsx` | `resolutionLabel`, `shareOrDownload`, `ExportSheet`, capability/progress/export/still states |
+| `ui/editor/audio/SoundbiteSheet.tsx` | source-range validation, audio-track insertion, encoded-file sharing/download |
+| `ui/editor/media/ClipSheets.tsx` | speed, volume, animation, filter previews, adjust, motion, mask, opacity, background removal, color, transition |
+| `ui/editor/text/TextSheets.tsx` | `presetStyle`, `PresetTiles`, `TextEditSheet`, `TextStyleSheet`, `StickerSheet` |
 
 ### Experimental
 
@@ -723,19 +723,19 @@ its folder.
 | `experimental/newsroom/NewsroomScreen.tsx` | `NewsroomScreen`: desk and camera modes, the sheet stack (`Layer`), the kit it gives the camera, and looks taken on and saved |
 | `experimental/newsroom/NewsroomButton.tsx` | `NewsroomButton`: Home's button, through `openNewsroom` |
 | `experimental/newsroom/Desk.tsx` | `Desk`: the show menu, the rundown (Record and Review per story), Add story, Scripts, Types, Graphics, "Open show in editor" |
-| `experimental/newsroom/newsroomKit.ts` | `newsroomKit`: the `CameraKit` with the prompter, the segment strip, `onBegin`/`onTake` into the store |
-| `experimental/newsroom/SegmentStrip.tsx` | `SegmentStrip`: the stories along the bottom of the camera, locked to a line while a take runs |
-| `experimental/newsroom/PrompterDock.tsx` | `PrompterDock`: the teleprompter over the camera and outside the picture |
-| `experimental/newsroom/prompter.ts` | `PrompterPrefs`, `WPM`, and the pure scroll, speed and paging math |
-| `experimental/newsroom/StorySheet.tsx`, `StoryGraphics.tsx` | `StorySheet`: a story's details, script and look; `StoryGraphics`: its bug, lower third and ticker toggles |
-| `experimental/newsroom/ScriptsSheet.tsx`, `TypesSheet.tsx`, `PrompterSheet.tsx` | the script library, the rundown types, and the teleprompter's settings |
-| `experimental/newsroom/ReviewSheet.tsx` | `ReviewSheet`: watch a story's takes, choose the current one, mark it ready, delete, open one in the editor |
-| `experimental/newsroom/GraphicsSheet.tsx` | `GraphicsSheet`: theme, names, ticker and saved looks, over a preview drawn by the recording's painters |
+| `experimental/newsroom/recording/newsroomKit.ts` | `newsroomKit`: the `CameraKit` with the prompter, the segment strip, `onBegin`/`onTake` into the store |
+| `experimental/newsroom/recording/SegmentStrip.tsx` | `SegmentStrip`: the stories along the bottom of the camera, locked to a line while a take runs |
+| `experimental/newsroom/prompter/PrompterDock.tsx` | `PrompterDock`: the teleprompter over the camera and outside the picture |
+| `experimental/newsroom/prompter/prompter.ts` | `PrompterPrefs`, `WPM`, and the pure scroll, speed and paging math |
+| `experimental/newsroom/scripts/StorySheet.tsx`, `experimental/newsroom/graphics/StoryGraphics.tsx` | `StorySheet`: a story's details, script and look; `StoryGraphics`: its bug, lower third and ticker toggles |
+| `experimental/newsroom/scripts/ScriptsSheet.tsx`, `experimental/newsroom/scripts/TypesSheet.tsx`, `experimental/newsroom/prompter/PrompterSheet.tsx` | the script library, the rundown types, and the teleprompter's settings |
+| `experimental/newsroom/recording/ReviewSheet.tsx` | `ReviewSheet`: watch a story's takes, choose the current one, mark it ready, delete, open one in the editor |
+| `experimental/newsroom/graphics/GraphicsSheet.tsx` | `GraphicsSheet`: theme, names, ticker and saved looks, over a preview drawn by the recording's painters |
 | `experimental/newsroom/parts.tsx`, `context.ts`, `useReducedMotion.ts` | shared pieces (`StatusChip`, `UndoRedo`, `UnsavedNotice`, `NameField`), the actions context, the reduced-motion hook |
 | `experimental/newsroom/store.ts` | `useNewsroom`, `flushSaves`, `refreshFromStorage`, `activeShow`, `activeStory`: state, undo, the save queue, the take lifecycle |
-| `experimental/newsroom/db.ts` | the `reelforge-newsroom` IndexedDB (`shows`, `scripts`, `takes`, `takeBlobs`, `settings`) and its transactions |
+| `experimental/newsroom/storage/db.ts` | the `reelforge-newsroom` IndexedDB (`shows`, `scripts`, `takes`, `takeBlobs`, `settings`) and its transactions |
 | `experimental/newsroom/model.ts` | pure data: shows, stories, scripts, rundown types, takes, `LIMITS`, `statusOf`, sanitizers |
-| `experimental/newsroom/graphics.ts`, `graphicsPaint.ts`, `useOverlays.ts` | graphics data and looks; the painters and their strips as `LiveOverlay`s; the stable overlay lists |
-| `experimental/newsroom/assemble.ts` | `assemble`, `assembleTake`: a show's current takes as the files the editor takes |
-| `experimental/newsroom/backup.ts` | `newsroomBackup`: the Newsroom's `BackupExtra` |
+| `experimental/newsroom/graphics/graphics.ts`, `experimental/newsroom/graphics/graphicsPaint.ts`, `experimental/newsroom/graphics/useOverlays.ts` | graphics data and looks; the painters and their strips as `LiveOverlay`s; the stable overlay lists |
+| `experimental/newsroom/recording/assemble.ts` | `assemble`, `assembleTake`: a show's current takes as the files the editor takes |
+| `experimental/newsroom/storage/backup.ts` | `newsroomBackup`: the Newsroom's `BackupExtra` |
 | `experimental/newsroom/newsroom.css` | the Newsroom's styles, kept out of the core stylesheet |

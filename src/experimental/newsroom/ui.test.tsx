@@ -1,10 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialLiveState, pictureOf } from '../../engine/live/state';
+import { initialLiveState, pictureOf } from '../../engine/camera/state';
 import type { CameraKitState } from '../../ui/camera/kit';
-import { DEFAULT_GRAPHICS, GRAPHICS_LIMITS, type SavedLook } from './graphics';
+import { DEFAULT_GRAPHICS, GRAPHICS_LIMITS, type SavedLook } from './graphics/graphics';
 import { cardOf, newScript, newShow, updateStory, type Script, type Show, type TakeMeta } from './model';
-import { DEFAULT_PREFS } from './prompter';
+import { DEFAULT_PREFS } from './prompter/prompter';
 import type { NewsroomState, UnsavedTake } from './store';
 
 // zustand gives a server render the store's first state, so a test of what the screen shows stands in for the store
@@ -17,15 +17,15 @@ vi.mock('./store', async (importOriginal) => {
 });
 
 const { Desk } = await import('./Desk');
-const { GraphicsSheet } = await import('./GraphicsSheet');
+const { GraphicsSheet } = await import('./graphics/GraphicsSheet');
 const { NewsroomScreen } = await import('./NewsroomScreen');
-const { PrompterDock } = await import('./PrompterDock');
-const { PrompterSheet } = await import('./PrompterSheet');
-const { ReviewSheet } = await import('./ReviewSheet');
-const { ScriptsSheet } = await import('./ScriptsSheet');
-const { SegmentStrip } = await import('./SegmentStrip');
-const { StorySheet } = await import('./StorySheet');
-const { TypesSheet } = await import('./TypesSheet');
+const { PrompterDock } = await import('./prompter/PrompterDock');
+const { PrompterSheet } = await import('./prompter/PrompterSheet');
+const { ReviewSheet } = await import('./recording/ReviewSheet');
+const { ScriptsSheet } = await import('./scripts/ScriptsSheet');
+const { SegmentStrip } = await import('./recording/SegmentStrip');
+const { StorySheet } = await import('./scripts/StorySheet');
+const { TypesSheet } = await import('./scripts/TypesSheet');
 
 const NOW = 1_700_000_000_000;
 const SCRIPT = 'Good evening. Tonight we begin.';

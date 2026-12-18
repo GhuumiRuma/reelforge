@@ -2,7 +2,7 @@ import { FlaskConical } from 'lucide-react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BUILD_ID } from '../lib/build';
-import { Sheet } from '../ui/common';
+import { Sheet } from '../ui/shared/common';
 import { FEATURES, availableFeatures } from './features';
 import { privateFeatures } from '@experimental-private';
 import './experimental.css';
