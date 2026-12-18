@@ -14,13 +14,26 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+// A front-on face 400 px wide on a 1000 px frame, as MediaPipe's 0 to 1 landmarks.
+function landmarks(shift = 0) {
+  const points = Array.from({ length: 478 }, () => ({ x: (500 + shift) / 1000, y: 0.5, z: 0 }));
+  const set = (index: number, x: number, y: number) => { points[index] = { x: (x + shift) / 1000, y: y / 1000, z: 0 }; };
+  set(234, 300, 450);
+  set(454, 700, 450);
+  set(10, 500, 200);
+  set(152, 500, 750);
+  const eyes = [[[33, 246, 161, 160, 159, 158, 157, 173, 133], 370, 460], [[263, 466, 388, 387, 386, 385, 384, 398, 362], 630, 540]] as const;
+  for (const [lid, outer, inner] of eyes) {
+    lid.forEach((index, i) => set(index, outer + (inner - outer) * i / 8, 400 - 16 * Math.sin(Math.PI * i / 8)));
+  }
+  return points;
+}
+
 async function setup() {
   const context = {
-    clearRect: vi.fn(), drawImage: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(),
-    quadraticCurveTo: vi.fn(), closePath: vi.fn(), clip: vi.fn(), fill: vi.fn(), fillRect: vi.fn(), stroke: vi.fn(),
-    save: vi.fn(), restore: vi.fn(), translate: vi.fn(), scale: vi.fn(),
-    createRadialGradient: () => ({ addColorStop: vi.fn() }),
-    createLinearGradient: () => ({ addColorStop: vi.fn() }),
+    clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), putImageData: vi.fn(),
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
   };
   class Canvas {
     width = 1000;
@@ -30,8 +43,8 @@ async function setup() {
     }
   }
   class Video {
-    videoWidth = 720;
-    videoHeight = 1280;
+    videoWidth = 1000;
+    videoHeight = 1000;
     currentTime = 0;
   }
   const createElement = vi.fn((tag: string) => tag === 'video' ? new Video() : new Canvas());
@@ -39,85 +52,61 @@ async function setup() {
   vi.stubGlobal('HTMLVideoElement', Video);
   vi.stubGlobal('HTMLImageElement', class {});
   vi.stubGlobal('ImageData', class {});
-  const points = Array.from({ length: 468 }, (_, index) => ({ x: index / 1000, y: index / 1000 }));
-  detect.mockReturnValue({ faceLandmarks: [points] });
+  detect.mockReturnValue({ faceLandmarks: [landmarks()] });
   await prepareMakeup();
-  return { ...context, createElement, points, frames: new MakeupFrames() };
+  return { ...context, frames: new MakeupFrames() };
 }
 
-it('reuses the output canvas but resets source-dependent results for each decoded frame', async () => {
-  const { frames, clip, createElement } = await setup();
+// Where each face mask was laid over a picture: the x translation of every rotated (non-identity) transform.
+const placed = (setTransform: ReturnType<typeof vi.fn>) => setTransform.mock.calls
+  .filter((call) => call[1] === 0 && call[2] === -0 && call[0] === 1 && call[4] > 100).map((call) => Math.round(call[4]));
+
+it('reuses the output canvas but repaints for each decoded frame', async () => {
+  const { frames, putImageData } = await setup();
   const first = document.createElement('canvas');
-  first.width = 1920;
-  first.height = 1080;
   const second = document.createElement('canvas');
   second.width = 1280;
   second.height = 720;
-  createElement.mockClear();
 
   const a = frames.apply('clip', { source: first, version: 1 }, DEFAULT_MAKEUP);
-  const firstClips = clip.mock.calls.length;
-  expect(firstClips).toBeGreaterThan(0);
+  const painted = putImageData.mock.calls.length;
+  expect(painted).toBeGreaterThan(0);
   const cached = frames.apply('clip', { source: first, version: 1 }, DEFAULT_MAKEUP);
-  expect(clip).toHaveBeenCalledTimes(firstClips);
+  expect(putImageData).toHaveBeenCalledTimes(painted);
   const b = frames.apply('clip', { source: second, version: 1 }, DEFAULT_MAKEUP);
   expect(cached.source).toBe(a.source);
   expect(b.source).toBe(a.source);
   expect(b.version).not.toBe(a.version);
   expect(b.source).toMatchObject({ width: 1280, height: 720 });
   expect(detect).toHaveBeenCalledTimes(2);
-  expect(createElement).toHaveBeenCalledTimes(2);
-  expect(clip.mock.calls.length).toBeGreaterThan(firstClips);
+  expect(putImageData.mock.calls.length).toBeGreaterThan(painted);
 });
 
 it('tracks the captured pixels once per camera frame and drops paint immediately on losing the face', async () => {
-  const { frames, drawImage, moveTo, points } = await setup();
+  const { frames, drawImage, setTransform } = await setup();
   const source = document.createElement('video');
-  const look = readFaceLook({ makeup: { eyeliner: { on: true, wing: 0 } } });
+  const look = readFaceLook({ makeup: { eyeliner: { on: true } } });
   const first = frames.apply('camera', { source, version: 1 }, look);
   expect(drawImage.mock.calls[0][0]).toBe(source);
   expect(drawImage.mock.calls[1][0]).toBe(first.source);
-  expect(moveTo).toHaveBeenCalledWith(expect.closeTo(23.76), expect.closeTo(42.24));
+  expect(placed(setTransform)).toEqual([500]);
 
   source.currentTime += 1 / 30;
-  detect.mockReturnValueOnce({ faceLandmarks: [points.map(({ x, y }) => ({ x: x + 0.2, y }))] });
-  moveTo.mockClear();
+  detect.mockReturnValueOnce({ faceLandmarks: [landmarks(200)] });
+  setTransform.mockClear();
   const next = frames.apply('camera', { source, version: 2 }, look);
   expect(next.version).not.toBe(first.version);
-  expect(moveTo).toHaveBeenCalledWith(expect.closeTo(167.76), expect.closeTo(42.24));
+  expect(placed(setTransform)).toEqual([700]);
 
   source.currentTime += 1 / 30;
   detect.mockReturnValueOnce({ faceLandmarks: [] });
-  moveTo.mockClear();
+  setTransform.mockClear();
   const lost = { source, version: 3 };
   expect(frames.apply('camera', lost, look)).toEqual(lost);
-  expect(moveTo).not.toHaveBeenCalled();
+  expect(placed(setTransform)).toEqual([]);
   expect(frames.apply('camera', { source, version: 4 }, look).source).toBe(first.source);
   const off = { source, version: 5 };
   expect(frames.apply('camera', off, undefined)).toBe(off);
   expect(detect).toHaveBeenCalledTimes(4);
 });
 
-it('draws lower-lash strokes as open paths along the lower eyelids', async () => {
-  const { frames, closePath, moveTo } = await setup();
-  const makeup = readFaceLook({ makeup: { lowerLashes: { on: true, length: 0 } } });
-  frames.apply('clip', { source: document.createElement('canvas'), version: 1 }, makeup);
-
-  expect(closePath).not.toHaveBeenCalled();
-  expect(moveTo).toHaveBeenNthCalledWith(1, 133, 133);
-  expect(moveTo).toHaveBeenNthCalledWith(2, 362, 362);
-});
-
-it('does not draw a second eye in profile or layer lower lashes on a closed lid', async () => {
-  const { frames, points, moveTo } = await setup();
-  const makeup = readFaceLook({ makeup: { lowerLashes: { on: true, length: 0 } } });
-  const source = document.createElement('canvas');
-  points[263] = { x: 0.312, y: 0.312 };
-  frames.apply('clip', { source, version: 1 }, makeup);
-  expect(moveTo).toHaveBeenCalledExactlyOnceWith(133, 133);
-
-  points[159] = points[145];
-  moveTo.mockClear();
-  frames.apply('clip', { source, version: 2 }, makeup);
-  expect(moveTo).not.toHaveBeenCalled();
-});

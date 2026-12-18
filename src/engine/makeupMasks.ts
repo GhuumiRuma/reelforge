@@ -1,0 +1,1089 @@
+// A port of StreamStudio's makeup masks (Engine/Makeup: FaceRegions, FaceCell, MaskRaster and FaceMasks). Every
+// feature is a filled, soft-edged shape, one value from 0 to 1 per pixel, drawn in the face's own roll-free frame and
+// sized by shares of the ear-to-ear width, so it looks the same at any tilt or distance. Keep the shapes in step with
+// StreamStudio: its looks were tuned live against real faces.
+
+export type Vec = { x: number; y: number };
+
+export const PLANES = [
+  'skin', 'lips', 'whites', 'teeth', 'blush', 'contour', 'highlight', 'underEye', 'lid', 'crease', 'liner',
+  'lashes', 'brows', 'lipLine', 'eyeZone', 'lipGloss', 'browSide', 'innerCorner', 'outerCorner', 'lipFull',
+  'lowerLashes', 'waterline',
+] as const;
+export type Plane = typeof PLANES[number];
+
+export type LashStyle = 'natural' | 'wispy' | 'doll' | 'cat' | 'volume';
+
+export interface FaceShape {
+  shadowSpread: number;
+  browThickness: number;
+  linerThickness: number;
+  linerWing: number;
+  linerWingAngle: number;
+  lashStyle: LashStyle;
+  lashLength: number;
+  lowerLashLength: number;
+  waterlineLength: number;
+  blushLift: number;
+  blushSize: number;
+  highlightSoftness: number;
+}
+
+interface Eye {
+  outer: number;
+  inner: number;
+  opening: number[];
+  upperLid: number[];
+  lowerLid: number[];
+  crease: number[];
+  underEyeEdge: number[];
+  iris: number;
+  irisRing: number[];
+  browUpper: number[];
+  browLower: number[];
+}
+
+// MediaPipe's "right" is the person's right, the left of the picture when they face the camera.
+export const REGIONS = {
+  rightEdge: 234, leftEdge: 454, forehead: 10, chin: 152, noseBridge: 168, noseTip: 1,
+  mouthRight: 61, mouthLeft: 291, upperLipTop: 0, lowerLipBottom: 17, upperLipMiddle: 13, lowerLipMiddle: 14,
+  oval: [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149,
+    150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109],
+  jawRight: [234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152],
+  jawLeft: [454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152],
+  templeRight: [234, 127, 162, 21, 54, 103, 67],
+  templeLeft: [454, 356, 389, 251, 284, 332, 297],
+  lipsOuter: [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146],
+  lipsInner: [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95],
+};
+
+export const EYES: [Eye, Eye] = [
+  {
+    outer: 33, inner: 133,
+    opening: [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
+    upperLid: [33, 246, 161, 160, 159, 158, 157, 173, 133],
+    lowerLid: [33, 7, 163, 144, 145, 153, 154, 155, 133],
+    crease: [113, 225, 224, 223, 222, 221, 189],
+    underEyeEdge: [143, 111, 117, 118, 119, 120, 121, 128, 245],
+    iris: 468, irisRing: [469, 470, 471, 472],
+    browUpper: [70, 63, 105, 66, 107], browLower: [46, 53, 52, 65, 55],
+  },
+  {
+    outer: 263, inner: 362,
+    opening: [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466],
+    upperLid: [263, 466, 388, 387, 386, 385, 384, 398, 362],
+    lowerLid: [263, 249, 390, 373, 374, 380, 381, 382, 362],
+    crease: [342, 445, 444, 443, 442, 441, 413],
+    underEyeEdge: [372, 340, 346, 347, 348, 349, 350, 357, 465],
+    iris: 473, irisRing: [474, 475, 476, 477],
+    browUpper: [300, 293, 334, 296, 336], browLower: [276, 283, 282, 295, 285],
+  },
+];
+
+const v = (x: number, y: number): Vec => ({ x, y });
+const add = (a: Vec, b: Vec) => v(a.x + b.x, a.y + b.y);
+const sub = (a: Vec, b: Vec) => v(a.x - b.x, a.y - b.y);
+const mul = (a: Vec, s: number) => v(a.x * s, a.y * s);
+const dot = (a: Vec, b: Vec) => a.x * b.x + a.y * b.y;
+const length = (a: Vec) => Math.hypot(a.x, a.y);
+const distance = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y);
+const lerp = (a: Vec, b: Vec, t: number) => v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const UP = v(0, -1);
+const UNIT_X = v(1, 0);
+
+export function smoothStep(edge0: number, edge1: number, x: number) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function unit(d: Vec) {
+  const size = length(d);
+  return size > 1e-5 ? mul(d, 1 / size) : UNIT_X;
+}
+
+const direction = (from: Vec, to: Vec) => unit(sub(to, from));
+
+function middle(points: Vec[]) {
+  let x = 0;
+  let y = 0;
+  for (const point of points) {
+    x += point.x;
+    y += point.y;
+  }
+  return v(x / points.length, y / points.length);
+}
+
+// Grows or shrinks a shape about its middle, by one amount along an axis and another across it.
+function stretch(points: Vec[], axis: Vec, along: number, across: number) {
+  const centre = middle(points);
+  const side = v(-axis.y, axis.x);
+  return points.map((point) => {
+    const d = sub(point, centre);
+    return add(centre, add(mul(axis, dot(d, axis) * along), mul(side, dot(d, side) * across)));
+  });
+}
+
+function catmullRom(a: Vec, b: Vec, c: Vec, d: Vec, t: number) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const f = (p: number, q: number, r: number, s: number) =>
+    0.5 * (2 * q + (r - p) * t + (2 * p - 5 * q + 4 * r - s) * t2 + (3 * q - 3 * r + s - p) * t3);
+  return v(f(a.x, b.x, c.x, d.x), f(a.y, b.y, c.y, d.y));
+}
+
+// Smooths a line through its points, putting `extra` more points in each gap.
+function subdivide(line: Vec[], extra: number) {
+  const out: Vec[] = [];
+  const n = line.length;
+  for (let i = 0; i < n - 1; i++) {
+    const before = line[Math.max(i - 1, 0)];
+    const after = line[Math.min(i + 2, n - 1)];
+    for (let k = 0; k <= extra; k++) out.push(catmullRom(before, line[i], line[i + 1], after, k / (extra + 1)));
+  }
+  out.push(line[n - 1]);
+  return out;
+}
+
+// The point a share (0 to 1) of the way along a line, counting by points.
+function along(line: Vec[], share: number) {
+  const at = clamp(share, 0, 1) * (line.length - 1);
+  const i = Math.min(Math.floor(at), line.length - 2);
+  return lerp(line[i], line[i + 1], at - i);
+}
+
+function alongValues(values: number[], share: number) {
+  const at = clamp(share, 0, 1) * (values.length - 1);
+  const i = Math.min(Math.floor(at), values.length - 2);
+  return values[i] + (values[i + 1] - values[i]) * (at - i);
+}
+
+// Unit vectors at right angles to a line, all on the same side, turned to point up the face.
+function upwardNormals(line: Vec[]) {
+  const n = line.length;
+  let upness = 0;
+  const normals = line.map((_, i) => {
+    const d = direction(line[Math.max(i - 1, 0)], line[Math.min(i + 1, n - 1)]);
+    const normal = v(-d.y, d.x);
+    upness += dot(normal, UP);
+    return normal;
+  });
+  return upness < 0 ? normals.map((normal) => mul(normal, -1)) : normals;
+}
+
+// The outline of a stripe that follows a line and is half[i] wide each side of point i.
+function ribbon(line: Vec[], half: number[]) {
+  const n = line.length;
+  const outline = new Array<Vec>(2 * n);
+  for (let i = 0; i < n; i++) {
+    const d = direction(line[Math.max(i - 1, 0)], line[Math.min(i + 1, n - 1)]);
+    const normal = v(-d.y, d.x);
+    outline[i] = add(line[i], mul(normal, half[i]));
+    outline[2 * n - 1 - i] = sub(line[i], mul(normal, half[i]));
+  }
+  return outline;
+}
+
+const bump = (share: number) => Math.sin(Math.PI * clamp(share, 0, 1));
+
+// A steady 0 to 1 that looks random from one strand to the next.
+function scatter(k: number) {
+  const x = Math.sin(k * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+const volumeTaper = (share: number) =>
+  share < 0.25 ? 0.8 + 0.2 * (share / 0.25) : 1 - 0.6 * smoothStep(0.25, 1, share);
+
+interface Strands {
+  count: number;
+  halfBase: number;
+  lean: number;
+  length: (k: number, share: number) => number;
+  fan: number;
+  splay: number;
+}
+
+const strands = (count: number, halfBase: number, lean: number, length: Strands['length'], fan = 1, splay = 0.14): Strands =>
+  ({ count, halfBase, lean, length, fan, splay });
+
+function strandsFor(style: LashStyle): Strands {
+  switch (style) {
+    case 'wispy':
+      return strands(14, 0.0026, 1, (k, share) => (k % 3 === 0 ? 1 : k % 3 === 1 ? 0.55 : 0.8) * (0.8 + 0.2 * bump(share)));
+    case 'doll':
+      return strands(13, 0.0026, 0.4, (k, share) => (0.5 + 0.5 * bump(share)) * (0.8 + 0.2 * scatter(k)), 2, 0.16);
+    case 'cat':
+      return strands(12, 0.0026, 1.5, (k, share) => (1.05 - 0.65 * share) * (0.85 + 0.15 * scatter(k)), 2, 0.12);
+    case 'volume':
+      return strands(24, 0.003, 0.9, (k, share) => volumeTaper(share) * (0.75 + 0.25 * scatter(k)), 3, 0.15);
+    default:
+      return strands(16, 0.0033, 0.9, (_, share) => 0.7 + 0.3 * bump(share));
+  }
+}
+
+/** A face's own frame: centred on it, turned with its roll, and a margin bigger than its mesh. */
+export interface FaceCell {
+  cx: number;
+  cy: number;
+  roll: number;
+  width: number;
+  height: number;
+  faceWidth: number;
+}
+
+const MARGIN = 0.12;
+const at = (points: ArrayLike<number>, index: number) => v(points[index * 3], points[index * 3 + 1]);
+
+export function faceRoll(points: ArrayLike<number>) {
+  const right = at(points, EYES[0].outer);
+  const left = at(points, EYES[1].outer);
+  return Math.atan2(left.y - right.y, left.x - right.x);
+}
+
+const faceWidthOf = (points: ArrayLike<number>) => distance(at(points, REGIONS.rightEdge), at(points, REGIONS.leftEdge));
+
+/** How far the head is turned from the camera, in radians, from the ears' depth and the nose's offset. */
+export function faceYaw(points: ArrayLike<number>, roll = faceRoll(points)) {
+  const sin = Math.sin(roll);
+  const cos = Math.cos(roll);
+  const right = REGIONS.rightEdge * 3;
+  const left = REGIONS.leftEdge * 3;
+  const across = (points[left] - points[right]) * cos + (points[left + 1] - points[right + 1]) * sin;
+  if (across < 1) return Math.PI / 2;
+  const byDepth = Math.abs(Math.atan2((points[left + 2] || 0) - (points[right + 2] || 0), across));
+  const nose = REGIONS.noseTip * 3;
+  const offset = (points[nose] - (points[left] + points[right]) / 2) * cos
+    + (points[nose + 1] - (points[left + 1] + points[right + 1]) / 2) * sin;
+  return Math.max(byDepth, Math.abs(Math.atan(offset / (0.7 * across))));
+}
+
+/** How much of a face's makeup is drawn as it turns toward profile, from all of it to none. */
+export const visibleAt = (yaw: number) => 1 - smoothStep(40 * Math.PI / 180, 65 * Math.PI / 180, yaw);
+
+export function cellAround(points: ArrayLike<number>): FaceCell | undefined {
+  const count = Math.floor(points.length / 3);
+  for (let i = 0; i < count * 3; i++) if (!Number.isFinite(points[i])) return undefined;
+  const roll = faceRoll(points);
+  const sin = Math.sin(roll);
+  const cos = Math.cos(roll);
+  let minAlong = Infinity;
+  let maxAlong = -Infinity;
+  let minAcross = Infinity;
+  let maxAcross = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const x = points[i * 3];
+    const y = points[i * 3 + 1];
+    const a = x * cos + y * sin;
+    const b = -x * sin + y * cos;
+    minAlong = Math.min(minAlong, a);
+    maxAlong = Math.max(maxAlong, a);
+    minAcross = Math.min(minAcross, b);
+    maxAcross = Math.max(maxAcross, b);
+  }
+  const centreAlong = (minAlong + maxAlong) / 2;
+  const centreAcross = (minAcross + maxAcross) / 2;
+  const cell = {
+    cx: centreAlong * cos - centreAcross * sin,
+    cy: centreAlong * sin + centreAcross * cos,
+    roll,
+    width: Math.max(maxAlong - minAlong, 1) * (1 + 2 * MARGIN),
+    height: Math.max(maxAcross - minAcross, 1) * (1 + 2 * MARGIN),
+    faceWidth: Math.max(faceWidthOf(points), 1),
+  };
+  return cell.faceWidth >= 4 && Number.isFinite(cell.cx + cell.cy + cell.roll) ? cell : undefined;
+}
+
+export function align(cell: FaceCell, x: number, y: number): Vec {
+  const sin = Math.sin(cell.roll);
+  const cos = Math.cos(cell.roll);
+  const dx = x - cell.cx;
+  const dy = y - cell.cy;
+  return v(dx * cos + dy * sin, -dx * sin + dy * cos);
+}
+
+export type MaskBlend = 'strongest' | 'add' | 'cut';
+
+/**
+ * Draws soft-edged shapes into a square mask. A shape's edge comes from how much of each pixel it really covers
+ * (Raph Levien's accumulation method), so a thin line stays smooth and doesn't shimmer as the face moves.
+ */
+export class MaskRaster {
+  private readonly edges: Float32Array;
+  private readonly scratch: Float32Array;
+  private readonly sums: Float32Array;
+  private readonly stride: number;
+
+  constructor(readonly size: number) {
+    this.stride = size + 2;
+    this.edges = new Float32Array(this.stride * size + 2);
+    this.scratch = new Float32Array(size * size);
+    this.sums = new Float32Array(size);
+  }
+
+  /** Fills a polygon given in mask pixels (the middle of the first pixel is 0.5, 0.5). */
+  fill(polygon: Vec[], mask: Float32Array, blend: MaskBlend, strength = 1) {
+    if (polygon.length < 3 || strength <= 0) return;
+    const size = this.size;
+    let top = Infinity;
+    let bottom = -Infinity;
+    let left = Infinity;
+    let right = -Infinity;
+    for (const point of polygon) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+      const x = clamp(point.x, 0, size);
+      const y = clamp(point.y, 0, size);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+    const firstRow = Math.floor(top);
+    const endRow = Math.min(size, Math.ceil(bottom));
+    const firstColumn = Math.floor(left);
+    const lastColumn = Math.min(size - 1, Math.ceil(right));
+    if (endRow <= firstRow) return;
+    const edges = this.edges;
+    for (let y = firstRow; y < endRow; y++) {
+      const start = y * this.stride + firstColumn;
+      edges.fill(0, start, start + Math.min(this.stride - firstColumn, lastColumn - firstColumn + 3));
+    }
+    let previous = this.clamped(polygon[polygon.length - 1]);
+    for (const point of polygon) {
+      const next = this.clamped(point);
+      this.edge(previous, next);
+      previous = next;
+    }
+    for (let y = firstRow; y < endRow; y++) {
+      let sum = 0;
+      const line = y * this.stride;
+      const row = y * size;
+      for (let x = firstColumn; x <= lastColumn; x++) {
+        sum += edges[line + x];
+        const cover = Math.min(1, Math.abs(sum));
+        if (cover < 0.0005) continue;
+        const i = row + x;
+        if (blend === 'strongest') mask[i] = Math.max(mask[i], cover * strength);
+        else if (blend === 'add') mask[i] += cover * strength * (1 - mask[i]);
+        else mask[i] *= 1 - cover * strength;
+      }
+    }
+  }
+
+  /** Blurs by about `sigmaX` pixels along each row and `sigmaY` down each column (two box passes). */
+  soften(mask: Float32Array, sigmaX: number, sigmaY = sigmaX) {
+    const radiusX = this.radiusFor(sigmaX);
+    const radiusY = this.radiusFor(sigmaY);
+    if (!radiusX && !radiusY) return;
+    this.boxPass(mask, radiusX, radiusY);
+    this.boxPass(mask, radiusX, radiusY);
+  }
+
+  // Two box passes of radius r spread by sqrt(2/3 r (r + 1)), so this is the radius for the spread asked for.
+  private radiusFor(sigma: number) {
+    return sigma < 0.4 ? 0
+      : Math.min(Math.max(1, Math.round((Math.sqrt(1 + 6 * sigma * sigma) - 1) / 2)), Math.floor(this.size / 4));
+  }
+
+  private clamped(point: Vec) {
+    return v(clamp(point.x, 0, this.size), clamp(point.y, 0, this.size));
+  }
+
+  private edge(from: Vec, to: Vec) {
+    if (from.y === to.y) return;
+    let d0 = 1;
+    if (from.y > to.y) {
+      [from, to] = [to, from];
+      d0 = -1;
+    }
+    const edges = this.edges;
+    const slope = (to.x - from.x) / (to.y - from.y);
+    let x = from.x;
+    const endRow = Math.min(this.size, Math.ceil(to.y));
+    for (let y = Math.floor(from.y); y < endRow; y++) {
+      const line = y * this.stride;
+      const height = Math.min(y + 1, to.y) - Math.max(y, from.y);
+      const nextX = clamp(x + slope * height, 0, this.size);
+      const d = height * d0;
+      const near = Math.min(x, nextX);
+      const far = Math.max(x, nextX);
+      const nearFloor = Math.floor(near);
+      const nearIndex = nearFloor;
+      const farCeiling = Math.ceil(far);
+      const farIndex = farCeiling;
+      if (farIndex <= nearIndex + 1) {
+        const mid = 0.5 * (x + nextX) - nearFloor;
+        edges[line + nearIndex] += d - d * mid;
+        edges[line + nearIndex + 1] += d * mid;
+      } else {
+        const s = 1 / (far - near);
+        const nearPart = near - nearFloor;
+        const first = 0.5 * s * (1 - nearPart) * (1 - nearPart);
+        const farPart = far - farCeiling + 1;
+        const last = 0.5 * s * farPart * farPart;
+        edges[line + nearIndex] += d * first;
+        if (farIndex === nearIndex + 2) {
+          edges[line + nearIndex + 1] += d * (1 - first - last);
+        } else {
+          const second = s * (1.5 - nearPart);
+          edges[line + nearIndex + 1] += d * (second - first);
+          for (let i = nearIndex + 2; i < farIndex - 1; i++) edges[line + i] += d * s;
+          const beforeLast = second + (farIndex - nearIndex - 3) * s;
+          edges[line + farIndex - 1] += d * (1 - beforeLast - last);
+        }
+        edges[line + farIndex] += d * last;
+      }
+      x = nextX;
+    }
+  }
+
+  private boxPass(mask: Float32Array, radiusX: number, radiusY: number) {
+    const n = this.size;
+    const scratch = this.scratch;
+    const sums = this.sums;
+    const scaleX = 1 / (2 * radiusX + 1);
+    const scaleY = 1 / (2 * radiusY + 1);
+    for (let y = 0; y < n; y++) {
+      const row = y * n;
+      let sum = 0;
+      for (let x = 0; x <= radiusX && x < n; x++) sum += mask[row + x];
+      for (let x = 0; x < n; x++) {
+        scratch[row + x] = sum * scaleX;
+        const arriving = x + radiusX + 1;
+        const leaving = x - radiusX;
+        if (arriving < n) sum += mask[row + arriving];
+        if (leaving >= 0) sum -= mask[row + leaving];
+      }
+    }
+    sums.set(scratch.subarray(0, n));
+    for (let y = 1; y <= radiusY && y < n; y++) {
+      const row = y * n;
+      for (let x = 0; x < n; x++) sums[x] += scratch[row + x];
+    }
+    for (let y = 0; y < n; y++) {
+      const row = y * n;
+      const arriving = y + radiusY + 1;
+      const leaving = y - radiusY;
+      for (let x = 0; x < n; x++) {
+        let sum = sums[x];
+        mask[row + x] = Math.max(0, sum * scaleY);
+        if (arriving < n) sum += scratch[arriving * n + x];
+        if (leaving >= 0) sum -= scratch[leaving * n + x];
+        sums[x] = sum;
+      }
+    }
+  }
+}
+
+// How far up toward the crease each band of lid shadow reaches, and how strong it is.
+const LID_BANDS: [number, number][] = [[1, 0.4], [0.85, 0.6], [0.7, 0.8], [0.55, 1]];
+const FAR_CHEEK_START = 15 * Math.PI / 180;
+const FAR_CHEEK_END = 35 * Math.PI / 180;
+
+/**
+ * Draws the parts of one face as soft masks in its own cell. One instance works on one face at a time.
+ * `eyeKeep` fades each eye's makeup (person's right, then left) when that eye is turned away.
+ */
+export class FaceMasks {
+  private readonly raster: MaskRaster;
+  private readonly planes = new Map<Plane, Float32Array>();
+  private aligned: Vec[] = [];
+  private cell!: FaceCell;
+  private farSide = 0;
+  private farKeep = 1;
+  private keep = 1;
+  built = new Set<Plane>();
+
+  constructor(readonly size = 256) {
+    this.raster = new MaskRaster(size);
+  }
+
+  plane(name: Plane) {
+    let plane = this.planes.get(name);
+    if (!plane) this.planes.set(name, plane = new Float32Array(this.size * this.size));
+    return plane;
+  }
+
+  get faceCell() {
+    return this.cell;
+  }
+
+  /** `points` are the mesh in picture pixels as x, y, depth each. Returns false, drawing nothing, if they aren't usable. */
+  build(points: ArrayLike<number>, cell: FaceCell, needs: Iterable<Plane>, shape: FaceShape, eyeKeep: [number, number] = [1, 1]) {
+    this.built = new Set();
+    if (points.length < 468 * 3) return false;
+    for (let i = 0; i < 468 * 3; i++) if (!Number.isFinite(points[i])) return false;
+    this.cell = cell;
+    this.seeFarCheek(points, cell.roll);
+    const count = Math.floor(points.length / 3);
+    this.aligned = Array.from({ length: count }, (_, i) => align(cell, points[i * 3], points[i * 3 + 1]));
+    const build = new Set(needs);
+    if (['skin', 'underEye', 'browSide', 'blush', 'contour', 'highlight'].some((plane) => build.has(plane as Plane))) build.add('skin');
+    if (build.has('lipGloss')) build.add('lips');
+    for (const plane of build) this.plane(plane).fill(0);
+
+    if (build.has('skin')) this.drawSkin();
+    const has = (...planes: Plane[]) => planes.some((plane) => build.has(plane));
+    if (has('whites', 'eyeZone', 'underEye', 'innerCorner', 'outerCorner', 'lid', 'crease', 'liner', 'lashes', 'lowerLashes', 'waterline')) {
+      this.drawEyes(build, shape, eyeKeep);
+    }
+    if (build.has('brows')) this.drawBrows(shape.browThickness, eyeKeep);
+    if (build.has('browSide')) this.drawBrowSides();
+    if (has('lips', 'teeth', 'lipLine', 'lipGloss', 'lipFull')) this.drawMouth(build);
+    if (has('blush', 'contour', 'highlight')) this.drawCheeksAndContours(build, shape);
+    this.keep = 1;
+    this.built = build;
+    return true;
+  }
+
+  private at(index: number) {
+    return this.aligned[index];
+  }
+
+  private gather(indices: number[]) {
+    return indices.map((index) => this.aligned[index]);
+  }
+
+  private get faceWidth() {
+    return this.cell.faceWidth;
+  }
+
+  // The nose slides toward the ear that is turning away, and the mesh only guesses that cheek.
+  private seeFarCheek(points: ArrayLike<number>, roll: number) {
+    this.farSide = 0;
+    this.farKeep = 1;
+    const keep = 1 - smoothStep(FAR_CHEEK_START, FAR_CHEEK_END, faceYaw(points, roll));
+    if (keep >= 1) return;
+    const sin = Math.sin(roll);
+    const cos = Math.cos(roll);
+    const right = REGIONS.rightEdge * 3;
+    const left = REGIONS.leftEdge * 3;
+    const nose = REGIONS.noseTip * 3;
+    const offset = (points[nose] - (points[left] + points[right]) / 2) * cos
+      + (points[nose + 1] - (points[left + 1] + points[right + 1]) / 2) * sin;
+    this.farSide = offset >= 0 ? 1 : -1;
+    this.farKeep = keep;
+  }
+
+  private keepSide(outward: number) {
+    return outward === this.farSide ? this.farKeep : 1;
+  }
+
+  private fill(plane: Float32Array, outline: Vec[], blend: MaskBlend = 'strongest', strength = 1) {
+    const { size } = this;
+    const toX = size / this.cell.width;
+    const toY = size / this.cell.height;
+    const texels = outline.map((point) => v(point.x * toX + size / 2, point.y * toY + size / 2));
+    this.raster.fill(texels, plane, blend, blend === 'cut' ? strength : strength * this.keep);
+  }
+
+  // Softens by a share of the face's width, which is the same distance across and down whatever the cell's shape.
+  private soften(plane: Float32Array, share: number) {
+    const d = share * this.faceWidth;
+    this.raster.soften(plane, d * this.size / this.cell.width, d * this.size / this.cell.height);
+  }
+
+  // A soft oval: full strength at the middle, easing to nothing at its edge (`falloff` sets how gently).
+  private blob(plane: Float32Array, centre: Vec, axis: Vec, alongAxis: number, across: number, strength: number, falloff = 2) {
+    strength *= this.keep;
+    if (strength <= 0) return;
+    const { size, cell } = this;
+    axis = unit(axis);
+    const side = v(-axis.y, axis.x);
+    const halfX = Math.sqrt((alongAxis * axis.x) ** 2 + (across * side.x) ** 2);
+    const halfY = Math.sqrt((alongAxis * axis.y) ** 2 + (across * side.y) ** 2);
+    const toX = size / cell.width;
+    const toY = size / cell.height;
+    const midX = centre.x * toX + size / 2;
+    const midY = centre.y * toY + size / 2;
+    const x0 = Math.max(1, Math.floor(midX - halfX * toX));
+    const x1 = Math.min(size - 2, Math.ceil(midX + halfX * toX));
+    const y0 = Math.max(1, Math.floor(midY - halfY * toY));
+    const y1 = Math.min(size - 2, Math.ceil(midY + halfY * toY));
+    for (let y = y0; y <= y1; y++) {
+      const dy = ((y + 0.5) / size - 0.5) * cell.height - centre.y;
+      for (let x = x0; x <= x1; x++) {
+        const dx = ((x + 0.5) / size - 0.5) * cell.width - centre.x;
+        const u = (dx * axis.x + dy * axis.y) / alongAxis;
+        const w = (dx * side.x + dy * side.y) / across;
+        const q = u * u + w * w;
+        if (q >= 1) continue;
+        const value = (1 - q) ** falloff * strength;
+        const i = y * size + x;
+        if (value > plane[i]) plane[i] = value;
+      }
+    }
+  }
+
+  // A stripe that is widest in the middle and thins to nothing at both ends.
+  private stripe(plane: Float32Array, line: Vec[], halfWidth: number, strength: number) {
+    const smooth = subdivide(line, 6);
+    const n = smooth.length;
+    const half = smooth.map((_, i) => halfWidth * Math.max(Math.sin(Math.PI * i / (n - 1)), 0) ** 0.7);
+    this.fill(plane, ribbon(smooth, half), 'strongest', strength);
+  }
+
+  // Keeps only what lies on the skin, so makeup never lands on the eyes, lips or brows.
+  private cutToSkin(plane: Float32Array, gain = 1) {
+    const skin = this.plane('skin');
+    for (let i = 0; i < plane.length; i++) plane[i] = Math.min(plane[i] * skin[i] * gain, 1);
+  }
+
+  private drawSkin() {
+    const skin = this.plane('skin');
+    const face = this.gather(REGIONS.oval);
+    const centre = middle(face);
+    this.fill(skin, face.map((point) => lerp(centre, point, 0.97)));
+    // Not the eyes, brows or lips, with a little room round each.
+    for (const eye of EYES) {
+      this.fill(skin, stretch(this.opening(eye), direction(this.at(eye.inner), this.at(eye.outer)), 1.2, 1.7), 'cut');
+      const brow = [...this.gather(eye.browUpper), ...this.gather(eye.browLower).reverse()];
+      this.fill(skin, stretch(brow, direction(this.at(eye.browUpper[0]), this.at(eye.browUpper[4])), 1.1, 1.35), 'cut');
+    }
+    this.fill(skin, stretch(this.gather(REGIONS.lipsOuter), UNIT_X, 1.12, 1.12), 'cut');
+    this.soften(skin, 0.012);
+  }
+
+  private drawMouth(build: Set<Plane>) {
+    const outer = this.gather(REGIONS.lipsOuter);
+    const inner = this.gather(REGIONS.lipsInner);
+    if (build.has('lipFull')) {
+      // The band just past the real edge of the lips, more above and below than at the sides.
+      const band = this.plane('lipFull');
+      this.fill(band, stretch(outer, UNIT_X, 1.04, 1.35));
+      this.fill(band, outer, 'cut');
+      this.soften(band, 0.007);
+    }
+    const lips = this.plane('lips');
+    if (build.has('lips')) {
+      this.fill(lips, outer);
+      this.fill(lips, inner, 'cut');
+      this.soften(lips, 0.008);
+    }
+    if (build.has('teeth')) {
+      const teeth = this.plane('teeth');
+      this.fill(teeth, stretch(inner, UNIT_X, 0.92, 0.92));
+      this.soften(teeth, 0.003);
+    }
+    if (build.has('lipLine')) {
+      // A thin ring along the outer edge of the lips.
+      const centre = middle(outer);
+      let turning = 0;
+      for (let i = 0; i < outer.length; i++) {
+        const a = sub(outer[i], centre);
+        const b = sub(outer[(i + 1) % outer.length], centre);
+        turning += a.x * b.y - a.y * b.x;
+      }
+      const half = 0.006 * this.faceWidth;
+      const out1: Vec[] = [];
+      const in1: Vec[] = [];
+      for (let i = 0; i < outer.length; i++) {
+        const d = direction(outer[(i + outer.length - 1) % outer.length], outer[(i + 1) % outer.length]);
+        const normal = turning > 0 ? v(d.y, -d.x) : v(-d.y, d.x);
+        out1.push(add(outer[i], mul(normal, half)));
+        in1.push(sub(outer[i], mul(normal, half)));
+      }
+      const liner = this.plane('lipLine');
+      this.fill(liner, out1);
+      this.fill(liner, in1, 'cut');
+      this.soften(liner, 0.003);
+    }
+    if (build.has('lipGloss')) {
+      const gloss = this.plane('lipGloss');
+      const mouthWidth = distance(this.at(REGIONS.mouthLeft), this.at(REGIONS.mouthRight));
+      const across = direction(this.at(REGIONS.mouthRight), this.at(REGIONS.mouthLeft));
+      const lowerHeight = distance(this.at(REGIONS.lowerLipMiddle), this.at(REGIONS.lowerLipBottom));
+      const upperHeight = distance(this.at(REGIONS.upperLipTop), this.at(REGIONS.upperLipMiddle));
+      this.blob(gloss, lerp(this.at(REGIONS.lowerLipMiddle), this.at(REGIONS.lowerLipBottom), 0.5), across,
+        0.2 * mouthWidth, Math.max(0.4 * lowerHeight, 0.008 * this.faceWidth), 1);
+      this.blob(gloss, lerp(this.at(REGIONS.upperLipTop), this.at(REGIONS.upperLipMiddle), 0.5), across,
+        0.14 * mouthWidth, Math.max(0.35 * upperHeight, 0.006 * this.faceWidth), 0.5);
+      for (let i = 0; i < gloss.length; i++) gloss[i] *= lips[i];
+    }
+  }
+
+  private drawEyes(build: Set<Plane>, shape: FaceShape, eyeKeep: [number, number]) {
+    EYES.forEach((eye, e) => {
+      this.keep = eyeKeep[e];
+      if (this.keep <= 0) return;
+      if (build.has('whites')) {
+        const whites = this.plane('whites');
+        this.fill(whites, stretch(this.opening(eye), UNIT_X, 0.97, 0.97));
+        // The coloured part isn't white. The iris points only come with the 478-point mesh.
+        if (this.aligned.length > eye.irisRing[3]) {
+          const iris = this.at(eye.iris);
+          const radius = eye.irisRing.reduce((total, ring) => total + distance(iris, this.at(ring)), 0) / 4 * 1.2;
+          const disc = Array.from({ length: 16 }, (_, k) =>
+            add(iris, mul(v(Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)), radius)));
+          this.fill(whites, disc, 'cut');
+        }
+      }
+      if (build.has('eyeZone')) {
+        this.fill(this.plane('eyeZone'), stretch(this.opening(eye), direction(this.at(eye.inner), this.at(eye.outer)), 1.45, 2.3));
+      }
+      if (build.has('underEye')) {
+        // A crescent under the lower lid, about half way to the mesh's far under-eye line and tapering at the corners.
+        const area = new Array<Vec>(18);
+        for (let i = 0; i < 9; i++) {
+          const lid = this.at(eye.lowerLid[i]);
+          const edge = this.at(eye.underEyeEdge[i]);
+          area[i] = lid;
+          area[17 - i] = lerp(lid, edge, 0.5 * (0.3 + 0.7 * Math.sin(Math.PI * i / 8)));
+        }
+        this.fill(this.plane('underEye'), area);
+      }
+      const outer = this.at(eye.outer);
+      const inner = this.at(eye.inner);
+      const width = distance(outer, inner);
+      const toOuter = direction(inner, outer);
+      if (build.has('innerCorner')) {
+        this.blob(this.plane('innerCorner'), add(sub(inner, mul(toOuter, 0.04 * width)), mul(UP, 0.03 * width)), toOuter, 0.2 * width, 0.14 * width, 0.95);
+      }
+      if (build.has('outerCorner')) {
+        this.blob(this.plane('outerCorner'), add(add(outer, mul(toOuter, 0.05 * width)), mul(UP, 0.06 * width)), toOuter, 0.24 * width, 0.17 * width, 0.95);
+      }
+      if (build.has('lid') || build.has('crease')) this.drawShadow(eye, build, shape.shadowSpread);
+      if (build.has('liner') || build.has('lashes')) this.drawLashLine(eye, build, shape);
+      if (build.has('lowerLashes') || build.has('waterline')) this.drawLowerEye(eye, build, shape);
+    });
+    this.keep = 1;
+    const soft: [Plane, number][] = [['whites', 0.003], ['eyeZone', 0.01], ['underEye', 0.01], ['lid', 0.01], ['crease', 0.022],
+      ['liner', 0.003], ['waterline', 0.002], ['innerCorner', 0.012], ['outerCorner', 0.018]];
+    for (const [plane, share] of soft) if (build.has(plane)) this.soften(this.plane(plane), share);
+    if (build.has('underEye')) this.cutToSkin(this.plane('underEye'));
+  }
+
+  // Crossed lid points can otherwise reopen a closed eye as a self-intersecting mask.
+  private opening(eye: Eye) {
+    const n = eye.lowerLid.length;
+    const opening = new Array<Vec>(eye.opening.length);
+    opening[0] = this.at(eye.outer);
+    opening[n - 1] = this.at(eye.inner);
+    const down = this.eyeDown(eye);
+    for (let i = 1; i < n - 1; i++) {
+      let lower = this.at(eye.lowerLid[i]);
+      let upper = this.at(eye.upperLid[i]);
+      if (dot(sub(lower, upper), down) < 0) lower = upper = lerp(lower, upper, 0.5);
+      opening[i] = lower;
+      opening[opening.length - i] = upper;
+    }
+    return opening;
+  }
+
+  private eyeDown(eye: Eye) {
+    const across = direction(this.at(eye.outer), this.at(eye.inner));
+    const down = v(-across.y, across.x);
+    return down.y < 0 ? mul(down, -1) : down;
+  }
+
+  private upperLid(eye: Eye) {
+    const opening = this.opening(eye);
+    return eye.upperLid.map((_, i) => (i ? opening[opening.length - i] : opening[0]));
+  }
+
+  /** How open an eye is, from 0 (shut) to 1. */
+  private eyeOpening(eye: Eye) {
+    const down = this.eyeDown(eye);
+    let gap = 0;
+    for (let i = 1; i < eye.lowerLid.length - 1; i++) gap += dot(sub(this.at(eye.lowerLid[i]), this.at(eye.upperLid[i])), down);
+    const width = distance(this.at(eye.outer), this.at(eye.inner));
+    return clamp(gap / ((eye.lowerLid.length - 2) * Math.max(width, 0.001) * 0.06), 0, 1);
+  }
+
+  // The skin just outside the ear end of each eyebrow, where face tints often go.
+  private drawBrowSides() {
+    const plane = this.plane('browSide');
+    const fw = this.faceWidth;
+    for (const eye of EYES) {
+      const end = lerp(this.at(eye.browUpper[0]), this.at(eye.browLower[0]), 0.5);
+      const outward = direction(this.at(eye.inner), this.at(eye.outer));
+      const down = v(0, 1);
+      this.blob(plane, add(add(end, mul(outward, 0.045 * fw)), mul(down, 0.03 * fw)), add(mul(outward, 0.5), down), 0.07 * fw, 0.04 * fw, 0.9);
+    }
+    this.soften(plane, 0.015);
+    this.cutToSkin(plane);
+  }
+
+  private drawShadow(eye: Eye, build: Set<Plane>, spread: number) {
+    const upper = this.upperLid(eye);
+    // The crease line, pulled in or pushed out from the lash line by how far the shadow should reach.
+    const reach = 0.6 + spread;
+    const count = eye.crease.length;
+    const crease: Vec[] = [];
+    const height: number[] = [];
+    for (let j = 0; j < count; j++) {
+      const lash = along(upper, j / (count - 1));
+      crease.push(lerp(lash, this.at(eye.crease[j]), reach));
+      height.push(distance(crease[j], lash));
+    }
+    if (build.has('lid')) {
+      // Full at the lashes and fading as it nears the crease, the way shadow is blended up, so its top never ends in a
+      // hard line: bands reaching further up are fainter, and softening smooths the steps away.
+      const lid = this.plane('lid');
+      for (const [reachUp, strength] of LID_BANDS) {
+        const band = [...upper];
+        for (let j = 0; j < count; j++) {
+          const lash = along(upper, (count - 1 - j) / (count - 1));
+          band.push(lerp(lash, crease[count - 1 - j], reachUp));
+        }
+        this.fill(lid, band, 'strongest', strength);
+      }
+    }
+    if (build.has('crease')) {
+      const plane = this.plane('crease');
+      const line = subdivide(crease, 3);
+      const n = line.length;
+      const half = line.map((_, i) => {
+        const share = i / (n - 1);
+        return Math.max(0.4 * alongValues(height, share) * (1 - 0.5 * share), 0.004 * this.faceWidth);
+      });
+      this.fill(plane, ribbon(line, half));
+      // And the outer corner of the eye.
+      const corner = this.at(eye.outer);
+      const wing = Math.max(0.55 * distance(corner, crease[1]), 0.015 * this.faceWidth);
+      this.blob(plane, lerp(corner, crease[1], 0.45), UNIT_X, wing, wing, 0.9);
+    }
+  }
+
+  private drawLashLine(eye: Eye, build: Set<Plane>, shape: FaceShape) {
+    const lid = subdivide(this.upperLid(eye), 3);
+    const up = upwardNormals(lid);
+    if (build.has('liner')) this.drawLiner(eye, shape, lid, up);
+    if (build.has('lashes')) {
+      const open = 0.35 + 0.65 * this.eyeOpening(eye);
+      this.drawStrands(this.plane('lashes'), lid, up, strandsFor(shape.lashStyle), (0.025 + 0.07 * shape.lashLength) * this.faceWidth * open, 1);
+    }
+  }
+
+  // Separate hairs along a lid, each a fine curved blade that leans toward the outer corner, curls at its tip and tapers
+  // to a point. A strand with a fan is a little cluster of hairs from nearly the same root that spread apart.
+  // `normals` point away from the eye; `reach` is how much of the lid they cover, from the outer corner.
+  private drawStrands(plane: Float32Array, lid: Vec[], normals: Vec[], strands: Strands, longest: number, reach: number) {
+    const steps = 6;
+    const tipHalf = 0.0001 * this.faceWidth;
+    for (let k = 0; k < strands.count; k++) {
+      const share = (k + 0.5) / strands.count * reach;
+      for (let f = 0; f < strands.fan; f++) {
+        const offset = f - (strands.fan - 1) / 2;
+        const jitter = scatter(k * 7 + f * 3 + 1) - 0.5;
+        const t0 = clamp(share + offset * 0.3 / strands.count * reach, 0, 1);
+        const root = along(lid, t0);
+        const normal = unit(along(normals, t0));
+        const outward = direction(along(lid, Math.min(t0 + 0.03, 1)), along(lid, Math.max(t0 - 0.03, 0)));
+        const lean = unit(add(normal, mul(outward, strands.lean * (1 - t0) * (1 - t0))));
+        // Fan the hairs out around the strand's own direction, with a little wobble.
+        const turn = offset * strands.splay + jitter * 0.1;
+        const sin = Math.sin(turn);
+        const cos = Math.cos(turn);
+        const towards = v(lean.x * cos - lean.y * sin, lean.x * sin + lean.y * cos);
+        const size = longest * strands.length(k, share) * (1 - 0.14 * Math.abs(offset)) * (1 + 0.2 * jitter);
+        const curl = unit(sub(normal, mul(outward, 0.4)));
+        const width = strands.halfBase * this.faceWidth;
+        const centre: Vec[] = [];
+        const half: number[] = [];
+        for (let j = 0; j < steps; j++) {
+          const t = j / (steps - 1);
+          centre.push(add(add(root, mul(towards, size * t)), mul(curl, size * 0.2 * t * t)));
+          half.push(width * (1 - t ** 1.3) + tipHalf);
+        }
+        this.fill(plane, ribbon(centre, half));
+      }
+    }
+  }
+
+  // Thickest near the outer corner, thinning smoothly to nothing at the nose, sitting just above the lash line, with a
+  // wing that leaves along the lid's own direction and swings up toward the tail of the brow, tapering to a point.
+  private drawLiner(eye: Eye, shape: FaceShape, lid: Vec[], up: Vec[]) {
+    const extra = 8;
+    const n = lid.length;
+    const m = n + extra;
+    const width = (0.008 + 0.014 * shape.linerThickness) * this.faceWidth;
+    const centre = new Array<Vec>(m);
+    const half = new Array<number>(m);
+    for (let i = 0; i < n; i++) {
+      const share = i / (n - 1);
+      const thick = 0.55 + 0.9 * (1 - share) ** 1.2;
+      const fade = 1 - smoothStep(0.3, 1, share);
+      half[extra + i] = 0.5 * width * thick * (0.04 + 0.96 * fade);
+      centre[extra + i] = add(lid[i], mul(up[i], 0.5 * width * thick * (0.3 + 0.7 * fade)));
+    }
+    const outer = this.at(eye.outer);
+    const alongEye = direction(this.at(eye.inner), outer);
+    let lift = v(-alongEye.y, alongEye.x);
+    if (lift.y > 0) lift = mul(lift, -1);
+    // From a low sweep outward (about 11 degrees) to a steep one up toward the end of the eyeshadow (about 70).
+    const flickAngle = 0.2 + clamp(shape.linerWingAngle, 0, 1);
+    const flick = unit(add(mul(alongEye, Math.cos(flickAngle)), mul(lift, Math.sin(flickAngle))));
+    const tangent = direction(lid[Math.min(3, n - 1)], lid[0]);
+    const size = (0.012 + 0.12 * shape.linerWing) * this.faceWidth;
+    const root = half[extra];
+    let position = centre[extra];
+    for (let k = 1; k <= extra; k++) {
+      const t = k / extra;
+      position = add(position, mul(unit(lerp(tangent, flick, 0.3 + 0.7 * t)), size / extra));
+      centre[extra - k] = position;
+      half[extra - k] = Math.max(root * (1 - t ** 1.5), 0.0002 * this.faceWidth);
+    }
+    this.fill(this.plane('liner'), ribbon(centre, half));
+  }
+
+  // The coloured line on the inner edge of the lower lid, and the lashes below it.
+  private drawLowerEye(eye: Eye, build: Set<Plane>, shape: FaceShape) {
+    const lower = this.opening(eye).slice(0, eye.lowerLid.length);
+    const lid = subdivide(lower, 3);
+    const n = lid.length;
+    const up = upwardNormals(lid);
+    const open = this.eyeOpening(eye);
+    if (build.has('waterline') && shape.waterlineLength > 0.05 && open > 0.02) {
+      // From the outer corner. A line that stops short fades out over its last stretch rather than ending in a hard edge.
+      const reach = clamp(shape.waterlineLength, 0, 1);
+      const fade = reach * (0.12 + 0.43 * clamp((1 - reach) * 10, 0, 1));
+      const halfWidth = 0.0042 * this.faceWidth;
+      const show = clamp(open * 2, 0, 1);
+      const waterline = this.plane('waterline');
+      for (let j = 0; j + 2 < n; j++) {
+        const strength = show * (1 - smoothStep(reach - fade, reach, (j + 1) / (n - 1)));
+        if (strength < 0.01) continue;
+        const centre = [0, 1, 2].map((c) => add(lid[j + c], mul(up[j + c], halfWidth * 0.9)));
+        this.fill(waterline, ribbon(centre, [halfWidth, halfWidth, halfWidth]), 'strongest', strength);
+      }
+    }
+    if (build.has('lowerLashes')) {
+      const down = up.map((normal) => mul(normal, -1));
+      // Fine, uneven hairs that are longest at the outer corner and thin out toward the nose, not a row of even ticks.
+      const longest = (0.014 + 0.035 * shape.lowerLashLength) * this.faceWidth * (0.2 + 0.8 * open);
+      const fine = strands(22, 0.0017, 1.1, (k, share) => (0.45 + 0.55 * scatter(k * 3 + 2)) * (1 - 0.55 * share), 1);
+      const lashes = this.plane('lowerLashes');
+      this.drawStrands(lashes, lid, down, fine, longest, 0.88);
+      // A faint line at their roots, as mascara leaves, so the hairs grow from the lid rather than float under it.
+      const rootHalf = lid.map((_, i) => 0.0022 * this.faceWidth * (1 - smoothStep(0.5, 0.9, i / (n - 1))));
+      this.fill(lashes, ribbon(lid.map((point, i) => add(point, mul(down[i], rootHalf[i]))), rootHalf), 'strongest', 0.35 * clamp(open * 2, 0, 1));
+    }
+  }
+
+  // Each brow is a stroke along the middle of the hairs, as wide as they are: tapering to a point at the tail, and at
+  // the head next to the nose lighter and a little narrower, as a filled-in brow is, so it never ends in a hard edge.
+  private drawBrows(thickness: number, eyeKeep: [number, number]) {
+    const brows = this.plane('brows');
+    const grow = 0.7 + 0.9 * thickness;
+    EYES.forEach((eye, e) => {
+      this.keep = eyeKeep[e];
+      if (this.keep <= 0) return;
+      const centre: Vec[] = [];
+      const width: number[] = [];
+      for (let i = 0; i < eye.browUpper.length; i++) {
+        const upper = this.at(eye.browUpper[i]);
+        const lower = this.at(eye.browLower[i]);
+        centre.push(lerp(upper, lower, 0.5));
+        width.push(distance(upper, lower) * 0.5 * grow);
+      }
+      // From the tail (0) to the head (1).
+      const line = subdivide(centre, 7);
+      const n = line.length;
+      for (let j = 0; j + 2 < n; j++) {
+        const piece: Vec[] = [];
+        const half: number[] = [];
+        for (let c = 0; c < 3; c++) {
+          const share = (j + c) / (n - 1);
+          piece.push(line[j + c]);
+          half.push(alongValues(width, share) * (0.25 + 0.75 * smoothStep(0, 0.35, share)) * (1 - 0.35 * smoothStep(0.75, 1, share)));
+        }
+        this.fill(brows, ribbon(piece, half), 'strongest', 1 - 0.8 * smoothStep(0.6, 1, (j + 1) / (n - 1)));
+      }
+    });
+    this.keep = 1;
+    this.soften(brows, 0.006);
+  }
+
+  private drawCheeksAndContours(build: Set<Plane>, shape: FaceShape) {
+    const blush = build.has('blush') ? this.plane('blush') : undefined;
+    const contour = build.has('contour') ? this.plane('contour') : undefined;
+    const highlight = build.has('highlight') ? this.plane('highlight') : undefined;
+    const fw = this.faceWidth;
+    const soft = clamp(shape.highlightSoftness, 0, 1);
+    const sides = [
+      { eye: EYES[0], mouth: REGIONS.mouthRight, ear: REGIONS.rightEdge, outward: -1, jaw: REGIONS.jawRight, temple: REGIONS.templeRight },
+      { eye: EYES[1], mouth: REGIONS.mouthLeft, ear: REGIONS.leftEdge, outward: 1, jaw: REGIONS.jawLeft, temple: REGIONS.templeLeft },
+    ];
+    for (const side of sides) {
+      const eyeCorner = this.at(side.eye.outer);
+      const mouth = this.at(side.mouth);
+      const ear = this.at(side.ear);
+      const keep = this.keepSide(side.outward);
+      if (blush) {
+        // Between the outer corner of the eye and the corner of the mouth, drifting toward the ear; higher when lifted.
+        let centre = lerp(eyeCorner, mouth, 0.7 - 0.35 * shape.blushLift);
+        centre = lerp(centre, ear, 0.25);
+        // Blush is a wide wash that fades gently, never a disc with a visible rim.
+        const tall = (0.095 + 0.085 * shape.blushSize) * fw;
+        const tilt = 25 * Math.PI / 180;
+        this.blob(blush, centre, v(side.outward * Math.cos(tilt), -Math.sin(tilt)), 1.45 * tall, 1.05 * tall, keep, 1.2);
+      }
+      if (contour) {
+        // The hollow under the cheekbone, running from near the ear toward the corner of the mouth.
+        const start = lerp(ear, mouth, 0.1);
+        const end = lerp(ear, mouth, 0.62);
+        this.stripe(contour, [start, add(lerp(start, end, 0.5), mul(UP, 0.025 * fw)), end], 0.05 * fw, 0.9 * keep);
+        // The side of the nose, from the inner end of the brow toward the nostril.
+        const bridgeTop = this.at(REGIONS.noseBridge);
+        const axisFull = sub(this.at(REGIONS.noseTip), bridgeTop);
+        const axisLength = length(axisFull);
+        if (axisLength > 1e-4) {
+          const axis = mul(axisFull, 1 / axisLength);
+          const inner = sub(this.at(side.eye.inner), bridgeTop);
+          const lateral = sub(inner, mul(axis, dot(inner, axis)));
+          this.stripe(contour, [
+            add(add(bridgeTop, mul(axis, 0.05 * axisLength)), mul(lateral, 0.95)),
+            add(add(bridgeTop, mul(axis, 0.5 * axisLength)), mul(lateral, 0.9)),
+            add(add(bridgeTop, mul(axis, 0.85 * axisLength)), lateral),
+          ], 0.02 * fw, 0.9 * keep);
+        }
+        // The jaw from the ear to the chin, and the temple up toward the hairline, hugging the edge so the face is framed.
+        const face = this.at(REGIONS.noseBridge);
+        const edgeBand = (indices: number[], taper: (share: number) => number, strength: number) => {
+          const line = indices.map((index) => {
+            const edge = this.at(index);
+            return add(edge, mul(direction(edge, face), 0.018 * fw));
+          });
+          const half = line.map((_, i) => 0.04 * fw * taper(i / (line.length - 1)));
+          this.fill(contour, ribbon(line, half), 'strongest', strength * keep);
+        };
+        edgeBand(side.jaw, (share) => 1 - 0.75 * share * share, 0.9);
+        edgeBand(side.temple, (share) => 1 - 0.7 * share, 0.8);
+      }
+      if (highlight) {
+        // Bigger as it gets softer, so the blur at the end spreads it rather than wearing it away.
+        const grow = 1 + 0.8 * soft;
+        const bone = add(lerp(eyeCorner, ear, 0.55), v(0, 0.06 * fw));
+        const tilt = 15 * Math.PI / 180;
+        this.blob(highlight, bone, v(side.outward * Math.cos(tilt), -Math.sin(tilt)), 0.09 * fw * grow, 0.045 * fw * grow, keep);
+      }
+    }
+    if (highlight) {
+      const grow = 1 + 0.8 * soft;
+      const bridge = this.at(REGIONS.noseBridge);
+      const tip = this.at(REGIONS.noseTip);
+      this.stripe(highlight, [lerp(bridge, tip, 0.1), lerp(bridge, tip, 0.8)], (0.015 + 0.03 * soft) * fw, 1);
+      this.blob(highlight, lerp(this.at(REGIONS.forehead), bridge, 0.4), UNIT_X, 0.16 * fw * grow, 0.08 * fw * grow, 0.6);
+      this.blob(highlight, lerp(this.at(REGIONS.chin), this.at(REGIONS.lowerLipBottom), 0.3), UNIT_X, 0.07 * fw * grow, 0.04 * fw * grow, 0.7);
+      this.blob(highlight, add(this.at(REGIONS.upperLipTop), mul(UP, 0.03 * fw)), UNIT_X, 0.05 * fw * grow, 0.02 * fw * grow, 0.6);
+    }
+    // A last light blur after the cut keeps the edge of the face from showing as a line where shading meets it.
+    if (blush) {
+      this.soften(blush, 0.045);
+      this.cutToSkin(blush);
+      this.soften(blush, 0.01);
+    }
+    if (contour) {
+      // A wide blur melts the edges into the skin; the gain keeps the middle as dark as before.
+      this.soften(contour, 0.06);
+      this.cutToSkin(contour, 1.5);
+      this.soften(contour, 0.012);
+    }
+    if (highlight) {
+      // Spreading the shapes thins them out, so a softer highlight is also lifted to keep its glow.
+      this.soften(highlight, 0.008 + 0.05 * soft);
+      this.cutToSkin(highlight, 1 + 0.7 * soft);
+    }
+  }
+}

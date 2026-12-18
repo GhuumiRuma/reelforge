@@ -1,0 +1,120 @@
+import { expect, it } from 'vitest';
+import { align, cellAround, EYES, FaceMasks, type FaceShape, type Plane } from './makeupMasks';
+
+const shape: FaceShape = {
+  shadowSpread: 0.5, browThickness: 0.5, linerThickness: 0.6, linerWing: 0.6, linerWingAngle: 0.25, lashStyle: 'natural',
+  lashLength: 0.6, lowerLashLength: 0.6, waterlineLength: 1, blushLift: 0.5, blushSize: 0.5, highlightSoftness: 0.6,
+};
+
+// A flat, front-on face in picture pixels: ears 400 px apart and each eye 90 px wide.
+function face(openness = 1) {
+  const points = new Float32Array(478 * 3);
+  const set = (index: number, x: number, y: number) => {
+    points[index * 3] = x;
+    points[index * 3 + 1] = y;
+  };
+  for (let i = 0; i < 478; i++) set(i, 300, 320);
+  set(234, 100, 300);
+  set(454, 500, 300);
+  set(10, 300, 60);
+  set(152, 300, 600);
+  set(168, 300, 250);
+  set(1, 300, 350);
+  for (const [eye, outer, inner] of [[EYES[0], 170, 260], [EYES[1], 430, 340]] as const) {
+    for (let i = 0; i < 9; i++) {
+      const x = outer + (inner - outer) * i / 8;
+      const bulge = Math.sin(Math.PI * i / 8);
+      set(eye.upperLid[i], x, 250 - 16 * bulge * openness);
+      set(eye.lowerLid[i], x, 250 + 10 * bulge * openness);
+    }
+    eye.crease.forEach((index, j) => set(index, outer + (inner - outer) * j / 6, 250 - 40 * Math.sin(Math.PI * (j + 1) / 8)));
+    eye.browUpper.forEach((index, j) => set(index, outer - 10 + (inner - outer + 20) * j / 4, 190));
+    eye.browLower.forEach((index, j) => set(index, outer - 10 + (inner - outer + 20) * j / 4, 205));
+  }
+  return points;
+}
+
+function draw(planes: Plane[], points = face(), look: Partial<FaceShape> = {}) {
+  const cell = cellAround(points)!;
+  const masks = new FaceMasks(256);
+  expect(masks.build(points, cell, planes, { ...shape, ...look })).toBe(true);
+  // The mask's value at a spot in the picture.
+  const at = (plane: Plane, x: number, y: number) => {
+    const spot = align(cell, x, y);
+    const column = Math.floor((spot.x / cell.width + 0.5) * 256);
+    const row = Math.floor((spot.y / cell.height + 0.5) * 256);
+    return masks.plane(plane)[row * 256 + column] ?? 0;
+  };
+  const scale = 256 / cell.width;
+  return { at, scale };
+}
+
+// How far a mask stays at least half strength straight up and down through a spot, in picture pixels.
+function thickness(at: (x: number, y: number) => number, x: number, from: number, to: number) {
+  let count = 0;
+  for (let y = from; y <= to; y += 0.5) if (at(x, y) >= 0.5) count += 0.5;
+  return count;
+}
+
+it('fills eyeliner as a tapered stroke with a wing flicking up past the outer corner, not a hairline', () => {
+  const { at } = draw(['liner']);
+  const liner = (x: number, y: number) => at('liner', x, y);
+  const outer = thickness(liner, 180, 225, 260);
+  const inner = thickness(liner, 252, 225, 260);
+  expect(outer).toBeGreaterThanOrEqual(5);
+  expect(inner).toBeLessThan(outer / 2);
+  // The wing leaves the outer corner (x = 170) outward and upward.
+  expect(Math.max(...[230, 235, 240, 245].map((y) => liner(160, y)))).toBeGreaterThan(0.5);
+  expect(liner(160, 255)).toBeLessThan(0.1);
+});
+
+it('draws upper lashes as separate curved strands above the lid', () => {
+  const { at } = draw(['lashes']);
+  let strands = 0;
+  let inside = false;
+  for (let x = 165; x <= 265; x += 0.5) {
+    const value = at('lashes', x, 228);
+    if (!inside && value > 0.5) strands++;
+    if (value > 0.5) inside = true;
+    else if (value < 0.2) inside = false;
+  }
+  expect(strands).toBeGreaterThanOrEqual(6);
+  expect(at('lashes', 215, 280)).toBe(0);
+});
+
+it('puts the waterline on the inner edge of the lower lid and fades a short one out instead of cutting it off', () => {
+  const full = draw(['waterline']);
+  expect(full.at('waterline', 215, 258)).toBeGreaterThan(0.5);
+  expect(full.at('waterline', 215, 266)).toBeLessThan(0.1);
+  const half = draw(['waterline'], face(), { waterlineLength: 0.5 });
+  expect(half.at('waterline', 190, 255)).toBeGreaterThan(0.5);
+  expect(half.at('waterline', 250, 255)).toBeLessThan(0.05);
+});
+
+it('fills each brow as a band as wide as the hairs, tapering at the tail', () => {
+  const { at } = draw(['brows']);
+  const brow = (x: number, y: number) => at('brows', x, y);
+  expect(thickness(brow, 215, 180, 215)).toBeGreaterThanOrEqual(10);
+  expect(thickness(brow, 162, 180, 215)).toBeLessThan(thickness(brow, 215, 180, 215));
+});
+
+it('keeps a closed eye shut and draws no waterline or long lower lashes on it', () => {
+  const open = draw(['waterline', 'lowerLashes']);
+  const shut = draw(['waterline', 'lowerLashes'], face(0));
+  expect(shut.at('waterline', 215, 252)).toBe(0);
+  const reach = (at: typeof open.at) => [...Array(30).keys()].filter((d) => at('lowerLashes', 205, 252 + d) > 0.3).length;
+  expect(reach(shut.at)).toBeLessThan(reach(open.at));
+});
+
+it('fades a turned-away eye', () => {
+  const points = face();
+  const cell = cellAround(points)!;
+  const masks = new FaceMasks(256);
+  masks.build(points, cell, ['liner'], shape, [1, 0]);
+  const spot = align(cell, 380, 231);
+  const right = align(cell, 220, 231);
+  const value = (p: { x: number; y: number }) =>
+    masks.plane('liner')[Math.floor((p.y / cell.height + 0.5) * 256) * 256 + Math.floor((p.x / cell.width + 0.5) * 256)];
+  expect(value(spot)).toBe(0);
+  expect(value(right)).toBeGreaterThan(0);
+});
