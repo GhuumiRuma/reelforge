@@ -51,10 +51,10 @@ export const REGIONS = {
   mouthRight: 61, mouthLeft: 291, upperLipTop: 0, lowerLipBottom: 17, upperLipMiddle: 13, lowerLipMiddle: 14,
   oval: [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149,
     150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109],
-  jawRight: [234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152],
-  jawLeft: [454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152],
-  templeRight: [234, 127, 162, 21, 54, 103, 67],
-  templeLeft: [454, 356, 389, 251, 284, 332, 297],
+  // Each side of the face's outline from the top of the temple down to beside the chin, and where its cheek hollows.
+  sideRight: [54, 21, 162, 127, 234, 93, 132, 58, 172, 136, 150, 149],
+  sideLeft: [284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378],
+  hollowRight: 93, hollowLeft: 323,
   lipsOuter: [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146],
   lipsInner: [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95],
 };
@@ -516,6 +516,7 @@ const FAR_CHEEK_END = 35 * Math.PI / 180;
 export class FaceMasks {
   private readonly raster: MaskRaster;
   private readonly planes = new Map<Plane, Float32Array>();
+  private outline?: Float32Array;
   private aligned: Vec[] = [];
   private cell!: FaceCell;
   private farSide = 0;
@@ -658,19 +659,31 @@ export class FaceMasks {
     for (let i = 0; i < plane.length; i++) plane[i] = Math.min(plane[i] * skin[i] * gain, 1);
   }
 
+  // Like cutToSkin, but out to the face's real outline rather than just inside it, for shading that has to reach it.
+  private cutToFace(plane: Float32Array) {
+    const outline = this.outline ??= new Float32Array(this.size * this.size);
+    outline.fill(0);
+    this.drawFace(outline, 1.01, 0.005);
+    for (let i = 0; i < plane.length; i++) plane[i] = Math.min(plane[i] * outline[i], 1);
+  }
+
   private drawSkin() {
-    const skin = this.plane('skin');
+    this.drawFace(this.plane('skin'), 0.97, 0.012);
+  }
+
+  // The face inside its outline, drawn `reach` of the way out from its middle, without the eyes, brows or lips.
+  private drawFace(plane: Float32Array, reach: number, blur: number) {
     const face = this.gather(REGIONS.oval);
     const centre = middle(face);
-    this.fill(skin, face.map((point) => lerp(centre, point, 0.97)));
+    this.fill(plane, face.map((point) => lerp(centre, point, reach)));
     // Not the eyes, brows or lips, with a little room round each.
     for (const eye of EYES) {
-      this.fill(skin, stretch(this.opening(eye), direction(this.at(eye.inner), this.at(eye.outer)), 1.2, 1.7), 'cut');
+      this.fill(plane, stretch(this.opening(eye), direction(this.at(eye.inner), this.at(eye.outer)), 1.2, 1.7), 'cut');
       const brow = [...this.gather(eye.browUpper), ...this.gather(eye.browLower).reverse()];
-      this.fill(skin, stretch(brow, direction(this.at(eye.browUpper[0]), this.at(eye.browUpper[4])), 1.1, 1.35), 'cut');
+      this.fill(plane, stretch(brow, direction(this.at(eye.browUpper[0]), this.at(eye.browUpper[4])), 1.1, 1.35), 'cut');
     }
-    this.fill(skin, stretch(this.gather(REGIONS.lipsOuter), UNIT_X, 1.12, 1.12), 'cut');
-    this.soften(skin, 0.012);
+    this.fill(plane, stretch(this.gather(REGIONS.lipsOuter), UNIT_X, 1.12, 1.12), 'cut');
+    this.soften(plane, blur);
   }
 
   private drawMouth(build: Set<Plane>) {
@@ -1058,8 +1071,8 @@ export class FaceMasks {
     const fw = this.faceWidth;
     const soft = clamp(shape.highlightSoftness, 0, 1);
     const sides = [
-      { eye: EYES[0], mouth: REGIONS.mouthRight, ear: REGIONS.rightEdge, outward: -1, jaw: REGIONS.jawRight, temple: REGIONS.templeRight },
-      { eye: EYES[1], mouth: REGIONS.mouthLeft, ear: REGIONS.leftEdge, outward: 1, jaw: REGIONS.jawLeft, temple: REGIONS.templeLeft },
+      { eye: EYES[0], mouth: REGIONS.mouthRight, ear: REGIONS.rightEdge, outward: -1, edge: REGIONS.sideRight, hollow: REGIONS.hollowRight },
+      { eye: EYES[1], mouth: REGIONS.mouthLeft, ear: REGIONS.leftEdge, outward: 1, edge: REGIONS.sideLeft, hollow: REGIONS.hollowLeft },
     ];
     for (const side of sides) {
       const eyeCorner = this.at(side.eye.outer);
@@ -1076,10 +1089,34 @@ export class FaceMasks {
         this.blob(blush, centre, v(side.outward * Math.cos(tilt), -Math.sin(tilt)), 1.45 * tall, 1.05 * tall, keep, 1.2);
       }
       if (contour) {
-        // The hollow under the cheekbone, running from near the ear toward the corner of the mouth.
-        const start = lerp(ear, mouth, 0.1);
-        const end = lerp(ear, mouth, 0.62);
-        this.stripe(contour, [start, add(lerp(start, end, 0.5), mul(UP, 0.025 * fw)), end], 0.05 * fw, 0.9 * keep);
+        // Shade that straddles the very edge of the face, so once it is cut to the outline it is deepest right at the
+        // edge and fades inward: down the temple, lighter over the outer cheekbone, deepest where the cheek hollows,
+        // then along the jaw, easing off before the chin. Widths and strengths follow the side's landmarks in order.
+        const edge = subdivide(this.gather(side.edge), 2);
+        const n = edge.length;
+        const halves = [0.02, 0.04, 0.045, 0.035, 0.03, 0.042, 0.045, 0.04, 0.035, 0.03, 0.02, 0.008];
+        const strengths = [0.2, 0.65, 0.75, 0.6, 0.55, 0.85, 0.9, 0.85, 0.75, 0.55, 0.3, 0];
+        const half = edge.map((_, i) => alongValues(halves, i / (n - 1)) * fw);
+        for (let j = 0; j + 2 < n; j++) {
+          const strength = alongValues(strengths, (j + 1) / (n - 1));
+          if (strength > 0.01) this.fill(contour, ribbon(edge.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength * keep);
+        }
+        // The hollow under the cheekbone: a wedge rooted past the edge of the face that narrows and fades as it runs in
+        // toward the corner of the mouth, ending under the outer half of the eye.
+        const root = this.at(side.hollow);
+        const tip = add(lerp(root, mouth, 0.5), mul(UP, 0.03 * fw));
+        const start = add(root, mul(direction(tip, root), 0.03 * fw));
+        const steps = 10;
+        const line: Vec[] = [];
+        const wedge: number[] = [];
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps;
+          line.push(add(lerp(start, tip, t), mul(UP, 0.012 * fw * Math.sin(Math.PI * t))));
+          wedge.push(0.05 * fw * (1 - t) ** 0.9 + 0.002 * fw);
+        }
+        for (let k = 0; k + 2 <= steps; k++) {
+          this.fill(contour, ribbon(line.slice(k, k + 3), wedge.slice(k, k + 3)), 'strongest', (0.95 - 0.6 * (k + 1) / steps) * keep);
+        }
         // The side of the nose, from the inner end of the brow toward the nostril.
         const bridgeTop = this.at(REGIONS.noseBridge);
         const axisFull = sub(this.at(REGIONS.noseTip), bridgeTop);
@@ -1092,20 +1129,8 @@ export class FaceMasks {
             add(add(bridgeTop, mul(axis, 0.05 * axisLength)), mul(lateral, 0.95)),
             add(add(bridgeTop, mul(axis, 0.5 * axisLength)), mul(lateral, 0.9)),
             add(add(bridgeTop, mul(axis, 0.85 * axisLength)), lateral),
-          ], 0.02 * fw, 0.9 * keep);
+          ], 0.02 * fw, 0.7 * keep);
         }
-        // The jaw from the ear to the chin, and the temple up toward the hairline, hugging the edge so the face is framed.
-        const face = this.at(REGIONS.noseBridge);
-        const edgeBand = (indices: number[], taper: (share: number) => number, strength: number) => {
-          const line = indices.map((index) => {
-            const edge = this.at(index);
-            return add(edge, mul(direction(edge, face), 0.018 * fw));
-          });
-          const half = line.map((_, i) => 0.04 * fw * taper(i / (line.length - 1)));
-          this.fill(contour, ribbon(line, half), 'strongest', strength * keep);
-        };
-        edgeBand(side.jaw, (share) => 1 - 0.75 * share * share, 0.9);
-        edgeBand(side.temple, (share) => 1 - 0.7 * share, 0.8);
       }
       if (highlight) {
         // Bigger as it gets softer, so the blur at the end spreads it rather than wearing it away.
@@ -1131,10 +1156,11 @@ export class FaceMasks {
       this.soften(blush, 0.01);
     }
     if (contour) {
-      // A wide blur melts the edges into the skin; the gain keeps the middle as dark as before.
-      this.soften(contour, 0.06);
-      this.cutToSkin(contour, 1.5);
-      this.soften(contour, 0.012);
+      // A light blur melts the shapes together, then the face's own outline cuts them, so the shade runs right up to
+      // the edge of the face instead of fading out before it.
+      this.soften(contour, 0.03);
+      this.cutToFace(contour);
+      this.soften(contour, 0.004);
     }
     if (highlight) {
       // Spreading the shapes thins them out, so a softer highlight is also lifted to keep its glow.

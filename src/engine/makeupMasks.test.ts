@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { align, cellAround, EYES, FaceMasks, type FaceShape, type Plane } from './makeupMasks';
+import { align, cellAround, EYES, FaceMasks, REGIONS, type FaceShape, type Plane } from './makeupMasks';
 
 const shape: FaceShape = {
   shadowSpread: 0.5, browThickness: 0.5, linerThickness: 0.6, linerWing: 0.6, linerWingAngle: 0.25, lashStyle: 'natural',
@@ -158,6 +158,33 @@ it('sets the lower lashes in an even row along the lower lash line', () => {
     expect(centres.length).toBeGreaterThanOrEqual(17);
     expect(Math.max(...gaps)).toBeLessThan(Math.min(...gaps) * 1.6);
   }
+});
+
+// The same face with its whole outline on an oval round (300, 330), 400 px across and 540 px tall, and mouth corners.
+function outlined() {
+  const points = face();
+  const kept = [REGIONS.forehead, REGIONS.chin, REGIONS.rightEdge, REGIONS.leftEdge];
+  REGIONS.oval.forEach((index, k) => {
+    if (kept.includes(index)) return;
+    const angle = -Math.PI / 2 + 2 * Math.PI * k / REGIONS.oval.length;
+    points[index * 3] = 300 + 200 * Math.cos(angle);
+    points[index * 3 + 1] = 330 + 270 * Math.sin(angle);
+  });
+  points[REGIONS.mouthRight * 3] = 255;
+  points[REGIONS.mouthRight * 3 + 1] = 450;
+  points[REGIONS.mouthLeft * 3] = 345;
+  points[REGIONS.mouthLeft * 3 + 1] = 450;
+  return points;
+}
+
+it('lays contour on the edge of the face and fades it inward, rather than floating in the cheek', () => {
+  const { at } = draw(['contour'], outlined());
+  // Where the cheek hollows, the face's edge is at x = 100.
+  expect(at('contour', 102, 330)).toBeGreaterThan(0.5);
+  expect(at('contour', 160, 330)).toBeLessThan(at('contour', 102, 330) / 3);
+  expect(at('contour', 90, 330)).toBeLessThan(0.02);
+  // Not a patch beside the nose.
+  expect(at('contour', 235, 365)).toBeLessThan(0.1);
 });
 
 it('keeps a closed eye shut and draws no waterline or long lower lashes on it', () => {
