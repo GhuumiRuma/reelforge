@@ -17,7 +17,9 @@ import {
   restoreBackup,
   writeBackup,
   type BackupEstimate,
+  type BackupIndex,
   type BackupSummary,
+  type ExtraCount,
   type OpenedBackup,
   type RestoreSummary,
 } from '../lib/backup';
@@ -123,12 +125,34 @@ function Rows({ rows }: { rows: [string, string | number][] }) {
 }
 
 /** Shapes a common summary row list, omitting file counts for metadata-only backups. */
-function backupRows(s: { projects: number; media: number; clips: number }, files: boolean, size: string | null): [string, string | number][] {
+function backupRows(
+  s: { projects: number; media: number; clips: number; extras: ExtraCount[] },
+  files: boolean,
+  size: string | null,
+): [string, string | number][] {
   const rows: [string, string | number][] = [['Projects', s.projects]];
   // A backup made without files has none to count.
   if (files) rows.push(['Videos, photos and audio', s.media], ['Library assets', s.clips]);
+  for (const { label, count } of s.extras) if (count > 0) rows.push([label, count]);
   if (size) rows.push(['Size', size]);
   return rows;
+}
+
+/** What a backup holds for the features this build keeps data for, and how many of its sections are for ones it doesn't have. */
+function extrasOf(index: BackupIndex): { counts: ExtraCount[]; unsupported: number } {
+  const known = new Set((appStore.extras ?? []).map((e) => e.id));
+  const sections = Object.entries(index.extras ?? {});
+  return { counts: sections.flatMap(([id, e]) => (known.has(id) ? e.counts : [])), unsupported: sections.filter(([id]) => !known.has(id)).length };
+}
+
+/** Says that part of a backup can't be restored here, as it is for a feature this version of the app doesn't have. */
+function UnsupportedNote({ n, done }: { n: number; done: boolean }) {
+  if (n <= 0) return null;
+  return (
+    <p className="note">
+      Part of this backup is for a feature that isn’t in this version of Reelly?, so it {done ? 'wasn’t' : 'won’t be'} restored. It stays in the file for the version that made it.
+    </p>
+  );
 }
 
 /** Explains unavailable source files without treating the whole backup as invalid. */
@@ -392,7 +416,12 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
   } else if (view.kind === 'preview') {
     const { opened } = view;
     const { index } = opened;
-    const rows = backupRows({ projects: index.projects.length, media: index.media.length, clips: index.clips.length }, index.files, formatBytes(opened.source.size));
+    const extras = extrasOf(index);
+    const rows = backupRows(
+      { projects: index.projects.length, media: index.media.length, clips: index.clips.length, extras: extras.counts },
+      index.files,
+      formatBytes(opened.source.size),
+    );
     body = (
       <>
         <div className="run-view">
@@ -404,6 +433,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
             This backup has projects and settings only. Projects that use videos or photos won’t show them unless those files are already on this phone.
           </p>
         )}
+        <UnsupportedNote n={extras.unsupported} done={false} />
         <p className="note">Restoring only adds to what’s on this phone. Nothing is deleted, and a project is replaced only if the backup has a newer copy of it.</p>
         <button className="primary-btn block" onClick={() => restore(opened, view.name)}>
           <ArchiveRestore size={20} aria-hidden />
@@ -464,13 +494,15 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           ['Projects updated', r.projects.updated],
           ['Videos, photos and audio', r.media.added],
           ['Library assets', r.clips.added],
+          ...r.extras.map(({ label, count }) => [label, count]),
           ['Folders', r.folders],
           ['Settings', r.settings],
         ] as [string, number][]
       ).filter(([, n]) => n > 0);
       body = (
         <>
-          {rows.length > 0 ? <Rows rows={rows} /> : <p className="note">Everything in this backup is already on this phone.</p>}
+          {rows.length > 0 ? <Rows rows={rows} /> : r.unsupported === 0 && <p className="note">Everything in this backup is already on this phone.</p>}
+          <UnsupportedNote n={r.unsupported} done />
           {r.incomplete > 0 && (
             <p className="note">
               {r.incomplete} restored {r.incomplete === 1 ? 'project uses' : 'projects use'} videos or photos that this backup doesn’t have.
@@ -478,7 +510,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           )}
           {r.dropped > 0 && (
             <p className="note">
-              {r.dropped} {r.dropped === 1 ? 'item' : 'items'} in the file couldn’t be read and {r.dropped === 1 ? 'was' : 'were'} skipped.
+              {r.dropped} {r.dropped === 1 ? 'item' : 'items'} in the file couldn’t be restored and {r.dropped === 1 ? 'was' : 'were'} skipped.
             </p>
           )}
           <button className="primary-btn block" onClick={onClose}>
@@ -519,7 +551,13 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
 
     // ------------------------------------------------------------------ home
   } else {
-    const empty = estimate !== null && estimate !== 'unreadable' && estimate.projects === 0 && estimate.media === 0 && estimate.clips === 0;
+    const empty =
+      estimate !== null &&
+      estimate !== 'unreadable' &&
+      estimate.projects === 0 &&
+      estimate.media === 0 &&
+      estimate.clips === 0 &&
+      estimate.extras.every((e) => e.count === 0);
     body = (
       <>
         <p className="note">

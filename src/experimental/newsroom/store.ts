@@ -248,6 +248,16 @@ export function flushSaves(): Promise<void> {
   return queue;
 }
 
+/**
+ * Has the Newsroom read what is saved again the next time it opens, after something else, such as restoring a backup,
+ * has changed what is saved. Takes that are still waiting to be saved stay where they are.
+ */
+export async function refreshFromStorage(): Promise<void> {
+  await loading;
+  clearHistory();
+  useNewsroom.setState({ status: 'idle', problem: null });
+}
+
 /** One change that undo can reverse. It keeps how each document the change touched looked before it. */
 interface Step {
   label: string;

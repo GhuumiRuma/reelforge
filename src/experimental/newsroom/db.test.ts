@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NO_GRAPHICS, newScript, newShow, type TakeMeta } from './model';
+import { NO_GRAPHICS, newScript, newShow, type Script, type Show, type TakeMeta } from './model';
 
 let loaded: typeof import('./db') | null = null;
 
@@ -178,5 +178,136 @@ describe('deleting', () => {
     expect(all.takes.map((t) => t.id)).toEqual(['b']);
     expect(all.scripts).toEqual([script]);
     expect(await store.getTakeBlob('a')).toBeUndefined();
+  });
+});
+
+describe('reading for a backup', () => {
+  it('reads one setting, and says which takes have their video', async () => {
+    const store = await load();
+    expect(await store.getSetting('prefs')).toBeUndefined();
+    await store.putSetting('prefs', { wpm: 120 });
+    expect(await store.getSetting('prefs')).toEqual({ wpm: 120 });
+
+    expect(await store.takeBlobIds()).toEqual(new Set());
+    await store.saveTake(take('a'), video('one'));
+    await (await store.db()).put('takes', take('no-video', { current: false }));
+    expect(await store.takeBlobIds()).toEqual(new Set(['a']));
+  });
+});
+
+describe('merging a backup in', () => {
+  it('adds the shows that are missing and replaces only the ones that are older', async () => {
+    const store = await load();
+    const newer = newShow('Newer here', 100);
+    const older = newShow('Older here', 100);
+    const equal = newShow('Equal here', 100);
+    for (const show of [newer, older, equal]) await store.putShow(show);
+    await store.putShow({ ...newer, touchedAt: 500 });
+    const fresh = newShow('Fresh', 100);
+
+    const merged = await store.mergeShows([
+      { ...newer, name: 'From the backup', touchedAt: 300 },
+      { ...older, name: 'From the backup', touchedAt: 300 },
+      { ...equal, name: 'From the backup', touchedAt: 100 },
+      fresh,
+    ]);
+
+    expect(merged).toEqual({ added: 1, updated: 1 });
+    const names = new Map((await store.loadAll()).shows.map((s) => [s.id, s.name]));
+    expect(names.get(newer.id)).toBe('Newer here');
+    expect(names.get(older.id)).toBe('From the backup');
+    expect(names.get(equal.id)).toBe('Equal here');
+    expect(names.get(fresh.id)).toBe('Fresh');
+  });
+
+  it('replaces a saved show it cannot read, and saves none when one cannot be saved', async () => {
+    const store = await load();
+    const show = newShow('Whole');
+    await (await store.db()).put('shows', { id: show.id } as never);
+    expect(await store.mergeShows([show])).toEqual({ added: 0, updated: 1 });
+    expect((await store.loadAll()).shows).toEqual([show]);
+
+    const good = newShow('Good');
+    const bad = { ...newShow('Bad'), unsaveable: () => 1 } as Show;
+    await expect(store.mergeShows([good, bad])).rejects.toThrow();
+    expect((await store.loadAll()).shows.map((s) => s.id)).toEqual([show.id]);
+  });
+
+  it('does the same for scripts', async () => {
+    const store = await load();
+    const newer: Script = { ...newScript('Newer here', 100), touchedAt: 500 };
+    const older = newScript('Older here', 100);
+    await store.putScript(newer);
+    await store.putScript(older);
+    const fresh = newScript('Fresh', 100);
+
+    const merged = await store.mergeScripts([
+      { ...newer, name: 'From the backup', touchedAt: 300 },
+      { ...older, name: 'From the backup', touchedAt: 300 },
+      fresh,
+    ]);
+
+    expect(merged).toEqual({ added: 1, updated: 1 });
+    const names = new Map((await store.loadAll()).scripts.map((s) => [s.id, s.name]));
+    expect(names.get(newer.id)).toBe('Newer here');
+    expect(names.get(older.id)).toBe('From the backup');
+    expect(names.get(fresh.id)).toBe('Fresh');
+
+    const bad = { ...newScript('Bad'), unsaveable: () => 1 } as Script;
+    await expect(store.mergeScripts([newScript('Good'), bad])).rejects.toThrow();
+    expect((await store.loadAll()).scripts).toHaveLength(3);
+  });
+});
+
+describe('adding a take from a backup', () => {
+  async function story() {
+    const store = await load();
+    const show = newShow();
+    await store.putShow(show);
+    const mine = (id: string, patch: Partial<TakeMeta> = {}) => take(id, { showId: show.id, storyId: show.stories[0].id, ...patch });
+    return { store, show, mine };
+  }
+
+  it('saves the take and its video, and makes it current when the story has no take yet', async () => {
+    const { store, mine } = await story();
+    expect(await store.addTake(mine('a', { current: false }), video('one'))).toBe('added');
+
+    const all = await store.loadAll();
+    expect(all.takes.map((t) => [t.id, t.current])).toEqual([['a', true]]);
+    expect(await (await store.getTakeBlob('a'))?.text()).toBe('one');
+  });
+
+  it('keeps the take that is current, and takes the backup’s choice only when the story has none', async () => {
+    const { store, mine } = await story();
+    await store.saveTake(mine('a'), video('one'));
+    expect(await store.addTake(mine('b', { current: true }), video('two'))).toBe('added');
+    expect(await store.addTake(mine('c', { current: false }), video('three'))).toBe('added');
+    expect((await store.loadAll()).takes.map((t) => [t.id, t.current]).sort()).toEqual([
+      ['a', true],
+      ['b', false],
+      ['c', false],
+    ]);
+
+    await (await store.db()).put('takes', { ...mine('a'), current: false });
+    expect(await store.addTake(mine('d', { current: true }), video('four'))).toBe('added');
+    expect((await store.loadAll()).takes.filter((t) => t.current).map((t) => t.id)).toEqual(['d']);
+  });
+
+  it('leaves a take that is here as it is', async () => {
+    const { store, mine } = await story();
+    await store.saveTake(mine('a'), video('mine'));
+    expect(await store.addTake(mine('a', { name: 'theirs.mp4' }), video('theirs'))).toBe('there');
+
+    expect((await store.loadAll()).takes.map((t) => t.name)).toEqual(['a.mp4']);
+    expect(await (await store.getTakeBlob('a'))?.text()).toBe('mine');
+  });
+
+  it('leaves out a take whose story or show is not saved, so no take is left belonging to nothing', async () => {
+    const { store, mine } = await story();
+    expect(await store.addTake(mine('a', { storyId: 'st_gone' }), video('one'))).toBe('orphan');
+    expect(await store.addTake(mine('b', { showId: 'sh_gone' }), video('two'))).toBe('orphan');
+
+    expect((await store.loadAll()).takes).toEqual([]);
+    expect(await store.takeBlobIds()).toEqual(new Set());
   });
 });

@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { BackupExtra } from '../lib/backup';
 import type { LibrarySettings } from '../lib/cloudLibrary';
 
 /** A feature Reelly? Experimental is trying, as its Experimental features sheet lists it. */
@@ -144,4 +145,9 @@ export interface Experimental {
     /** Home's button for it, laid out like the other buttons in Home's actions. */
     HomeButton: ComponentType;
   } | null;
+  /**
+   * The data experimental features keep of their own, which a backup carries and a restore merges back (see
+   * `BackupExtra`): the Newsroom's shows, scripts and takes. Empty outside the experimental build.
+   */
+  BackupExtras: readonly BackupExtra[];
 }

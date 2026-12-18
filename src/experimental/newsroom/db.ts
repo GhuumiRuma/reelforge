@@ -236,3 +236,79 @@ export function deleteShowData(showId: string): Promise<void> {
 export async function getTakeBlob(id: string): Promise<Blob | undefined> {
   return (await (await db()).get('takeBlobs', id))?.blob;
 }
+
+/** What is saved under a setting's name, or undefined when nothing is. */
+export async function getSetting(key: string): Promise<unknown> {
+  return (await (await db()).get('settings', key))?.value;
+}
+
+/** The ids of the takes that have their video saved. */
+export async function takeBlobIds(): Promise<Set<string>> {
+  return new Set(await (await db()).getAllKeys('takeBlobs'));
+}
+
+// ---------------------------------------------------------------------------
+// Restoring a backup. These only add: nothing that is saved is deleted, so a restore can be repeated or resumed.
+
+/** What merging shows or scripts into the saved ones did. */
+export interface Merged {
+  added: number;
+  updated: number;
+}
+
+/**
+ * Saves each show that isn't saved yet, and each that is newer than the saved one, and leaves the others as they are.
+ * A saved show that can't be read counts as one that isn't there. It is all or nothing.
+ */
+export function mergeShows(shows: readonly Show[]): Promise<Merged> {
+  return write(['shows'], async (tx) => {
+    const store = tx.objectStore('shows');
+    const merged: Merged = { added: 0, updated: 0 };
+    for (const show of shows) {
+      const saved = await store.get(show.id);
+      const mine = sanitizeShow(saved);
+      if (mine && mine.touchedAt >= show.touchedAt) continue;
+      await store.put(show);
+      merged[saved === undefined ? 'added' : 'updated']++;
+    }
+    return merged;
+  });
+}
+
+/** Saves each script that isn't saved yet, and each that is newer than the saved one. It is all or nothing. */
+export function mergeScripts(scripts: readonly Script[]): Promise<Merged> {
+  return write(['scripts'], async (tx) => {
+    const store = tx.objectStore('scripts');
+    const merged: Merged = { added: 0, updated: 0 };
+    for (const script of scripts) {
+      const saved = await store.get(script.id);
+      const mine = sanitizeScript(saved);
+      if (mine && mine.touchedAt >= script.touchedAt) continue;
+      await store.put(script);
+      merged[saved === undefined ? 'added' : 'updated']++;
+    }
+    return merged;
+  });
+}
+
+/**
+ * Saves a take and its video from a backup, unless the take is already here, and says which it was.
+ *
+ * - `added`: saved. It becomes the story's current take if it is the first take of the story here, or was the current
+ *   one in the backup and the story has none, so a story never has two.
+ * - `there`: a take with this id is saved, so it is left as it is.
+ * - `orphan`: the saved show has no such story, so the take would belong to nothing and is left out.
+ */
+export function addTake(meta: TakeMeta, blob: Blob): Promise<'added' | 'there' | 'orphan'> {
+  return write(['shows', 'takes', 'takeBlobs'], async (tx) => {
+    const takes = tx.objectStore('takes');
+    if (await takes.get(meta.id)) return 'there';
+    const show = sanitizeShow(await tx.objectStore('shows').get(meta.showId));
+    if (!show?.stories.some((s) => s.id === meta.storyId)) return 'orphan';
+    const mine = await takes.index('storyId').getAll(meta.storyId);
+    const current = mine.length === 0 || (meta.current && !mine.some((t) => t.current));
+    await takes.put({ ...meta, current });
+    await tx.objectStore('takeBlobs').put({ id: meta.id, blob });
+    return 'added';
+  });
+}

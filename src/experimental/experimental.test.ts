@@ -39,6 +39,8 @@ describe('the Experimental features section', () => {
   it('keeps the Newsroom out of every build but the experimental one: its slot is empty, so Home and the route have nothing to open', () => {
     // Vitest resolves @experimental the way a public build does
     expect(experimental.Newsroom).toBeNull();
+    // and nothing of it is in a backup either
+    expect(experimental.BackupExtras).toEqual([]);
   });
 });
 

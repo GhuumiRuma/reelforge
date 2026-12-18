@@ -5,6 +5,7 @@
 import { ExperimentalButton } from './ExperimentalSheet';
 import { LibraryScanButton } from './LibraryScanButton';
 import { resolveLibrarySetup } from './libraryConnect';
+import { newsroomBackup } from './newsroom/backup';
 import { NewsroomButton } from './newsroom/NewsroomButton';
 import { NewsroomScreen } from './newsroom/NewsroomScreen';
 import { privateFeatures } from '@experimental-private';
@@ -17,4 +18,5 @@ export const experimental: Experimental = {
   HomeButton: ExperimentalButton,
   LibraryConnect: { resolve: resolveLibrarySetup, ScanButton: LibraryScanButton },
   Newsroom: { Screen: NewsroomScreen, HomeButton: NewsroomButton },
+  BackupExtras: [newsroomBackup],
 };

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initialLiveState, pictureOf } from '../../engine/live/state';
 import type { TakeResult } from '../../engine/live/session';
 import { DEFAULT_GRAPHICS, GRAPHICS_LIMITS, TICKER_SPEED } from './graphics';
-import { BUILTIN_TYPES, LIMITS, newScript, newSection, newStory, type TakeMeta } from './model';
+import { BUILTIN_TYPES, LIMITS, newScript, newSection, newShow, newStory, type TakeMeta } from './model';
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock('../../state/store', () => ({ toast }));
@@ -819,5 +819,35 @@ describe('graphics and looks', () => {
     expect(o.api().undoLabel).toBe('Change graphics');
     o.api().updateStory(storyIds(o)[0], { headline: 'A new one' });
     expect(o.api().undoLabel).toBe('Edit headline');
+  });
+});
+
+describe('after a backup is restored', () => {
+  it('reads what is saved again the next time it opens, and no longer undoes into what was there', async () => {
+    const o = await open();
+    await o.api().load();
+    o.api().updateStory(o.api().storyId!, { typeId: 'sports' });
+    expect(o.api().undoLabel).toBe('Change type');
+    await o.flushSaves();
+
+    // a restore saves a show behind the store's back
+    const restored = newShow('Restored');
+    await o.storage.putShow(restored);
+    await o.refreshFromStorage();
+
+    expect(o.api().status).toBe('idle');
+    expect(o.api().undoLabel).toBeNull();
+    await o.api().load();
+    expect(o.api().status).toBe('ready');
+    expect(o.api().shows.map((s) => s.id)).toContain(restored.id);
+    expect(o.api().shows).toHaveLength(2);
+  });
+
+  it('waits for the Newsroom to finish opening, so it is not left looking opened', async () => {
+    const o = await open();
+    const opening = o.api().load();
+    await o.refreshFromStorage();
+    await opening;
+    expect(o.api().status).toBe('idle');
   });
 });

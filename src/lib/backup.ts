@@ -13,6 +13,9 @@
  * Restoring merges. Whatever is already on the phone stays as it is; the backup only adds what's
  * missing, plus a newer copy of a project. So restoring can be repeated or resumed safely.
  *
+ * A feature that keeps its own data (the Newsroom) adds a section of its own through a `BackupExtra`, so
+ * this module never has to know what that data is. The section holds the feature's JSON and refs to its files.
+ *
  * This module has no browser dependencies: it works against a `BackupStore`, which is IndexedDB and
  * localStorage in the app and a plain object in the tests.
  */
@@ -56,6 +59,57 @@ export interface BlobRef {
   type: string;
 }
 
+/** How many of something a feature's section of a backup holds, as it is shown beside the projects and clips. */
+export interface ExtraCount {
+  label: string;
+  count: number;
+}
+
+/** A feature's section of a backup: its own data, what it holds, and where its files are in the file. */
+export interface ExtraEntry {
+  data: unknown;
+  counts: ExtraCount[];
+  files: Record<string, BlobRef>;
+}
+
+/** What a feature has settled to put in a backup. */
+export interface ExtraGathered {
+  data: unknown;
+  counts: ExtraCount[];
+  /** the files that go beside the data, by id, with their size so progress can follow the bytes */
+  files: { id: string; size: number }[];
+}
+
+/** The files of a feature's section in the backup being restored. */
+export interface ExtraFiles {
+  /** a file by id, or null when the backup doesn't have it */
+  open(id: string): Blob | null;
+}
+
+/**
+ * A feature that keeps its own data, such as the Newsroom, and so adds a section to a backup.
+ *
+ * The feature validates everything it reads back, because a backup can be damaged or made by another version. What it
+ * restores must be a merge: add what is missing and never delete, as the rest of a restore does, so that restoring
+ * can be repeated or resumed.
+ */
+export interface BackupExtra {
+  /** a short lowercase name that keys the section in a backup, such as `newsroom` */
+  id: string;
+  /** names the feature in progress text, such as `Newsroom` */
+  label: string;
+  /** Settles what goes in. Without `files` only the small data is wanted. */
+  gather(files: boolean, check: () => void): Promise<ExtraGathered>;
+  /** One of the files that `gather` listed, or undefined when it has gone. */
+  file(id: string): Promise<Blob | undefined>;
+  /** Merges the section into what is on the phone. `step` reports bytes copied. It says what was added, and what it dropped. */
+  restore(
+    data: unknown,
+    files: ExtraFiles,
+    run: { check(): void; step(bytes: number): void },
+  ): Promise<{ counts: ExtraCount[]; dropped: number }>;
+}
+
 /** The versioned JSON directory written at the end of a backup file. */
 export interface BackupIndex {
   app: 'reelforge';
@@ -70,6 +124,8 @@ export interface BackupIndex {
   projects: Project[];
   media: { asset: MediaAsset; file: BlobRef }[];
   clips: { meta: ClipMeta; file: BlobRef; poster: BlobRef | null }[];
+  /** the sections of features that keep their own data, by `BackupExtra.id`. Absent when there are none. */
+  extras?: Record<string, ExtraEntry>;
 }
 
 /** Everything a backup reads and a restore writes. */
@@ -106,6 +162,8 @@ export interface BackupStore {
   getClip(id: string): Promise<ClipRecord | undefined>;
   /** Writes a full clip record. */
   putClip(rec: ClipRecord): Promise<void>;
+  /** Features that keep their own data and add a section to a backup. None in a build without such a feature. */
+  readonly extras?: readonly BackupExtra[];
 }
 
 /**
@@ -179,6 +237,8 @@ export interface BackupSummary {
   folders: number;
   media: number;
   clips: number;
+  /** what features that keep their own data put in, such as the Newsroom's shows */
+  extras: ExtraCount[];
   /** files a project uses that were not on the phone any more */
   missing: number;
   /** size of the whole backup, in bytes */
@@ -213,6 +273,7 @@ interface Gathered {
   settings: Record<string, string>;
   mediaIds: string[];
   clipIds: string[];
+  extras: (ExtraGathered & { extra: BackupExtra })[];
   /** files a project uses that were not on the phone any more */
   missing: number;
   /** what the files add up to, in bytes */
@@ -229,6 +290,7 @@ async function gather(store: BackupStore, files: boolean, check: () => void): Pr
   const settings = await readSettings(store);
   const mediaIds: string[] = [];
   const clipIds: string[] = [];
+  const extras: Gathered['extras'] = [];
   let missing = 0;
   let bytes = 0;
   if (files) {
@@ -250,7 +312,14 @@ async function gather(store: BackupStore, files: boolean, check: () => void): Pr
       bytes += rec.blob.size + (rec.poster?.size ?? 0);
     }
   }
-  return { projects, folders, settings, mediaIds, clipIds, missing, bytes };
+  // A feature that can't be read stops the backup, as a backup that quietly left it out would look like it had worked.
+  for (const extra of store.extras ?? []) {
+    check();
+    const got = await extra.gather(files, check);
+    bytes += got.files.reduce((n, f) => n + f.size, 0);
+    extras.push({ ...got, extra });
+  }
+  return { projects, folders, settings, mediaIds, clipIds, extras, missing, bytes };
 }
 
 /** Dry-run counts and data bytes for a potential backup. */
@@ -258,6 +327,8 @@ export interface BackupEstimate {
   projects: number;
   media: number;
   clips: number;
+  /** what features that keep their own data would put in, such as the Newsroom's shows */
+  extras: ExtraCount[];
   missing: number;
   /** size of the files; the projects and settings add a little on top */
   bytes: number;
@@ -268,7 +339,14 @@ export async function estimateBackup(store: BackupStore, files: boolean, signal?
   const g = await gather(store, files, () => {
     throwIfAborted(signal);
   });
-  return { projects: g.projects.length, media: g.mediaIds.length, clips: g.clipIds.length, missing: g.missing, bytes: g.bytes };
+  return {
+    projects: g.projects.length,
+    media: g.mediaIds.length,
+    clips: g.clipIds.length,
+    extras: g.extras.flatMap((e) => e.counts),
+    missing: g.missing,
+    bytes: g.bytes,
+  };
 }
 
 /**
@@ -326,6 +404,17 @@ export async function writeBackup(store: BackupStore, sink: BackupSink, opts: Ba
     clips.push({ meta: rec.meta, file, poster });
   }
 
+  const extras: Record<string, ExtraEntry> = {};
+  for (const g of gathered.extras) {
+    const files: Record<string, BlobRef> = {};
+    for (const { id } of g.files) {
+      check();
+      const blob = await g.extra.file(id);
+      if (blob) files[id] = await append(blob, `Copying ${g.extra.label}…`);
+    }
+    extras[g.extra.id] = { data: g.data, counts: g.counts, files };
+  }
+
   check();
   onProgress?.(0.99, 'Finishing up…');
   const index: BackupIndex = {
@@ -339,6 +428,8 @@ export async function writeBackup(store: BackupStore, sink: BackupSink, opts: Ba
     projects,
     media,
     clips,
+    // left out when there are none, so a build without such a feature writes the same backup as ever
+    ...(Object.keys(extras).length ? { extras } : {}),
   };
   const json = new TextEncoder().encode(JSON.stringify(index));
   await append(json);
@@ -346,7 +437,16 @@ export async function writeBackup(store: BackupStore, sink: BackupSink, opts: Ba
   await append(MAGIC.slice());
   onProgress?.(1, 'Done');
 
-  return { projects: projects.length, folders: folders.length, media: media.length, clips: clips.length, missing, bytes: offset, files: opts.files };
+  return {
+    projects: projects.length,
+    folders: folders.length,
+    media: media.length,
+    clips: clips.length,
+    extras: gathered.extras.flatMap((e) => e.counts),
+    missing,
+    bytes: offset,
+    files: opts.files,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -502,6 +602,26 @@ export interface OpenedBackup {
 /** Produces the shared typed error for malformed indexes and out-of-range data. */
 const damaged = () => new BackupError('damaged', 'This backup file is damaged and can’t be restored.');
 
+/** A feature's key in a backup: a short lowercase name. Anything else, `__proto__` included, is not one. */
+const EXTRA_ID = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** Accepts a label and a whole, non-negative count, which is all a count is shown with. */
+const isCount = (v: unknown): v is ExtraCount =>
+  isObj(v) && isStr(v.label) && v.label.length > 0 && v.label.length <= 80 && Number.isInteger(v.count) && (v.count as number) >= 0;
+
+/** A feature's section of a backup, or null when it can't be read. The data is for the feature to check. */
+function readExtra(v: unknown, dataEnd: number): ExtraEntry | null {
+  if (!isObj(v) || !('data' in v)) return null;
+  return {
+    data: v.data,
+    counts: (Array.isArray(v.counts) ? v.counts : []).filter(isCount).slice(0, 20).map(({ label, count }) => ({ label, count })),
+    // fromEntries makes plain own properties, so a file called `__proto__` can't change what the object inherits
+    files: isObj(v.files)
+      ? Object.fromEntries(Object.entries(v.files).filter((entry): entry is [string, BlobRef] => isId(entry[0]) && isRef(entry[1], dataEnd)))
+      : {},
+  };
+}
+
 /**
  * Parses and validates a backup directory without loading binary payloads into memory.
  *
@@ -545,6 +665,14 @@ export async function openBackup(source: Blob): Promise<OpenedBackup> {
   };
   const settings: Record<string, string> = {};
   if (isObj(raw.settings)) for (const k of SETTING_KEYS) if (isStr(raw.settings[k])) settings[k] = raw.settings[k];
+  const extras: Record<string, ExtraEntry> = {};
+  if (isObj(raw.extras)) {
+    for (const [id, v] of Object.entries(raw.extras)) {
+      const entry = EXTRA_ID.test(id) ? readExtra(v, dataEnd) : null;
+      if (entry) extras[id] = entry;
+      else dropped++;
+    }
+  }
 
   const index: BackupIndex = {
     app: 'reelforge',
@@ -560,6 +688,7 @@ export async function openBackup(source: Blob): Promise<OpenedBackup> {
       raw.clips,
       (v): v is BackupIndex['clips'][number] => isObj(v) && isClipMeta(v.meta) && isRef(v.file, dataEnd) && (v.poster === null || isRef(v.poster, dataEnd)),
     ),
+    ...(Object.keys(extras).length ? { extras } : {}),
   };
   return { index, source, dropped };
 }
@@ -580,6 +709,10 @@ export interface RestoreSummary {
   clips: { added: number; kept: number };
   folders: number;
   settings: number;
+  /** what features that keep their own data added, such as the Newsroom's shows */
+  extras: ExtraCount[];
+  /** sections of the backup from a feature this build doesn't have, so they were left alone */
+  unsupported: number;
   /** projects added that use videos or photos the backup doesn't have */
   incomplete: number;
   dropped: number;
@@ -588,7 +721,8 @@ export interface RestoreSummary {
 /**
  * Merges a validated backup into a store without deleting existing user data.
  *
- * Folders and missing media/clips are added first so project references become resolvable.
+ * Folders and missing media/clips are added first so project references become resolvable; the sections of
+ * features that keep their own data (see `BackupExtra`) follow the clips.
  * Same-ID media/clips/folders are kept, while projects update only when the backup is newer and has
  * all referenced media. Settings are written only when absent. Cancellation can leave a partial
  * but referentially safe merge that can be resumed by restoring again.
@@ -605,6 +739,8 @@ export async function restoreBackup(opened: OpenedBackup, store: BackupStore, op
     clips: { added: 0, kept: 0 },
     folders: 0,
     settings: 0,
+    extras: [],
+    unsupported: 0,
     incomplete: 0,
     dropped: opened.dropped,
   };
@@ -624,7 +760,17 @@ export async function restoreBackup(opened: OpenedBackup, store: BackupStore, op
   newMedia.sort((a, b) => a.file.offset - b.file.offset);
   newClips.sort((a, b) => a.file.offset - b.file.offset);
 
-  const total = Math.max(1, newMedia.reduce((n, m) => n + m.file.size, 0) + newClips.reduce((n, c) => n + c.file.size + (c.poster?.size ?? 0), 0));
+  // Only the sections this build has a feature for can be restored; the rest stay in the file.
+  const sections = index.extras ?? {};
+  const wanted = (store.extras ?? []).flatMap((extra) => (Object.hasOwn(sections, extra.id) ? [{ extra, entry: sections[extra.id] }] : []));
+  summary.unsupported = Object.keys(sections).length - wanted.length;
+
+  const total = Math.max(
+    1,
+    newMedia.reduce((n, m) => n + m.file.size, 0) +
+      newClips.reduce((n, c) => n + c.file.size + (c.poster?.size ?? 0), 0) +
+      wanted.reduce((n, w) => n + Object.values(w.entry.files).reduce((m, f) => m + f.size, 0), 0),
+  );
   let copied = 0;
   const step = (bytes: number, label: string) => {
     copied += bytes;
@@ -654,6 +800,18 @@ export async function restoreBackup(opened: OpenedBackup, store: BackupStore, op
     await store.putClip({ meta, blob: slice(c.file), poster: c.poster ? slice(c.poster) : null });
     summary.clips.added++;
     step(c.file.size + (c.poster?.size ?? 0), 'Restoring clips…');
+  }
+
+  // The features' own data has nothing to do with projects, so it can go in before them.
+  for (const { extra, entry } of wanted) {
+    check();
+    const done = await extra.restore(
+      entry.data,
+      { open: (id) => (Object.hasOwn(entry.files, id) ? slice(entry.files[id]) : null) },
+      { check, step: (bytes) => step(bytes, `Restoring ${extra.label}…`) },
+    );
+    summary.extras.push(...done.counts);
+    summary.dropped += done.dropped;
   }
 
   const hasAllMedia = async (p: Project) => {

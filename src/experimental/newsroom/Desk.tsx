@@ -124,7 +124,7 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
           <div className="body">
             <b>The teleprompter is only for you</b>
             <p>
-              It sits over the camera and is never in the video. Shows, scripts and takes are kept on this device, and are not in backups yet.
+              It sits over the camera and is never in the video. Shows, scripts and takes are kept on this device. Back up from Home to keep them safe.
             </p>
             <div className="notice-actions">
               <button type="button" className="secondary-btn" onClick={() => useNewsroom.getState().dismissIntro()}>

@@ -14,8 +14,11 @@ import {
   openBackup,
   restoreBackup,
   writeBackup,
+  type BackupExtra,
   type BackupProblem,
   type BackupStore,
+  type ExtraFiles,
+  type ExtraGathered,
 } from './backup';
 import { CLOUD_STORAGE_KEY } from './cloudStorage';
 import type { ClipRecord } from './db';
@@ -27,6 +30,7 @@ class FakeStore implements BackupStore {
   folders = new Map<string, ClipFolder>();
   media = new Map<string, { asset: MediaAsset; blob: Blob }>();
   clips = new Map<string, ClipRecord>();
+  extras?: BackupExtra[];
 
   async getSetting(key: string) {
     return this.settings.get(key) ?? null;
@@ -290,21 +294,21 @@ describe('estimating a backup', () => {
     const s = seeded();
     const est = await estimateBackup(s, true);
     const { summary, blob } = await backUp(s);
-    expect(est).toEqual({ projects: 2, media: 3, clips: 2, missing: 0, bytes: 300 + 120 + 80 + 200 + 30 + 60 });
+    expect(est).toEqual({ projects: 2, media: 3, clips: 2, extras: [], missing: 0, bytes: 300 + 120 + 80 + 200 + 30 + 60 });
     expect(est).toMatchObject({ projects: summary.projects, media: summary.media, clips: summary.clips, missing: summary.missing });
     // the projects and settings come on top of the files
     expect(blob.size).toBeGreaterThan(est.bytes);
   });
 
   it('counts no files when they are left out', async () => {
-    expect(await estimateBackup(seeded(), false)).toEqual({ projects: 2, media: 0, clips: 0, missing: 0, bytes: 0 });
+    expect(await estimateBackup(seeded(), false)).toEqual({ projects: 2, media: 0, clips: 0, extras: [], missing: 0, bytes: 0 });
   });
 
   it('counts files a project uses that are gone, and writes nothing', async () => {
     const s = seeded();
     s.media.delete('m3');
     expect(await estimateBackup(s, true)).toMatchObject({ media: 2, missing: 1 });
-    expect(await estimateBackup(new FakeStore(), true)).toEqual({ projects: 0, media: 0, clips: 0, missing: 0, bytes: 0 });
+    expect(await estimateBackup(new FakeStore(), true)).toEqual({ projects: 0, media: 0, clips: 0, extras: [], missing: 0, bytes: 0 });
   });
 
   it('stops when cancelled', async () => {
@@ -672,6 +676,216 @@ describe('opening a file that is not a usable backup', () => {
     for (const look of looks) {
       const opened = await openBackup(craft({ ...baseIndex, settings: { 'rf-theme': 'light', [LOOK_KEY]: look } }));
       expect(opened.index.settings).toEqual({ 'rf-theme': 'light' });
+    }
+  });
+});
+
+/** A feature that keeps notes and a file for some of them, the way the Newsroom keeps shows and takes. */
+class NotesFeature implements BackupExtra {
+  readonly label = 'Notes';
+  notes: Map<string, string>;
+  files: Map<string, Blob>;
+  restores = 0;
+  id: string;
+
+  constructor(notes: Record<string, string> = {}, files: Record<string, Blob> = {}, id = 'notes') {
+    this.notes = new Map(Object.entries(notes));
+    this.files = new Map(Object.entries(files));
+    this.id = id;
+  }
+
+  async gather(withFiles: boolean, check: () => void): Promise<ExtraGathered> {
+    check();
+    return {
+      data: Object.fromEntries(this.notes),
+      counts: [{ label: 'Notes', count: this.notes.size }],
+      files: withFiles ? [...this.files].map(([id, blob]) => ({ id, size: blob.size })) : [],
+    };
+  }
+
+  async file(id: string): Promise<Blob | undefined> {
+    return this.files.get(id);
+  }
+
+  async restore(data: unknown, theirs: ExtraFiles, run: { check(): void; step(bytes: number): void }) {
+    this.restores++;
+    let added = 0;
+    let dropped = 0;
+    for (const [id, text] of Object.entries(data as Record<string, unknown>)) {
+      run.check();
+      if (typeof text !== 'string') {
+        dropped++;
+        continue;
+      }
+      if (this.notes.has(id)) continue;
+      this.notes.set(id, text);
+      const file = theirs.open(id);
+      if (file) {
+        this.files.set(id, file);
+        run.step(file.size);
+      }
+      added++;
+    }
+    return { counts: [{ label: 'Notes', count: added }], dropped };
+  }
+}
+
+/** A store that has a notes feature, and by default the projects and files of `seeded` to go with it. */
+function withNotes(feature: BackupExtra, base: FakeStore = seeded()): FakeStore {
+  base.extras = [feature];
+  return base;
+}
+
+describe('a feature that keeps its own data', () => {
+  const two = () => new NotesFeature({ n1: 'first', n2: 'second' }, { n1: blobOf(40, 7, 'video/webm') });
+  const notesOf = (store: FakeStore) => store.extras![0] as NotesFeature;
+
+  it('has its notes, counts and files written beside the projects, and the files read back', async () => {
+    const { blob, summary } = await backUp(withNotes(two()));
+    expect(summary.extras).toEqual([{ label: 'Notes', count: 2 }]);
+    const { index, source } = await openBackup(blob);
+    const section = index.extras?.notes;
+    expect(section?.data).toEqual({ n1: 'first', n2: 'second' });
+    expect(section?.counts).toEqual([{ label: 'Notes', count: 2 }]);
+    expect(Object.keys(section?.files ?? {})).toEqual(['n1']);
+    const ref = section!.files.n1;
+    expect(ref.type).toBe('video/webm');
+    expect(await bytesOf(source.slice(ref.offset, ref.offset + ref.size))).toEqual(new Uint8Array(40).fill(7));
+  });
+
+  it('adds nothing to the backup of a build that has no such feature', async () => {
+    const { blob } = await backUp(seeded());
+    expect(await textOf(blob)).not.toContain('"extras"');
+    expect((await openBackup(blob)).index.extras).toBeUndefined();
+  });
+
+  it('keeps its files out when the backup is without files, and counts them in the estimate otherwise', async () => {
+    const s = withNotes(two());
+    const slim = await openBackup((await backUp(s, false)).blob);
+    expect(slim.index.extras?.notes?.files).toEqual({});
+    expect(slim.index.extras?.notes?.data).toEqual({ n1: 'first', n2: 'second' });
+    expect(await estimateBackup(s, true)).toMatchObject({ extras: [{ label: 'Notes', count: 2 }], bytes: 300 + 120 + 80 + 200 + 30 + 60 + 40 });
+    expect(await estimateBackup(s, false)).toMatchObject({ extras: [{ label: 'Notes', count: 2 }], bytes: 0 });
+  });
+
+  it('stops the backup when it can’t be read, rather than leaving it out', async () => {
+    const feature = two();
+    feature.gather = async () => {
+      throw new Error('the notes are locked');
+    };
+    await expect(writeBackup(withNotes(feature), new BlobSink(), { files: true })).rejects.toThrow('the notes are locked');
+    await expect(estimateBackup(withNotes(feature), true)).rejects.toThrow('the notes are locked');
+  });
+
+  it('skips a file that has gone since it was counted', async () => {
+    const feature = two();
+    feature.file = async () => undefined;
+    const { blob } = await backUp(withNotes(feature));
+    expect((await openBackup(blob)).index.extras?.notes?.files).toEqual({});
+  });
+
+  it('reports progress as its files are copied, never going backwards', async () => {
+    const seen: [number, string][] = [];
+    await writeBackup(withNotes(two()), new BlobSink(), { files: true, onProgress: (p, label) => seen.push([p, label]) });
+    expect(seen.some(([, label]) => label === 'Copying Notes…')).toBe(true);
+    seen.forEach(([p], i) => i > 0 && expect(p).toBeGreaterThanOrEqual(seen[i - 1][0]));
+    expect(seen.at(-1)).toEqual([1, 'Done']);
+  });
+
+  it('is restored into a store that has the feature, in step with the rest', async () => {
+    const { blob } = await backUp(withNotes(two()));
+    const target = withNotes(new NotesFeature(), new FakeStore());
+    const seen: [number, string][] = [];
+    const summary = await restoreBackup(await openBackup(blob), target, { onProgress: (p, label) => seen.push([p, label]) });
+    const feature = notesOf(target);
+    expect(Object.fromEntries(feature.notes)).toEqual({ n1: 'first', n2: 'second' });
+    expect(await bytesOf(feature.files.get('n1')!)).toEqual(new Uint8Array(40).fill(7));
+    expect(summary.extras).toEqual([{ label: 'Notes', count: 2 }]);
+    expect(summary.unsupported).toBe(0);
+    expect(target.projects.size).toBe(2);
+    expect(seen.some(([, label]) => label === 'Restoring Notes…')).toBe(true);
+    seen.forEach(([p], i) => i > 0 && expect(p).toBeGreaterThanOrEqual(seen[i - 1][0]));
+  });
+
+  it('is merged, so restoring again adds nothing and a note that is there is kept', async () => {
+    const { blob } = await backUp(withNotes(two()));
+    const target = withNotes(new NotesFeature({ n1: 'mine' }), new FakeStore());
+    const opened = await openBackup(blob);
+    expect((await restoreBackup(opened, target)).extras).toEqual([{ label: 'Notes', count: 1 }]);
+    expect((await restoreBackup(opened, target)).extras).toEqual([{ label: 'Notes', count: 0 }]);
+    expect(notesOf(target).notes.get('n1')).toBe('mine');
+  });
+
+  it('counts what it dropped with the rest of what couldn’t be read', async () => {
+    const index = { ...baseIndex, extras: { notes: { data: { n1: 'ok', n2: 42 }, counts: [], files: {} } } };
+    const summary = await restoreBackup(await openBackup(craft(index)), withNotes(new NotesFeature(), new FakeStore()));
+    expect(summary).toMatchObject({ extras: [{ label: 'Notes', count: 1 }], dropped: 1 });
+  });
+
+  it('is left in the file, and said so, when this build doesn’t have the feature', async () => {
+    const { blob } = await backUp(withNotes(two()));
+    const target = new FakeStore();
+    const summary = await restoreBackup(await openBackup(blob), target);
+    expect(summary).toMatchObject({ extras: [], unsupported: 1 });
+    expect(target.projects.size).toBe(2);
+  });
+
+  it('is not run for a backup that has none, and a name every object has is not a section', async () => {
+    const feature = new NotesFeature({}, {}, 'constructor');
+    const summary = await restoreBackup(await openBackup((await backUp(seeded())).blob), withNotes(feature, new FakeStore()));
+    expect(feature.restores).toBe(0);
+    expect(summary).toMatchObject({ extras: [], unsupported: 0 });
+  });
+
+  it('stops when cancelled part-way, and a second restore finishes the job', async () => {
+    const { blob } = await backUp(withNotes(two()));
+    const target = withNotes(new NotesFeature(), new FakeStore());
+    const ctl = new AbortController();
+    const opened = await openBackup(blob);
+    await expect(
+      restoreBackup(opened, target, { signal: ctl.signal, onProgress: (_, label) => label === 'Restoring Notes…' && ctl.abort() }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    const feature = notesOf(target);
+    expect([...feature.notes.keys()]).toEqual(['n1']);
+    expect((await restoreBackup(opened, target)).extras).toEqual([{ label: 'Notes', count: 1 }]);
+    expect([...feature.notes.keys()]).toEqual(['n1', 'n2']);
+  });
+});
+
+describe('opening the sections of features in a backup', () => {
+  const file = new Blob(['0123456789']);
+  const raw = (extras: string) => craft(`{"app":"reelforge","format":1,"createdAt":5,"files":true,${extras}}`, [file]);
+
+  it('keeps only sections with a plain name and data, and counts the ones it drops', async () => {
+    const section = '{"data":{},"counts":[],"files":{}}';
+    const opened = await openBackup(
+      raw(`"extras":{"notes":${section},"Not A Name":${section},"__proto__":${section},"toolong${'x'.repeat(40)}":${section},"nodata":{"counts":[]},"junk":5}`),
+    );
+    expect(Object.keys(opened.index.extras ?? {})).toEqual(['notes']);
+    expect(Object.getPrototypeOf(opened.index.extras)).toBe(Object.prototype);
+    expect(opened.dropped).toBe(5);
+  });
+
+  it('keeps only counts that can be shown, and files that are in the data', async () => {
+    const opened = await openBackup(
+      raw(
+        `"extras":{"notes":{"data":null,"counts":[{"label":"Shows","count":3},{"label":"Neg","count":-1},{"label":"Half","count":1.5},{"label":7,"count":1},{"label":"","count":1},null],` +
+          `"files":{"ok":{"offset":12,"size":10,"type":"video/webm"},"long":{"offset":12,"size":11,"type":""},"head":{"offset":0,"size":5,"type":""},"__proto__":{"offset":12,"size":1,"type":""},"":{"offset":12,"size":1,"type":""}}}}`,
+      ),
+    );
+    const section = opened.index.extras?.notes;
+    expect(section?.data).toBeNull();
+    expect(section?.counts).toEqual([{ label: 'Shows', count: 3 }]);
+    expect(Object.keys(section?.files ?? {}).sort()).toEqual(['__proto__', 'ok']);
+    expect(Object.getPrototypeOf(section?.files)).toBe(Object.prototype);
+    expect(opened.dropped).toBe(0);
+  });
+
+  it('has none when extras is not an object', async () => {
+    for (const extras of ['5', '[]', 'null', '"notes"']) {
+      const opened = await openBackup(raw(`"extras":${extras}`));
+      expect(opened.index.extras).toBeUndefined();
+      expect(opened.dropped).toBe(0);
     }
   });
 });
