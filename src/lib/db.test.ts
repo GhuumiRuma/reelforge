@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { newProject } from './defaults';
+import { newProject } from './editor/defaults';
 import type { ClipRecord } from './db';
-import type { LibraryVersion } from './librarySnapshot';
+import type { LibraryVersion } from './library/librarySnapshot';
 
 let close: (() => void) | null = null;
 

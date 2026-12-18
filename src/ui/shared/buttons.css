@@ -1,0 +1,85 @@
+/* ------------------------------------------------------------------ buttons */
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: calc(12px * var(--rs));
+  flex: none;
+  color: var(--text);
+}
+
+.icon-btn:active:not(:disabled) {
+  background: var(--raised);
+}
+
+.icon-btn.on {
+  color: var(--accent);
+}
+
+.primary-btn,
+.secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: calc(12px * var(--rs));
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.primary-btn {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.primary-btn:active:not(:disabled) {
+  background: var(--accent-press);
+}
+
+.secondary-btn {
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+.secondary-btn:active:not(:disabled) {
+  background: var(--raised-2);
+}
+
+.block {
+  width: 100%;
+}
+
+.text-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: calc(10px * var(--rs));
+  font-weight: 600;
+  color: var(--text);
+}
+
+.text-btn.accent {
+  color: var(--accent);
+}
+
+.text-btn.danger {
+  color: var(--danger);
+}
+
+.text-btn:active:not(:disabled) {
+  background: var(--raised);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -1,0 +1,35 @@
+/* ------------------------------------------------------------------ misc sheet content */
+
+.text-edit {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.text-edit textarea {
+  flex: 1;
+  min-height: 48px;
+  max-height: 120px;
+}
+
+.font-tile {
+  min-height: 52px;
+  font-size: 17px;
+  color: var(--text);
+  padding: 6px;
+}
+
+.preset-tile {
+  min-height: 56px;
+  font-size: 16px;
+  color: #fff;
+  background: #2a2a34;
+}
+
+.preset-tile small {
+  color: var(--on-media-dim);
+}
+
+.preset-tile[aria-pressed='true'] small {
+  color: var(--on-media-text);
+}

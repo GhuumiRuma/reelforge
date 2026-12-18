@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
-import type { LiveOverlay } from '../../engine/live/overlay';
-import type { RecordingInfo, TakeResult } from '../../engine/live/session';
-import type { LivePicture } from '../../engine/live/state';
+import type { LiveOverlay } from '../../engine/camera/rendering/overlay';
+import type { RecordingInfo, TakeResult } from '../../engine/camera/session';
+import type { LivePicture } from '../../engine/camera/state';
 
 /** What the parts of a kit can see of the camera while they are on screen. */
 export interface CameraKitState {

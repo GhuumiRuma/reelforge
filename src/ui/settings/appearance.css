@@ -1,0 +1,139 @@
+/* ------------------------------------------------------------------ appearance sheet */
+
+/* Made of the page's own tokens, so it shows every choice as it is made. */
+.look-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--stage);
+  border: 1px solid var(--line);
+}
+
+.lp-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lp-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.lp-title small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dim);
+}
+
+.lp-btn {
+  flex: none;
+  padding: 8px 16px;
+  border-radius: calc(10px * var(--rs));
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.lp-lane {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  height: 30px;
+}
+
+.lp-clip {
+  flex: 1 1 0;
+  border-radius: calc(6px * var(--rs));
+  background: var(--raised);
+}
+
+.lp-clip.on {
+  flex-grow: 1.6;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.lp-head {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: 62%;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--text);
+}
+
+.look-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* Each tile is a small mock-up in its own style's colors, set inline as --m-*, rather than the page's. */
+.look-tile {
+  min-height: 0;
+  padding: 6px 2px 7px;
+  justify-content: flex-start;
+  font-weight: 600;
+}
+
+.look-mock {
+  width: 100%;
+  height: 40px;
+  padding: 6px 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: calc(7px * var(--rs));
+  background: var(--m-stage);
+  box-shadow: inset 0 0 0 1px var(--m-line);
+}
+
+.look-mock i {
+  display: block;
+  border-radius: 2px;
+}
+
+.lm-text {
+  width: 64%;
+  height: 3px;
+  background: var(--m-text);
+}
+
+.lm-dim {
+  width: 40%;
+  height: 3px;
+  background: var(--m-dim);
+}
+
+.lm-row {
+  display: flex;
+  gap: 3px;
+  height: 11px;
+  margin-top: auto;
+}
+
+.lm-card {
+  flex: 1;
+  background: var(--m-raised);
+  box-shadow: inset 0 0 0 1.5px var(--m-accent);
+}
+
+.lm-pill {
+  width: 15px;
+  background: var(--m-fill);
+}
+
+.look-name {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

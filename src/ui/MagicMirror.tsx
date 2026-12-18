@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { prepareMakeup } from '../engine/magicMirror';
+import { prepareMakeup } from '../engine/magicMirror/magicMirror';
 import { markLibraryChanged } from '../lib/db';
-import { errorMessage } from '../lib/errors';
+import { errorMessage } from '../lib/shared/errors';
 import {
   hasMakeup, toFaceLook, readMakeupPresets, saveMakeupPresets,
   type Makeup, type MakeupPreset,
-} from '../lib/magicMirror';
-import { choices, linerColor, lookName, MAX_LOOK_LENGTH, parseFaceLook, readFaceLook, type FaceLook } from '../lib/faceLook';
-import { shareFile } from '../lib/device';
-import { downloadBlob, safeFileName } from '../lib/util';
-import { toast } from '../state/store';
-import { Sheet, Slider, updateItem } from './common';
+} from '../lib/magicMirror/magicMirror';
+import { choices, linerColor, lookName, MAX_LOOK_LENGTH, parseFaceLook, readFaceLook, type FaceLook } from '../lib/magicMirror/faceLook';
+import { shareFile } from '../lib/platform/device';
+import { downloadBlob, safeFileName } from '../lib/shared/util';
+import { toast } from '../state/editor/store';
+import { Sheet, Slider, updateItem } from './shared/common';
 import type { ImageItem, VideoItem } from '../types';
 
 const LABELS: Record<string, string> = {

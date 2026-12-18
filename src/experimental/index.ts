@@ -3,9 +3,9 @@
  * build includes anything from this folder (see README.md here); every other build gets ./off.ts instead.
  */
 import { ExperimentalButton } from './ExperimentalSheet';
-import { LibraryScanButton } from './LibraryScanButton';
-import { resolveLibrarySetup } from './libraryConnect';
-import { newsroomBackup } from './newsroom/backup';
+import { LibraryScanButton } from './library/LibraryScanButton';
+import { resolveLibrarySetup } from './library/libraryConnect';
+import { newsroomBackup } from './newsroom/storage/backup';
 import { NewsroomButton } from './newsroom/NewsroomButton';
 import { NewsroomScreen } from './newsroom/NewsroomScreen';
 import { privateFeatures } from '@experimental-private';

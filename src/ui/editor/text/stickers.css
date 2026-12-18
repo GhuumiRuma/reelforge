@@ -1,0 +1,22 @@
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+  gap: 2px;
+}
+
+.emoji-grid button {
+  height: 48px;
+  font-size: 28px;
+  border-radius: calc(10px * var(--rs));
+  line-height: 1;
+}
+
+.emoji-grid button:active {
+  background: var(--raised);
+}
+
+.emoji-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

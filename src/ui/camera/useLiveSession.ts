@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { installBuiltins } from '../../engine/live/builtins';
-import type { CameraOption, CameraOptionKey } from '../../engine/live/cameraOptions';
-import { classifyLiveError } from '../../engine/live/errors';
-import type { LiveProblem } from '../../engine/live/errors';
-import type { LiveOverlay } from '../../engine/live/overlay';
-import type { LiveQuad } from '../../engine/live/scene';
-import { LiveSession } from '../../engine/live/session';
-import type { CutoutStatus, Facing, RecordingInfo, TakeResult } from '../../engine/live/session';
-import type { LiveState } from '../../engine/live/state';
-import { toast } from '../../state/store';
+import { installBuiltins } from '../../engine/camera/effects/builtins';
+import type { CameraOption, CameraOptionKey } from '../../engine/camera/cameraOptions';
+import { classifyLiveError } from '../../engine/camera/errors';
+import type { LiveProblem } from '../../engine/camera/errors';
+import type { LiveOverlay } from '../../engine/camera/rendering/overlay';
+import type { LiveQuad } from '../../engine/camera/rendering/scene';
+import { LiveSession } from '../../engine/camera/session';
+import type { CutoutStatus, Facing, RecordingInfo, TakeResult } from '../../engine/camera/session';
+import type { LiveState } from '../../engine/camera/state';
+import { toast } from '../../state/editor/store';
 
 /** Where the stickers and text sit, held outside React state so a drag redraws only the selection box. */
 export interface QuadStore {

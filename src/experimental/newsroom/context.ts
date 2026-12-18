@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { LivePicture } from '../../engine/live/state';
+import type { LivePicture } from '../../engine/camera/state';
 
 /** What the camera's parts can ask of the screen around them, which owns the sheets. */
 export interface NewsroomActions {

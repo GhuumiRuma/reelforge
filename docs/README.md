@@ -20,7 +20,7 @@ contracts. Tests remain the executable specification for edge cases and compatib
   action sheet or timeline handler -> normalized `Project` -> autosave, preview and
   eventual export.
 - **Follow a frame:** playhead timeline time -> selected scene items -> media/video
-  decode -> `engine/scene` composition -> WebGL effects -> preview canvas.
+  decode -> `engine/rendering/scene` composition -> WebGL effects -> preview canvas.
 - **Follow a binary file:** import picker/link/native download -> media metadata and
   blob storage -> `MediaAsset` reference on `IndexedDB` -> a project item that stores
   only the asset ID.

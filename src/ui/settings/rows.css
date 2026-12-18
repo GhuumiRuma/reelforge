@@ -1,0 +1,33 @@
+.settings-row {
+  width: 100%;
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--panel);
+  text-align: left;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--line);
+}
+
+.settings-row:focus-visible {
+  outline-offset: -3px;
+}
+
+.settings-row:active {
+  background: var(--raised);
+}
+
+.settings-row > svg {
+  flex: none;
+  color: var(--dim);
+}
+
+@media (hover: hover) {
+  .settings-row:hover {
+    background: var(--raised);
+  }
+}

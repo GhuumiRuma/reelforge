@@ -8,7 +8,7 @@
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../types';
-import { allItems } from './layout';
+import { allItems } from './editor/layout';
 import {
   LIBRARY_CHANGED_EVENT,
   compareLibraryVersions,
@@ -18,8 +18,8 @@ import {
   type LibraryKind,
   type LibraryVersion,
   type LocalLibraryRecord,
-} from './librarySnapshot';
-import { isNativeApp } from './util';
+} from './library/librarySnapshot';
+import { isNativeApp } from './shared/util';
 
 /** Cached timeline thumbnail strip, keyed by the source media ID. */
 export interface ThumbRecord {

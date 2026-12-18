@@ -1,0 +1,12 @@
+/* ------------------------------------------------------------------ focus (fullscreen preview) */
+
+.editor.focus .topbar,
+.editor.focus .timeline,
+.editor.focus .toolbar {
+  display: none;
+}
+
+.editor.focus .transport {
+  padding-bottom: var(--sab);
+  height: calc(var(--tr-h) + var(--sab));
+}

@@ -5,7 +5,7 @@
  * unless it is linked to a script from the library. Takes live apart from the show (see db.ts), so saving a recording
  * never races the autosave of the running order, and a take stays put when its story is renamed or moved.
  */
-import { clamp, uid } from '../../lib/util';
+import { clamp, uid } from '../../lib/shared/util';
 
 /** The most a show, a script or a name can hold, so one bad import can't fill the phone. */
 export const LIMITS = {

@@ -49,12 +49,12 @@ import '@fontsource/roboto-mono/700-italic.css';
 import './styles.css';
 import { App } from './App';
 import { useApp } from './state/app';
-import { restoreBrowseConnection } from './lib/cloudAccess';
-import { trackKeyboard } from './lib/device';
-import { startNativeLibraryMirror } from './lib/libraryMirror';
-import { isNativeApp } from './lib/util';
-import { initTheme } from './state/theme';
-import { toast } from './state/store';
+import { restoreBrowseConnection } from './lib/cloud/authentication/cloudAccess';
+import { trackKeyboard } from './lib/platform/device';
+import { startNativeLibraryMirror } from './lib/library/libraryMirror';
+import { isNativeApp } from './lib/shared/util';
+import { initTheme } from './state/appearance/theme';
+import { toast } from './state/editor/store';
 
 initTheme();
 trackKeyboard();

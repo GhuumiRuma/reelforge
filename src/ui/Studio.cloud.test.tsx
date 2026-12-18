@@ -1,8 +1,8 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { pickFiles } from '../lib/device';
+import { pickFiles } from '../lib/platform/device';
 import { probe } from '../lib/media';
-import { takeStudioSource } from '../lib/route';
+import { takeStudioSource } from '../lib/navigation/route';
 import { Studio } from './Studio';
 
 const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[], native: false }));
@@ -29,18 +29,18 @@ vi.mock('react', async (original) => ({
   },
 }));
 vi.mock('../lib/media', async (original) => ({ ...await original<typeof import('../lib/media')>(), probe: vi.fn() }));
-vi.mock('../lib/native', async (original) => ({ ...await original<typeof import('../lib/native')>(), isNative: () => harness.native }));
-vi.mock('../lib/device', async (original) => ({ ...await original<typeof import('../lib/device')>(), pickFiles: vi.fn(async () => []) }));
+vi.mock('../lib/platform/native', async (original) => ({ ...await original<typeof import('../lib/platform/native')>(), isNative: () => harness.native }));
+vi.mock('../lib/platform/device', async (original) => ({ ...await original<typeof import('../lib/platform/device')>(), pickFiles: vi.fn(async () => []) }));
 vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
-vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: vi.fn() }));
-vi.mock('../lib/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
-vi.mock('../lib/hostNetwork', () => ({ hasHostNetwork: () => false }));
+vi.mock('../lib/navigation/route', () => ({ goHome: vi.fn(), takeStudioSource: vi.fn() }));
+vi.mock('../lib/platform/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
+vi.mock('../lib/platform/hostNetwork', () => ({ hasHostNetwork: () => false }));
 vi.mock('../lib/youtube', async (original) => ({
   ...await original<typeof import('../lib/youtube')>(),
   canUseYouTubeApi: () => false,
 }));
-vi.mock('../state/store', () => ({ toast: vi.fn() }));
-vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null, Segmented: () => null }));
+vi.mock('../state/editor/store', () => ({ toast: vi.fn() }));
+vi.mock('./shared/common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null, Segmented: () => null }));
 
 interface Props {
   children?: ReactNode;

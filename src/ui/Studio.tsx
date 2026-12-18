@@ -26,8 +26,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { BackgroundRemoval, ClipFolder, LibraryAssetKind } from '../types';
-import { isAbortError } from '../lib/abort';
-import { DEFAULT_BACKGROUND_REMOVAL, hasBackgroundRemoval } from '../lib/background';
+import { isAbortError } from '../lib/shared/abort';
+import { DEFAULT_BACKGROUND_REMOVAL, hasBackgroundRemoval } from '../lib/effects/background';
 import {
   canBackgroundDownload,
   cancelBackgroundDownload,
@@ -37,8 +37,8 @@ import {
   startBackgroundDownload,
   type BackgroundDownloadJob,
   type BackgroundDownloadPlan,
-} from '../lib/backgroundDownload';
-import { encodeClip, muxStreams, posterFrame } from '../engine/clip';
+} from '../lib/platform/backgroundDownload';
+import { encodeClip, muxStreams, posterFrame } from '../engine/export/clip';
 import { captureGif, captureImage, imagePoster } from '../engine/capture';
 import {
   aspectRatio,
@@ -61,23 +61,23 @@ import {
   youtubeSectionRange,
   type CropAspect,
   type CropRect,
-} from '../lib/clip';
+} from '../lib/editor/clip';
 import { listClips, listFolders, putClip, requestPersistence } from '../lib/db';
-import { acquireWakeLock, pickFiles } from '../lib/device';
-import { haptic } from '../lib/haptics';
-import { hasHostNetwork } from '../lib/hostNetwork';
+import { acquireWakeLock, pickFiles } from '../lib/platform/device';
+import { haptic } from '../lib/platform/haptics';
+import { hasHostNetwork } from '../lib/platform/hostNetwork';
 import { probe } from '../lib/media';
-import { anyFetch, browseNativeAssets, isNative } from '../lib/native';
-import { goHome, takeStudioSource } from '../lib/route';
-import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/util';
+import { anyFetch, browseNativeAssets, isNative } from '../lib/platform/native';
+import { goHome, takeStudioSource } from '../lib/navigation/route';
+import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/shared/util';
 import { experimental, type SocialLink, type YouTubeDownloadedSection } from '@experimental';
 import { canUseYouTubeApi, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
-import { toast } from '../state/store';
-import { prettyName } from './actions';
-import { BackgroundRemovalControls } from './BackgroundRemovalControls';
-import { CameraSnippet } from './CameraSnippet';
-import { loadPrefs, Progress, savePrefs, Segmented } from './common';
-import { createLibraryFolder } from './folders';
+import { toast } from '../state/editor/store';
+import { prettyName } from './editor/actions';
+import { BackgroundRemovalControls } from './shared/BackgroundRemovalControls';
+import { CameraSnippet } from './camera/CameraSnippet';
+import { loadPrefs, Progress, savePrefs, Segmented } from './shared/common';
+import { createLibraryFolder } from './library/folders';
 
 const PREFS_KEY = 'rf-studio';
 const QUALITIES = [360, 720, 1080] as const;

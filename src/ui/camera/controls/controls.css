@@ -1,0 +1,293 @@
+.cam-tabs {
+  display: flex;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 4px;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, 0.66);
+  pointer-events: auto;
+}
+
+.cam-tab {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: min-content;
+  min-height: 52px;
+  padding: 4px 2px;
+  border-radius: calc(12px * var(--rs));
+  color: var(--on-media-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  transition: background-color 0.15s;
+}
+
+.cam-tab svg {
+  flex: none;
+}
+
+.makeup-controls {
+  display: grid;
+  gap: 12px;
+}
+
+.makeup-feature {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.makeup-feature input[type='color'] {
+  inline-size: 40px;
+  block-size: 36px;
+}
+
+.makeup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cam-tab:active:not([aria-expanded='true']) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.cam-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 4px;
+}
+
+.cam-controls > * {
+  pointer-events: auto;
+}
+
+.cam-side {
+  display: grid;
+  place-items: center;
+  justify-self: start;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.66);
+  color: var(--on-media-text);
+}
+
+.cam-side:active:not(:disabled) {
+  background: rgba(0, 0, 0, 0.85);
+}
+
+.cam-record {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 80px;
+  height: 80px;
+  border: 4px solid var(--on-media-text);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s var(--ease-out);
+}
+
+.cam-record:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cam-record span {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  transition:
+    width 0.18s var(--ease-out),
+    height 0.18s var(--ease-out),
+    border-radius 0.18s var(--ease-out);
+}
+
+.cam-record[data-state='recording'] span,
+.cam-record[data-state='counting'] span {
+  width: 30px;
+  height: 30px;
+  border-radius: calc(8px * var(--rs));
+}
+
+.cam-next {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 6px;
+  min-height: 52px;
+  padding: 0 14px;
+  border-radius: calc(26px * var(--rs));
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-size: 15px;
+  font-weight: 600;
+  transition: background-color 0.15s;
+}
+
+.cam-next:active:not(:disabled) {
+  background: var(--accent-press);
+}
+
+.cam-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: calc(11px * var(--rs));
+  background: #fff;
+  color: var(--accent-press);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Over the picture while the camera opens, and in place of it when it can't. */
+.cam-opening,
+.cam-problem {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.cam-opening {
+  color: var(--on-media-text);
+  font-weight: 600;
+}
+
+.cam-opening .progress,
+.cam-busy .progress {
+  width: min(220px, 60%);
+}
+
+.cam-problem {
+  background: var(--stage);
+  color: var(--dim);
+}
+
+.cam-problem h1 {
+  margin-top: 4px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cam-problem p {
+  max-width: 320px;
+  font-size: 15px;
+}
+
+.cam-problem-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 12px;
+}
+
+/* Starting the project: the screen stays up, but nothing under the message can be touched. */
+.cam-busy {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--on-media-text);
+  font-weight: 600;
+}
+
+/* touches on the picture itself: drag, pinch and twist a sticker or caption, or pick the key color */
+.cam-surface {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+
+.cam-surface[data-picking] {
+  cursor: crosshair;
+}
+
+.cam-select {
+  position: absolute;
+  border: 1.5px solid var(--accent-bright);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.cam-tools {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.cam-tools[data-edge='above'] {
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+.cam-tools[data-edge='below'] {
+  transform: translate(-50%, 8px);
+}
+
+.cam-tool {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--on-media-text);
+  pointer-events: auto;
+}
+
+.cam-tool:active {
+  background: rgba(0, 0, 0, 0.92);
+}
+
+@media (hover: hover) {
+  .cam-close:hover,
+  .cam-side:hover:not(:disabled),
+  .cam-tool:hover {
+    background: rgba(0, 0, 0, 0.85);
+  }
+
+  .cam-rail-btn:hover:not(:disabled):not([data-on]):not([aria-pressed='true']),
+  .cam-tab:hover:not([aria-expanded='true']) {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .cam-next:hover:not(:disabled) {
+    background: var(--accent-press);
+  }
+}
+
+@media (max-height: 700px) {
+  .cam-rail {
+    gap: 6px;
+  }
+
+  .cam-rail-btn {
+    min-height: 48px;
+  }
+}
