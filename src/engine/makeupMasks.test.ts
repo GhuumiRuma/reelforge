@@ -187,6 +187,36 @@ it('lays contour on the edge of the face and fades it inward, rather than floati
   expect(at('contour', 235, 365)).toBeLessThan(0.1);
 });
 
+// The spot `share` of the way out from the middle of the outlined face toward its edge, `degrees` round from the right.
+const onOutline = (degrees: number, share: number) => {
+  const angle = degrees * Math.PI / 180;
+  return [300 + 200 * share * Math.cos(angle), 330 + 270 * share * Math.sin(angle)] as const;
+};
+
+it('runs the contour all along the jaw to the chin, hugging its edge', () => {
+  const { at } = draw(['contour'], outlined());
+  // At the corner of the jaw, partway to the chin and beside the point of the chin.
+  for (const degrees of [135, 115, 100]) {
+    const edge = at('contour', ...onOutline(degrees, 0.98));
+    expect(edge).toBeGreaterThan(0.2);
+    expect(at('contour', ...onOutline(degrees, 0.9))).toBeLessThan(edge / 2);
+    expect(at('contour', ...onOutline(degrees, 1.06))).toBeLessThan(0.02);
+  }
+});
+
+it('follows the edge of the jaw down onto its underside when the head is tipped back', () => {
+  const tipped = outlined();
+  // The chin 540 px nearer the camera than the top of the forehead: the head tipped back 45 degrees.
+  tipped[REGIONS.chin * 3 + 2] = -540;
+  const flat = draw(['contour'], outlined());
+  const back = draw(['contour'], tipped);
+  const [x, y] = onOutline(135, 1);
+  // Facing the camera the shade stops at the jaw; tipped back it reaches the underside of the jaw that comes into view.
+  expect(flat.at('contour', x, y + 30)).toBeLessThan(0.02);
+  expect(back.at('contour', x, y + 30)).toBeGreaterThan(0.4);
+  expect(back.at('contour', x, y - 20)).toBeLessThan(back.at('contour', x, y + 30) / 2);
+});
+
 it('keeps a closed eye shut and draws no waterline or long lower lashes on it', () => {
   const open = draw(['waterline', 'lowerLashes']);
   const shut = draw(['waterline', 'lowerLashes'], face(0));

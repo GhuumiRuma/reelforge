@@ -51,9 +51,10 @@ export const REGIONS = {
   mouthRight: 61, mouthLeft: 291, upperLipTop: 0, lowerLipBottom: 17, upperLipMiddle: 13, lowerLipMiddle: 14,
   oval: [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149,
     150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109],
-  // Each side of the face's outline from the top of the temple down to beside the chin, and where its cheek hollows.
-  sideRight: [54, 21, 162, 127, 234, 93, 132, 58, 172, 136, 150, 149],
-  sideLeft: [284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378],
+  // Each side of the face's outline from the corner of the forehead, down the temple, cheek and jaw to the point of the
+  // chin, and where its cheek hollows.
+  sideRight: [67, 103, 54, 21, 162, 127, 234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152],
+  sideLeft: [297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152],
   hollowRight: 93, hollowLeft: 323,
   lipsOuter: [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146],
   lipsInner: [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95],
@@ -94,6 +95,7 @@ const distance = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y);
 const lerp = (a: Vec, b: Vec, t: number) => v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const UP = v(0, -1);
+const DOWN = v(0, 1);
 const UNIT_X = v(1, 0);
 
 export function smoothStep(edge0: number, edge1: number, x: number) {
@@ -285,6 +287,15 @@ export function faceYaw(points: ArrayLike<number>, roll = faceRoll(points)) {
   const offset = (points[nose] - (points[left] + points[right]) / 2) * cos
     + (points[nose + 1] - (points[left + 1] + points[right + 1]) / 2) * sin;
   return Math.max(byDepth, Math.abs(Math.atan(offset / (0.7 * across))));
+}
+
+/** How far the head is tipped back, in radians, from how much nearer the chin is than the top of the forehead. */
+function facePitch(points: ArrayLike<number>, roll = faceRoll(points)) {
+  const top = REGIONS.forehead * 3;
+  const chin = REGIONS.chin * 3;
+  const down = -(points[chin] - points[top]) * Math.sin(roll) + (points[chin + 1] - points[top + 1]) * Math.cos(roll);
+  if (down < 1) return Math.PI / 2;
+  return Math.atan2((points[top + 2] || 0) - (points[chin + 2] || 0), down);
 }
 
 /** How much of a face's makeup is drawn as it turns toward profile, from all of it to none. */
@@ -508,6 +519,11 @@ export class MaskRaster {
 const LID_BANDS: [number, number][] = [[1, 0.4], [0.85, 0.6], [0.7, 0.8], [0.55, 1]];
 const FAR_CHEEK_START = 15 * Math.PI / 180;
 const FAR_CHEEK_END = 35 * Math.PI / 180;
+// With the head tipped back the underside of the jaw comes into view below the mesh's jawline, as much as a tenth of
+// the face's width once it is well back.
+const JAW_DROP = 0.1;
+const JAW_DROP_START = 10 * Math.PI / 180;
+const JAW_DROP_END = 50 * Math.PI / 180;
 
 /**
  * Draws the parts of one face as soft masks in its own cell. One instance works on one face at a time.
@@ -521,6 +537,7 @@ export class FaceMasks {
   private cell!: FaceCell;
   private farSide = 0;
   private farKeep = 1;
+  private jawDrop = 0;
   private keep = 1;
   built = new Set<Plane>();
 
@@ -545,6 +562,7 @@ export class FaceMasks {
     for (let i = 0; i < 468 * 3; i++) if (!Number.isFinite(points[i])) return false;
     this.cell = cell;
     this.seeFarCheek(points, cell.roll);
+    this.jawDrop = JAW_DROP * smoothStep(JAW_DROP_START, JAW_DROP_END, facePitch(points, cell.roll));
     const count = Math.floor(points.length / 3);
     this.aligned = Array.from({ length: count }, (_, i) => align(cell, points[i * 3], points[i * 3 + 1]));
     const build = new Set(needs);
@@ -660,22 +678,45 @@ export class FaceMasks {
   }
 
   // Like cutToSkin, but out to the face's real outline rather than just inside it, for shading that has to reach it.
+  // The mesh's outline runs a little inside the edge you can see, most along the jaw, so it is pushed out to meet it.
   private cutToFace(plane: Float32Array) {
     const outline = this.outline ??= new Float32Array(this.size * this.size);
     outline.fill(0);
-    this.drawFace(outline, 1.01, 0.005);
+    const ears = this.earLine;
+    const fw = this.faceWidth;
+    // Where the edge is only a guess, from the head tipping back, it is softer so a miss never shows as a line.
+    const blur = 0.005 + 0.08 * this.jawDrop;
+    this.drawFace(outline, 1, blur, (point) => add(this.silhouette(point),
+      mul(direction(this.faceMiddle, point), (0.006 + 0.01 * smoothStep(0, 0.4 * fw, point.y - ears)) * fw)));
     for (let i = 0; i < plane.length; i++) plane[i] = Math.min(plane[i] * outline[i], 1);
+  }
+
+  private get earLine() {
+    return (this.at(REGIONS.rightEdge).y + this.at(REGIONS.leftEdge).y) / 2;
+  }
+
+  private get faceMiddle() {
+    return middle(this.gather(REGIONS.oval));
+  }
+
+  // Where a point on the mesh's outline shows as the edge of the face: the same place, except that with the head tipped
+  // back the jaw's edge is lower, on the underside of the jaw the mesh leaves out.
+  private silhouette(point: Vec) {
+    if (this.jawDrop <= 0) return point;
+    const fw = this.faceWidth;
+    return add(point, mul(DOWN, this.jawDrop * fw * smoothStep(0.08 * fw, 0.25 * fw, point.y - this.earLine)));
   }
 
   private drawSkin() {
     this.drawFace(this.plane('skin'), 0.97, 0.012);
   }
 
-  // The face inside its outline, drawn `reach` of the way out from its middle, without the eyes, brows or lips.
-  private drawFace(plane: Float32Array, reach: number, blur: number) {
+  // The face inside its outline, drawn `reach` of the way out from its middle (or moved to wherever `place` puts each
+  // point), without the eyes, brows or lips.
+  private drawFace(plane: Float32Array, reach: number, blur: number, place?: (point: Vec) => Vec) {
     const face = this.gather(REGIONS.oval);
     const centre = middle(face);
-    this.fill(plane, face.map((point) => lerp(centre, point, reach)));
+    this.fill(plane, face.map((point) => place ? place(point) : lerp(centre, point, reach)));
     // Not the eyes, brows or lips, with a little room round each.
     for (const eye of EYES) {
       this.fill(plane, stretch(this.opening(eye), direction(this.at(eye.inner), this.at(eye.outer)), 1.2, 1.7), 'cut');
@@ -1090,12 +1131,14 @@ export class FaceMasks {
       }
       if (contour) {
         // Shade that straddles the very edge of the face, so once it is cut to the outline it is deepest right at the
-        // edge and fades inward: down the temple, lighter over the outer cheekbone, deepest where the cheek hollows,
-        // then along the jaw, easing off before the chin. Widths and strengths follow the side's landmarks in order.
-        const edge = subdivide(this.gather(side.edge), 2);
+        // edge and fades inward. It frames the whole side: from the corner of the forehead down the temple, lighter
+        // over the outer cheekbone, deepest where the cheek hollows, then all along the jaw, thinning and easing off
+        // to meet the other side under the chin. Widths and strengths follow the side's landmarks in order.
+        const edge = subdivide(this.gather(side.edge).map((point) => this.silhouette(point)), 2);
         const n = edge.length;
-        const halves = [0.02, 0.04, 0.045, 0.035, 0.03, 0.042, 0.045, 0.04, 0.035, 0.03, 0.02, 0.008];
-        const strengths = [0.2, 0.65, 0.75, 0.6, 0.55, 0.85, 0.9, 0.85, 0.75, 0.55, 0.3, 0];
+        const halves = [0.012, 0.022, 0.032, 0.04, 0.045, 0.035, 0.03, 0.042, 0.045, 0.044, 0.042, 0.04, 0.037, 0.034,
+          0.03, 0.026, 0.022];
+        const strengths = [0, 0.35, 0.55, 0.7, 0.75, 0.6, 0.55, 0.85, 0.9, 0.9, 0.88, 0.82, 0.75, 0.66, 0.56, 0.46, 0.38];
         const half = edge.map((_, i) => alongValues(halves, i / (n - 1)) * fw);
         for (let j = 0; j + 2 < n; j++) {
           const strength = alongValues(strengths, (j + 1) / (n - 1));
