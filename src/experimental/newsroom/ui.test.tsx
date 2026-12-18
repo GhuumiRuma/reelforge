@@ -383,6 +383,28 @@ describe('the story sheet', () => {
       expect([switched(html, 'Network bug'), switched(html, 'Lower third'), switched(html, 'Ticker')]).toEqual(['true', 'true', 'false']);
     });
 
+    it('says when the ticker is on with nothing to crawl, and says nothing once it has headlines or is off', () => {
+      const said = 'Nothing for the ticker to crawl yet.';
+      /** A show where no story has a headline and the chosen one has the ticker on. */
+      const bare = (over: Partial<NewsroomState> = {}) => {
+        let show = open(over);
+        for (const s of show.stories) show = updateStory(show, s.id, { headline: '', showTicker: s.id === show.stories[1].id });
+        fake.state = { ...fake.state, shows: [show] };
+        return show;
+      };
+
+      const show = bare();
+      expect(sheet(false)).toContain(said);
+      // a headline on any story, or headlines typed for the ticker, are something to crawl
+      fake.state = { ...fake.state, shows: [updateStory(show, show.stories[3].id, { headline: 'Budget vote' })] };
+      expect(sheet(false)).not.toContain(said);
+      bare({ graphics: { ...DEFAULT_GRAPHICS, lines: 'Budget vote' } });
+      expect(sheet(false)).not.toContain(said);
+      // with the ticker off there is nothing to say
+      fake.state = { ...fake.state, shows: [updateStory(show, show.stories[1].id, { showTicker: false })] };
+      expect(sheet(false)).not.toContain(said);
+    });
+
     it('is filmed as the camera is set, until a saved look is chosen, and says how to make one', () => {
       const html = sheet(false);
       expect(html).toContain('aria-pressed="true">Unchanged</button>');

@@ -77,6 +77,9 @@ keyboard tracking, registers the PWA update bridge only for browser builds and m
 - `Camera`: full-screen in-app recording that starts a project; and
 - `Cloud`: the file explorer for the connected Azure container.
 
+A sixth view, the `Newsroom`, belongs to Reelly? Experimental alone (see
+"Newsroom" below): in every other build its route shows `Home`.
+
 `Camera` and `Cloud` can end by starting a project. When they do they replace their
 own history entry instead of pushing a new one, so leaving the editor goes Home
 rather than back to a recording or a list that has been used up. A sheet's history
@@ -116,7 +119,10 @@ editor flushes any pending save before clearing the active project.
 IndexedDB owns durable blobs and metadata. Projects, assets and saved clips are
 therefore local browser data, including in the Capacitor origin
 `https://localhost`. A backup converts that state to one portable `.rfbackup`
-document; restore merges it instead of replacing unrelated current data.
+document; restore merges it instead of replacing unrelated current data. A
+feature that keeps data of its own, as the Newsroom does in Reelly? Experimental,
+adds a section to the same document through a `BackupExtra`, so the backup code
+has nothing in it that is specific to a feature.
 
 ## Coordinate and timing model
 
@@ -274,6 +280,72 @@ speed (kept beside the file and applied by the project, never recorded into the
 picture). The editor imports them like any other footage, so takes need no storage of
 their own and nothing downstream knows a camera was involved.
 
+## Newsroom (Reelly? Experimental)
+
+The Newsroom (`src/experimental/newsroom/`) is a presenter's desk built on the camera
+rather than beside it. A presenter plans a show as a rundown of stories, each with a
+type (Open, Top story, Weather, Close and so on) and a script, films it story by
+story, and opens the result in the editor. It is reached only through the
+`@experimental` alias, so the public build holds the route and a few empty slots
+but none of its screens or text.
+
+```mermaid
+flowchart LR
+    Desk["Desk: shows, rundown, scripts"]
+    Kit["CameraKit: teleprompter, segment strip, graphics"]
+    Live["LiveSession (the camera's own)"]
+    Own[("reelforge-newsroom IndexedDB")]
+    Assemble["assemble: current takes in rundown order"]
+    Editor["New project in the editor"]
+    Backup["BackupExtra"]
+
+    Desk -->|"Record"| Kit
+    Kit -->|"overlays and look"| Live
+    Live -->|"baked take"| Kit
+    Kit -->|"take filed under its story"| Own
+    Desk <--> Own
+    Own --> Assemble
+    Assemble -->|"startProject"| Editor
+    Own <--> Backup
+```
+
+The rest of the app knows the Newsroom only through three generic seams, each of
+which does nothing when it is not used:
+
+- **The camera kit.** `Camera` accepts an optional `CameraKit`
+  (`src/ui/camera/kit.ts`): a component for the top of the screen, one for the strip
+  above the record button, graphics to draw over the picture, a look to film in, and
+  what starting a take, finishing one and leaving do. Without a kit the camera is
+  the one every build ships. With one, the camera hands each take to the kit instead
+  of gathering them into a project, hides the take bar, the speed control and
+  "Delete the last take", and makes its Next button the kit's Done. Leaving waits
+  for a running take to stop and reach the kit first, so none is lost.
+- **Graphics over the picture.** `LiveSession.setOverlays` draws a list of
+  `LiveOverlay`s (a box and a painter, `src/engine/live/overlay.ts`) onto the same
+  canvas that is recorded, so the Newsroom's bug, lower third and ticker are baked
+  into each take like any other effect. The engine knows nothing about news. A look
+  is a `LivePicture`: the part of the camera's state that is how the picture looks,
+  which the Newsroom saves by name and the camera takes on again.
+- **Data of its own.** Shows, scripts, takes and their videos live in the Newsroom's
+  own IndexedDB database, `reelforge-newsroom`, so the editor's schema and migrations
+  never change. A backup carries them as a `BackupExtra` and a restore only adds what
+  is missing.
+
+The teleprompter is deliberately not part of the picture. It is a DOM overlay at the
+top of the camera, under the lens, drawn by the kit and never given to the
+compositor, so it is on the presenter's screen and absent from the recording. Its
+scroll is pure arithmetic (`prompter.ts`): a speed in words a minute becomes pixels a
+second from the script's height and word count. It rewinds when a take starts and
+can play by itself, and with reduced motion it pages by hand instead of scrolling.
+
+A take is bound to a story when it begins, not when it ends, so changing the open
+story cannot misfile a take that is running. A take that can't be saved stays in
+memory with a way to try again or let it go. Recording a story again keeps the
+earlier takes, and Review chooses the current one. "Open show in editor" assembles
+each story's current take, in rundown order, into the files and playback speeds that
+`startProject` already imports, so the editor cannot tell a news show from any other
+footage.
+
 ## Cloud file explorer
 
 The Azure container that backs optional uploads can also be browsed. The explorer
@@ -346,10 +418,10 @@ Media remains local. Network access is limited to app/model resources and explic
 link/social search/download flows chosen by the user. Captions and automatic subject
 cutouts download model files but process the creator's frames locally. On the camera
 screen the camera and microphone are in use only while it is open, and frames, sound
-and takes stay on the device. Listing and downloading from the connected container
-happen only while the creator is using the file explorer, which never writes to it.
-The backup format is not encrypted, so privacy moves to the physical security of any
-shared backup file.
+and takes stay on the device, as do the Newsroom's scripts and takes. Listing and
+downloading from the connected container happen only while the creator is using the
+file explorer, which never writes to it. The backup format is not encrypted, so
+privacy moves to the physical security of any shared backup file.
 
 Fallible boundaries are:
 
@@ -358,7 +430,8 @@ Fallible boundaries are:
 - camera and microphone permission, `captureStream`/`MediaRecorder` support and
   GL context loss;
 - native permissions and filesystem/share operations;
-- quota exhaustion in IndexedDB or backup creation;
+- quota exhaustion in IndexedDB or backup creation, including a Newsroom take that
+  cannot be saved, which stays in memory until it is retried or let go;
 - remote site/container changes, including a SAS without List permission and files
   that have left the container;
 - Azure refusals, which carry a reason (`x-ms-error-code` or the XML `<Code>`) that
@@ -387,4 +460,10 @@ To add a camera look, backdrop, sticker or frame, call `registerEffect` from
 at the size it is given); the trays and the compositor pick it up with no other change.
 Shipped effects belong in `src/engine/live/builtins.ts`, which registers them through
 the same call.
+
+A feature that is not ready for everyone goes in `src/experimental/` and is reached
+only through the `@experimental` alias, which is empty in the public build. The core
+gets a narrow, generic seam for what the feature needs (the camera kit, an overlay
+list, a `BackupExtra`) and never the feature's own code, text or data, so the
+feature can be tried, changed or removed without touching the editor.
 

@@ -1,7 +1,8 @@
 import { useId } from 'react';
 import { Toggle } from '../../ui/common';
+import { graphicsFor } from './graphics';
 import { LIMITS, type Story } from './model';
-import { useNewsroom } from './store';
+import { activeShow, useNewsroom } from './store';
 import './newsroom.css';
 
 /** What a story puts over the picture: the words of its lower third, which graphics show, and the look it is filmed in. */
@@ -11,6 +12,8 @@ export function StoryGraphics({ story }: { story: Story }) {
   const updateStory = useNewsroom((s) => s.updateStory);
   // a look that was deleted is the same as none
   const lookId = looks.some((l) => l.id === story.lookId) ? story.lookId : null;
+  // a ticker that is on but has nothing to crawl draws nothing, which would look like a fault
+  const tickerBare = useNewsroom((s) => story.showTicker && graphicsFor(story, s.graphics, activeShow(s)).ticker === null);
 
   const field = (key: 'headline' | 'presenter' | 'role' | 'location', label: string, placeholder: string) => (
     <div className="field">
@@ -43,6 +46,11 @@ export function StoryGraphics({ story }: { story: Story }) {
         <Toggle checked={story.showBug} onChange={(showBug) => updateStory(story.id, { showBug })} label="Network bug" hint="The network’s name over the picture." />
         <Toggle checked={story.showLowerThird} onChange={(showLowerThird) => updateStory(story.id, { showLowerThird })} label="Lower third" hint="Who is speaking, and the headline." />
         <Toggle checked={story.showTicker} onChange={(showTicker) => updateStory(story.id, { showTicker })} label="Ticker" hint="Headlines crawling across the picture." />
+        {tickerBare && (
+          <p className="note" role="status">
+            Nothing for the ticker to crawl yet. Give a story a headline, or type some under Ticker headlines in Graphics.
+          </p>
+        )}
       </div>
 
       <div className="field" role="group" aria-labelledby={`${ids}-look`}>
