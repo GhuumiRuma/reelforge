@@ -70,16 +70,33 @@ it('fills eyeliner as a tapered stroke with a wing flicking up past the outer co
 
 it('draws upper lashes as separate curved strands above the lid', () => {
   const { at } = draw(['lashes']);
-  let strands = 0;
-  let inside = false;
-  for (let x = 165; x <= 265; x += 0.5) {
-    const value = at('lashes', x, 228);
-    if (!inside && value > 0.5) strands++;
-    if (value > 0.5) inside = true;
-    else if (value < 0.2) inside = false;
-  }
-  expect(strands).toBeGreaterThanOrEqual(6);
+  // Count the fine hairs crossing a row a little above the lid, trying a few rows since they don't all end at one height.
+  const across = (y: number) => {
+    let strands = 0;
+    let inside = false;
+    for (let x = 165; x <= 265; x += 0.5) {
+      const value = at('lashes', x, y);
+      if (!inside && value > 0.3) strands++;
+      if (value > 0.3) inside = true;
+      else if (value < 0.1) inside = false;
+    }
+    return strands;
+  };
+  expect(Math.max(...[...Array(11).keys()].map((i) => across(210 + 2 * i)))).toBeGreaterThanOrEqual(6);
   expect(at('lashes', 215, 280)).toBe(0);
+});
+
+it('keeps the lashes at the inner corner short and lets the outer ones grow longest', () => {
+  for (const lashStyle of ['natural', 'wispy', 'doll', 'cat', 'volume'] as const) {
+    const { at } = draw(['lashes'], face(), { lashStyle, lashLength: 1 });
+    // How much lash grows from a stretch of the lid, per pixel of it: longer hairs cover more.
+    const amount = (from: number, to: number) => {
+      let sum = 0;
+      for (let x = from; x <= to; x += 0.5) for (let y = 160; y < 252; y += 0.5) sum += at('lashes', x, y);
+      return sum / (to - from);
+    };
+    expect(amount(245, 262), lashStyle).toBeLessThan(amount(150, 200) * 0.6);
+  }
 });
 
 it('puts the waterline on the inner edge of the lower lid and fades a short one out instead of cutting it off', () => {
@@ -102,7 +119,8 @@ it('keeps a closed eye shut and draws no waterline or long lower lashes on it', 
   const open = draw(['waterline', 'lowerLashes']);
   const shut = draw(['waterline', 'lowerLashes'], face(0));
   expect(shut.at('waterline', 215, 252)).toBe(0);
-  const reach = (at: typeof open.at) => [...Array(30).keys()].filter((d) => at('lowerLashes', 205, 252 + d) > 0.3).length;
+  const reach = (at: typeof open.at) => Math.max(...[...Array(40).keys()].map((x) =>
+    [...Array(30).keys()].filter((d) => at('lowerLashes', 190 + x, 252 + d) > 0.3).length));
   expect(reach(shut.at)).toBeLessThan(reach(open.at));
 });
 

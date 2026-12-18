@@ -207,18 +207,26 @@ interface Strands {
 const strands = (count: number, halfBase: number, lean: number, length: Strands['length'], fan = 1, splay = 0.14): Strands =>
   ({ count, halfBase, lean, length, fan, splay });
 
+// Real upper lashes are short and sparse at the tear duct, grow through the middle, are longest across the outer third
+// and dip a little right at the corner. `share` runs from the outer corner (0) to the inner one (1); `from` is where
+// the shortening toward the nose begins.
+const innerShort = (share: number, from = 0.35) => 0.28 + 0.72 * (1 - smoothStep(from, 1, share));
+const natural = (share: number) => (0.84 + 0.16 * smoothStep(0, 0.22, share)) * innerShort(share);
+// Hairs differ: most a little shorter or longer than their neighbours, and every so often a short new one among them.
+const uneven = (k: number) => (0.8 + 0.25 * scatter(k * 5 + 3)) * (scatter(k * 11 + 7) < 0.18 ? 0.65 : 1);
+
 function strandsFor(style: LashStyle): Strands {
   switch (style) {
     case 'wispy':
-      return strands(14, 0.0026, 1, (k, share) => (k % 3 === 0 ? 1 : k % 3 === 1 ? 0.55 : 0.8) * (0.8 + 0.2 * bump(share)));
+      return strands(19, 0.002, 1, (k, share) => (k % 3 === 0 ? 1 : k % 3 === 1 ? 0.55 : 0.8) * natural(share) * (0.9 + 0.15 * scatter(k)), 2, 0.07);
     case 'doll':
-      return strands(13, 0.0026, 0.4, (k, share) => (0.5 + 0.5 * bump(share)) * (0.8 + 0.2 * scatter(k)), 2, 0.16);
+      return strands(14, 0.0026, 0.4, (k, share) => (0.55 + 0.45 * bump(share)) * innerShort(share, 0.6) * uneven(k), 2, 0.16);
     case 'cat':
-      return strands(12, 0.0026, 1.5, (k, share) => (1.05 - 0.65 * share) * (0.85 + 0.15 * scatter(k)), 2, 0.12);
+      return strands(13, 0.0026, 1.5, (k, share) => (1.05 - 0.75 * share) * uneven(k), 2, 0.12);
     case 'volume':
-      return strands(24, 0.003, 0.9, (k, share) => volumeTaper(share) * (0.75 + 0.25 * scatter(k)), 3, 0.15);
+      return strands(24, 0.003, 0.9, (k, share) => volumeTaper(share) * innerShort(share, 0.5) * (0.75 + 0.25 * scatter(k)), 3, 0.15);
     default:
-      return strands(16, 0.0033, 0.9, (_, share) => 0.7 + 0.3 * bump(share));
+      return strands(40, 0.0019, 0.9, (k, share) => natural(share) * uneven(k));
   }
 }
 
@@ -851,7 +859,12 @@ export class FaceMasks {
     if (build.has('liner')) this.drawLiner(eye, shape, lid, up);
     if (build.has('lashes')) {
       const open = 0.35 + 0.65 * this.eyeOpening(eye);
-      this.drawStrands(this.plane('lashes'), lid, up, strandsFor(shape.lashStyle), (0.025 + 0.07 * shape.lashLength) * this.faceWidth * open, 1);
+      const lashes = this.plane('lashes');
+      this.drawStrands(lashes, lid, up, strandsFor(shape.lashStyle), (0.025 + 0.07 * shape.lashLength) * this.faceWidth * open, 1);
+      // Where the hairs crowd together at the lash line they read as one dark band, fuller at the outer corner.
+      const n = lid.length;
+      const rootHalf = lid.map((_, i) => 0.0026 * this.faceWidth * (1 - 0.6 * smoothStep(0.4, 1, i / (n - 1))));
+      this.fill(lashes, ribbon(lid.map((point, i) => add(point, mul(up[i], rootHalf[i]))), rootHalf), 'strongest', 0.7);
     }
   }
 
@@ -859,34 +872,42 @@ export class FaceMasks {
   // to a point. A strand with a fan is a little cluster of hairs from nearly the same root that spread apart.
   // `normals` point away from the eye; `reach` is how much of the lid they cover, from the outer corner.
   private drawStrands(plane: Float32Array, lid: Vec[], normals: Vec[], strands: Strands, longest: number, reach: number) {
-    const steps = 6;
+    const steps = 8;
     const tipHalf = 0.0001 * this.faceWidth;
     for (let k = 0; k < strands.count; k++) {
       const share = (k + 0.5) / strands.count * reach;
       for (let f = 0; f < strands.fan; f++) {
         const offset = f - (strands.fan - 1) / 2;
         const jitter = scatter(k * 7 + f * 3 + 1) - 0.5;
-        const t0 = clamp(share + offset * 0.3 / strands.count * reach, 0, 1);
+        // Roots are not evenly spaced: hairs bunch a little and leave small gaps.
+        const drift = (scatter(k * 13 + f * 5 + 2) - 0.5) * 0.7 / strands.count * reach;
+        const t0 = clamp(share + drift + offset * 0.3 / strands.count * reach, 0, 1);
         const root = along(lid, t0);
         const normal = unit(along(normals, t0));
         const outward = direction(along(lid, Math.min(t0 + 0.03, 1)), along(lid, Math.max(t0 - 0.03, 0)));
         const lean = unit(add(normal, mul(outward, strands.lean * (1 - t0) * (1 - t0))));
-        // Fan the hairs out around the strand's own direction, with a little wobble.
-        const turn = offset * strands.splay + jitter * 0.1;
+        // Fan the hairs out around the strand's own direction, each pointing a little its own way so neighbours cross.
+        const turn = offset * strands.splay + jitter * 0.24;
         const sin = Math.sin(turn);
         const cos = Math.cos(turn);
         const towards = v(lean.x * cos - lean.y * sin, lean.x * sin + lean.y * cos);
         const size = longest * strands.length(k, share) * (1 - 0.14 * Math.abs(offset)) * (1 + 0.2 * jitter);
         const curl = unit(sub(normal, mul(outward, 0.4)));
-        const width = strands.halfBase * this.faceWidth;
+        // The fine short hairs toward the nose are thinner as well as shorter.
+        const width = strands.halfBase * this.faceWidth * (1 - 0.4 * smoothStep(0.5, 1, t0));
         const centre: Vec[] = [];
         const half: number[] = [];
         for (let j = 0; j < steps; j++) {
           const t = j / (steps - 1);
-          centre.push(add(add(root, mul(towards, size * t)), mul(curl, size * 0.2 * t * t)));
+          centre.push(add(add(root, mul(towards, size * t)), mul(curl, size * 0.32 * t * t)));
           half.push(width * (1 - t ** 1.3) + tipHalf);
         }
-        this.fill(plane, ribbon(centre, half));
+        // Dense at the root and thinning out toward a fine, slightly see-through tip, the way a coated hair looks,
+        // drawn in overlapping pieces so the fade has no seams.
+        for (let j = 0; j + 2 < steps; j++) {
+          const t = (j + 1) / (steps - 1);
+          this.fill(plane, ribbon(centre.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', 1 - 0.45 * t ** 1.6);
+        }
       }
     }
   }
