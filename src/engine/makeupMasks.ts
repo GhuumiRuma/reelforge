@@ -591,7 +591,7 @@ export class FaceMasks {
       this.drawEyes(build, shape, eyeKeep);
     }
     if (build.has('brows')) this.drawBrows(shape.browThickness, eyeKeep);
-    if (build.has('browSide')) this.drawBrowSides();
+    if (build.has('browSide')) this.drawBrowSides(eyeKeep);
     if (has('lips', 'teeth', 'lipLine', 'lipGloss', 'lipFull')) this.drawMouth(build);
     if (has('blush', 'contour', 'highlight')) this.drawCheeksAndContours(build, shape);
     this.keep = 1;
@@ -910,15 +910,18 @@ export class FaceMasks {
   }
 
   // The skin just outside the ear end of each eyebrow, where face tints often go.
-  private drawBrowSides() {
+  private drawBrowSides(eyeKeep: [number, number]) {
     const plane = this.plane('browSide');
     const fw = this.faceWidth;
-    for (const eye of EYES) {
+    EYES.forEach((eye, e) => {
+      this.keep = eyeKeep[e];
+      if (this.keep <= 0) return;
       const end = lerp(this.at(eye.browUpper[0]), this.at(eye.browLower[0]), 0.5);
       const outward = direction(this.at(eye.inner), this.at(eye.outer));
       const down = v(0, 1);
       this.blob(plane, add(add(end, mul(outward, 0.045 * fw)), mul(down, 0.03 * fw)), add(mul(outward, 0.5), down), 0.07 * fw, 0.04 * fw, 0.9);
-    }
+    });
+    this.keep = 1;
     this.soften(plane, 0.015);
     this.cutToSkin(plane);
   }
@@ -993,7 +996,10 @@ export class FaceMasks {
     if (build.has('lashes')) {
       const open = 0.35 + 0.65 * this.eyeOpening(eye);
       const lashes = this.plane('lashes');
-      this.drawStrands(lashes, lid, up, strandsFor(shape.lashStyle), (0.025 + 0.07 * shape.lashLength) * this.faceWidth * open, 1);
+      // Hairs at the shortest setting still have some length, so at zero they are left out and only the band is drawn.
+      if (shape.lashLength > 0) {
+        this.drawStrands(lashes, lid, up, strandsFor(shape.lashStyle), (0.025 + 0.07 * shape.lashLength) * this.faceWidth * open, 1);
+      }
       // Where the hairs crowd together at the lash line they read as one dark band, fuller at the outer corner.
       const n = lid.length;
       const rootHalf = lid.map((_, i) => 0.0026 * this.faceWidth * (1 - 0.6 * smoothStep(0.4, 1, i / (n - 1))));
@@ -1069,11 +1075,13 @@ export class FaceMasks {
     let lift = v(-alongEye.y, alongEye.x);
     if (lift.y > 0) lift = mul(lift, -1);
     // From a low sweep outward (about 11 degrees above the eye's line) to a steep one toward the end of the brow (70).
-    // Without a wing the line just ends in a point along the eye's line.
+    // A short wing is a point along the eye's line. Without one the liner tapers to a point at the outer corner instead.
     const wing = clamp(shape.linerWing, 0, 1);
     const flickAngle = 0.2 + clamp(shape.linerWingAngle, 0, 1);
     const flick = unit(add(mul(alongEye, Math.cos(flickAngle)), mul(lift, Math.sin(flickAngle))));
-    const tip = add(base, mul(unit(lerp(alongEye, flick, smoothStep(0, 0.3, wing))), (0.012 + 0.12 * wing) * this.faceWidth));
+    const tip = wing > 0
+      ? add(base, mul(unit(lerp(alongEye, flick, smoothStep(0, 0.3, wing))), (0.012 + 0.12 * wing) * this.faceWidth))
+      : base;
     // A longer wing joins further in. Its upper edge leaves the liner along the liner's own edge, so the two meet
     // smoothly, and dips a little toward the lower edge on its way to the point. Outside the join the wing is the
     // whole liner, so a thick end can't poke out above it where a closing lid bends down.
@@ -1130,7 +1138,8 @@ export class FaceMasks {
         { drift: 0.15, wobble: 0.06, sweep: 1, curl: 0.1 });
       const reach = 0.88;
       const lashes = this.plane('lowerLashes');
-      this.drawStrands(lashes, roots, down, fine, longest, reach);
+      // As with the upper lashes, at zero only the line along the roots is drawn.
+      if (shape.lowerLashLength > 0) this.drawStrands(lashes, roots, down, fine, longest, reach);
       // A soft line along their roots, as mascara leaves, running the whole row so no hair floats under the lid.
       const rootHalf = roots.map((_, i) => 0.0022 * this.faceWidth * (1 - 0.5 * (i / (n - 1)) / reach)
         * (1 - smoothStep(reach - 0.12, reach + 0.02, i / (n - 1))));

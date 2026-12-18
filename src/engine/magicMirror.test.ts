@@ -35,12 +35,14 @@ function landmarks(shift = 0) {
   return points;
 }
 
+// One context for every canvas, so its spies also see the canvases the engine keeps from one test to the next.
+const context = {
+  clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), putImageData: vi.fn(),
+  getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })),
+  createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+};
+
 async function setup() {
-  const context = {
-    clearRect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), putImageData: vi.fn(),
-    getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-  };
   class Canvas {
     width = 1000;
     height = 1000;
@@ -88,6 +90,22 @@ it('reuses the output canvas but repaints for each decoded frame', async () => {
   expect(putImageData.mock.calls.length).toBeGreaterThan(painted);
 });
 
+it('reads back the picture under a face only for the skin work, whitening and shimmer that look at it', async () => {
+  const { frames, getImageData } = await setup();
+  const source = document.createElement('canvas');
+  const readbacks = (version: number, look: object) => {
+    getImageData.mockClear();
+    frames.apply('clip', { source, version }, readFaceLook(look));
+    return getImageData.mock.calls.length;
+  };
+  expect(readbacks(1, { makeup: { eyeliner: { on: true } } })).toBe(0);
+  expect(readbacks(2, { makeup: { lashes: { on: true } } })).toBe(0);
+  expect(readbacks(3, { makeup: { eyeshadow: { on: true, shimmer: 0 } } })).toBe(0);
+  expect(readbacks(4, { makeup: { eyeshadow: { on: true, shimmer: 0.5 } } })).toBe(1);
+  expect(readbacks(5, { touchUp: { teeth: { on: true } } })).toBe(1);
+  expect(readbacks(6, { makeup: { blush: { on: true } } })).toBe(1);
+});
+
 it('glints a shimmering shadow as points of light at the picture resolution that stay fixed to the lid', async () => {
   const { frames, drawImage, putImageData } = await setup();
   const source = document.createElement('canvas');
@@ -127,6 +145,36 @@ it('glints a shimmering shadow as points of light at the picture resolution that
   expect(glints()).toEqual([]);
 });
 
+it('puts on shimmer, lip liner and lip gloss at their own strength without any colour under them', async () => {
+  const { frames, drawImage, putImageData } = await setup();
+  const source = document.createElement('canvas');
+  const face = landmarks();
+  // Lips below the eyes, each ring from the right corner of the mouth over the top and back along the bottom.
+  const ring = (indices: number[], rx: number, ry: number) => indices.forEach((index, i) => {
+    const turn = Math.PI + 2 * Math.PI * i / indices.length;
+    face[index] = { x: (500 + rx * Math.cos(turn)) / 1000, y: (620 + ry * Math.sin(turn)) / 1000, z: 0 };
+  });
+  ring([61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146], 70, 28);
+  ring([78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95], 50, 6);
+  detect.mockReturnValue({ faceLandmarks: [face] });
+  const put = (version: number, makeup: object) => {
+    drawImage.mockClear();
+    putImageData.mockClear();
+    frames.apply('clip', { source, version }, readFaceLook({ makeup }));
+    return putImageData.mock.calls.map(([image]) => image as ImageData);
+  };
+  const inked = (images: ImageData[], ink: number[]) => images.some(({ data }) =>
+    data.some((alpha, k) => k % 4 === 3 && alpha > 0 && ink.every((c, j) => data[k - 3 + j] === c)));
+
+  const sheets = put(1, { eyeshadow: { on: true, opacity: 0, shimmer: 1 } });
+  const [sheet] = drawImage.mock.calls.filter((call) => call.length === 3 && call[1] > 0).map(([canvas]) => canvas);
+  const glints = sheets.find((image) => image.width === sheet?.width && image.height === sheet?.height);
+  expect(glints?.data.filter((alpha, k) => k % 4 === 3 && alpha > 0).length).toBeGreaterThan(20);
+
+  expect(inked(put(2, { lips: { on: true, opacity: 0, liner: 1, linerColor: '#204060', gloss: 0 } }), [0x20, 0x40, 0x60])).toBe(true);
+  expect(inked(put(3, { lips: { on: true, opacity: 0, gloss: 1, finish: 'gloss' } }), [255, 255, 255])).toBe(true);
+});
+
 it('tracks the captured pixels once per camera frame and drops paint immediately on losing the face', async () => {
   const { frames, drawImage, setTransform } = await setup();
   const source = document.createElement('video');
@@ -153,5 +201,74 @@ it('tracks the captured pixels once per camera frame and drops paint immediately
   const off = { source, version: 5 };
   expect(frames.apply('camera', off, undefined)).toBe(off);
   expect(detect).toHaveBeenCalledTimes(4);
+});
+
+it('gives a see-through picture back its own alpha after painting, but not a camera feed, which has none', async () => {
+  const { frames, drawImage } = await setup();
+  const modes: (string | undefined)[] = [];
+  drawImage.mockImplementation(function (this: { globalCompositeOperation?: string }) {
+    modes.push(this.globalCompositeOperation);
+  });
+  const look = readFaceLook({ makeup: { blush: { on: true } } });
+  const picture = document.createElement('canvas');
+  frames.apply('image', { source: picture, version: 1 }, look);
+  expect(drawImage.mock.lastCall).toEqual([picture, 0, 0, 1000, 1000]);
+  expect(modes.at(-1)).toBe('destination-atop');
+
+  modes.length = 0;
+  frames.apply('camera', { source: document.createElement('video'), version: 1 }, look);
+  expect(modes.length).toBeGreaterThan(1);
+  expect(modes).not.toContain('destination-atop');
+  drawImage.mockReset();
+});
+
+it('keeps the eye sharpening buffer from one frame to the next', async () => {
+  const { frames, drawImage } = await setup();
+  let sharpened = 0;
+  drawImage.mockImplementation(function (this: { filter?: string }) {
+    if (this.filter?.startsWith('invert')) sharpened++;
+  });
+  const source = document.createElement('canvas');
+  const look = readFaceLook({ touchUp: { eyes: { on: true, brighten: 0, sharpen: 0.5 } } });
+  frames.apply('clip', { source, version: 1 }, look);
+  const created = vi.mocked(document.createElement).mock.calls.length;
+  frames.apply('clip', { source, version: 2 }, look);
+  frames.apply('clip', { source, version: 3 }, look);
+  expect(sharpened).toBe(3);
+  expect(document.createElement).toHaveBeenCalledTimes(created);
+  drawImage.mockReset();
+});
+
+it('keeps the face-region buffers at one size while the face drifts a little nearer and further', async () => {
+  const { frames, drawImage } = await setup();
+  type Picture = { width: number; height: number };
+  const draws: [Picture, Picture, string, string, number][] = [];
+  drawImage.mockImplementation(function (this: { canvas: Picture }, picture: Picture, ...at: number[]) {
+    const size = ({ width, height }: Picture) => `${width}x${height}`;
+    if (at.length === 8) draws.push([this.canvas, picture, size(this.canvas), size(picture), at[2]]);
+  });
+  const source = document.createElement('canvas');
+  const look = readFaceLook({ touchUp: { smoothing: { on: true }, eyes: { on: true, brighten: 0, sharpen: 0.5 } } });
+  let output: unknown;
+  [1.01, 1, 1.01, 1, 1.01, 1].forEach((scale, version) => {
+    // The first two frames settle the buffers for both sizes.
+    if (version === 2) draws.length = 0;
+    const face = landmarks().map(({ x, y, z }) => ({ x: 0.5 + (x - 0.5) * scale, y: 0.5 + (y - 0.5) * scale, z }));
+    detect.mockReturnValueOnce({ faceLandmarks: [face] });
+    output = frames.apply('clip', { source, version }, look).source;
+  });
+  // The blurred or high-pass region is drawn from the frame, and the masked work buffer onto it.
+  const sizes = new Map<Picture, Set<string>>();
+  const widths = new Set<number>();
+  for (const [target, picture, targetSize, pictureSize, width] of draws) {
+    if (picture === output) sizes.set(target, (sizes.get(target) ?? new Set()).add(targetSize));
+    if (target === output) {
+      sizes.set(picture, (sizes.get(picture) ?? new Set()).add(pictureSize));
+      widths.add(width);
+    }
+  }
+  expect(widths.size).toBe(2);
+  expect([...sizes.values()].map((seen) => seen.size)).toEqual([1, 1]);
+  drawImage.mockReset();
 });
 

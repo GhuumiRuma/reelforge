@@ -14,6 +14,7 @@ import model from '../../node_modules/ptmaker-vision-models/face_landmarker.task
 
 let tracker: FaceLandmarker | undefined;
 let loading: Promise<void> | undefined;
+const MAX_FACES = 4;
 
 export function makeupReady() {
   return !!tracker;
@@ -25,7 +26,7 @@ export function prepareMakeup(): Promise<void> {
     const simd = await FilesetResolver.isSimdSupported();
     tracker = await FaceLandmarker.createFromOptions(
       { wasmLoaderPath: simd ? loader : fallbackLoader, wasmBinaryPath: simd ? binary : fallbackBinary },
-      { baseOptions: { modelAssetPath: model, delegate: 'CPU' }, runningMode: 'IMAGE', numFaces: 4 },
+      { baseOptions: { modelAssetPath: model, delegate: 'CPU' }, runningMode: 'IMAGE', numFaces: MAX_FACES },
     );
   })().catch((error) => {
     loading = undefined;
@@ -81,8 +82,10 @@ export function planesFor(look: FaceLook) {
   need(m.contour.opacity, 'contour');
   need(m.highlight.opacity, 'highlight');
   need(m.browSides.opacity, 'browSide');
-  need(m.eyeshadow.opacity, 'lid', 'crease');
-  need(m.eyeshadow.opacity && m.eyeshadow.shimmer, 'lidSheen');
+  // Shimmer and the lip liner and gloss each have their own strength, so they go on even without any colour.
+  need(m.eyeshadow.opacity || m.eyeshadow.shimmer, 'lid');
+  need(m.eyeshadow.opacity, 'crease');
+  need(m.eyeshadow.shimmer, 'lidSheen');
   need(m.eyeshadow.innerAmount, 'innerCorner');
   need(m.eyeshadow.cornerAmount, 'outerCorner');
   need(m.eyeliner.opacity, 'liner');
@@ -92,8 +95,8 @@ export function planesFor(look: FaceLook) {
   need(m.brows.opacity, 'brows');
   need(m.lips.opacity, 'lips');
   need(m.lips.opacity && m.lips.fullness, 'lipFull');
-  need(m.lips.opacity && m.lips.liner, 'lipLine');
-  need(m.lips.opacity && m.lips.gloss && m.lips.finish !== 'matte', 'lipGloss');
+  need(m.lips.liner, 'lipLine');
+  need(m.lips.gloss && m.lips.finish !== 'matte', 'lipGloss');
   return planes;
 }
 
@@ -146,6 +149,13 @@ function canvas(width: number, height: number, existing?: HTMLCanvasElement) {
   return result;
 }
 
+// A buffer for the region around a face, of which only the top-left width × height is used. It grows in coarse steps and
+// shrinks only once it is over twice the size needed, so a face that drifts or turns doesn't reallocate it every frame.
+function regionCanvas(width: number, height: number, existing?: HTMLCanvasElement) {
+  const fit = (need: number, have = 0) => (have >= need && have <= 2 * need ? have : Math.ceil(need / 64) * 64);
+  return canvas(fit(width, existing?.width), fit(height, existing?.height), existing);
+}
+
 /** Scratch shared by every face painted on this thread. */
 const scratch = {
   masks: new Map<number, FaceMasks>(),
@@ -160,6 +170,21 @@ const scratch = {
   glints: new Float32Array(0),
   glintCanvas: undefined as HTMLCanvasElement | undefined,
 };
+
+// The masks for a face of this size, kept for the few sizes used most recently (least recent first in the map) with
+// their glitter. A face moving nearer or further passes through every size, and keeping them all would hold tens of
+// megabytes; as many are kept as faces are tracked, so several faces of different sizes don't rebuild them every frame.
+function masksFor(size: number) {
+  const masks = scratch.masks.get(size) ?? new FaceMasks(size);
+  scratch.masks.delete(size);
+  scratch.masks.set(size, masks);
+  for (const stale of scratch.masks.keys()) {
+    if (scratch.masks.size <= MAX_FACES) break;
+    scratch.masks.delete(stale);
+    scratch.glitter.delete(stale);
+  }
+  return masks;
+}
 
 // Scattered specks of varied brightness, so shimmer sparkles instead of forming a regular grid of dots.
 function glitterFor(size: number) {
@@ -372,8 +397,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   const needs = planesFor(look);
   if (fade <= 0.001 || !needs.size) return;
   const size = maskSize(cell);
-  let masks = scratch.masks.get(size);
-  if (!masks) scratch.masks.set(size, masks = new FaceMasks(size));
+  const masks = masksFor(size);
   if (!masks.build(points, cell, needs, shapeOf(look), eyeKeep(points))) return;
   const built = masks.built;
   const count = size * size;
@@ -384,19 +408,23 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   const kx = size / cell.width;
   const ky = size / cell.height;
 
-  // The picture under the cell, at mask size, to read the skin's colour and keep skin work off hair and teeth off lips.
-  const sample = scratch.sample = canvas(size, size, scratch.sample);
-  const sampler = sample.getContext('2d', { willReadFrequently: true })!;
-  sampler.setTransform(1, 0, 0, 1, 0, 0);
-  sampler.clearRect(0, 0, size, size);
-  sampler.setTransform(kx * cos, -ky * sin, kx * sin, ky * cos,
-    size / 2 - kx * (cell.cx * cos + cell.cy * sin), size / 2 - ky * (-cell.cx * sin + cell.cy * cos));
-  sampler.drawImage(ctx.canvas, 0, 0);
-  const picture = sampler.getImageData(0, 0, size, size).data;
-  const skinMean = built.has('skin') ? skinColour(masks.plane('skin'), picture, size) : undefined;
+  // The picture under the cell, at mask size, to read the skin's colour, keep skin work off hair and teeth off lips, and
+  // find where the bare lid catches the light. Copying and reading it back is costly, so only those planes do it.
+  let picture: Uint8ClampedArray | undefined;
+  if (built.has('skin') || built.has('teeth') || built.has('lidSheen')) {
+    const sample = scratch.sample = canvas(size, size, scratch.sample);
+    const sampler = sample.getContext('2d', { willReadFrequently: true })!;
+    sampler.setTransform(1, 0, 0, 1, 0, 0);
+    sampler.clearRect(0, 0, size, size);
+    sampler.setTransform(kx * cos, -ky * sin, kx * sin, ky * cos,
+      size / 2 - kx * (cell.cx * cos + cell.cy * sin), size / 2 - ky * (-cell.cx * sin + cell.cy * cos));
+    sampler.drawImage(ctx.canvas, 0, 0);
+    picture = sampler.getImageData(0, 0, size, size).data;
+  }
+  const skinMean = built.has('skin') && picture ? skinColour(masks.plane('skin'), picture, size) : undefined;
   const mean: RGB = skinMean ?? rgb(m.foundation.color);
   const meanLuma = luma(mean);
-  if (skinMean) {
+  if (skinMean && picture) {
     // Skin work, blush, contour and highlight all stay off anything far from this face's skin colour, such as hair.
     const gated = (['skin', 'blush', 'contour', 'highlight', 'browSide'] as Plane[]).filter((plane) => built.has(plane)).map((plane) => masks.plane(plane));
     for (let i = 0; i < count; i++) {
@@ -467,25 +495,25 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   const rw = Math.min(width, Math.ceil(Math.max(...corners.map((c) => c[0])))) - rx;
   const rh = Math.min(height, Math.ceil(Math.max(...corners.map((c) => c[1])))) - ry;
   const region = (filter: string, into?: HTMLCanvasElement) => {
-    const result = canvas(rw, rh, into);
+    const result = regionCanvas(rw, rh, into);
     const regionCtx = result.getContext('2d')!;
     regionCtx.setTransform(1, 0, 0, 1, 0, 0);
     regionCtx.globalCompositeOperation = 'source-over';
-    regionCtx.clearRect(0, 0, rw, rh);
+    regionCtx.clearRect(0, 0, result.width, result.height);
     regionCtx.filter = filter;
     regionCtx.drawImage(ctx.canvas, rx, ry, rw, rh, 0, 0, rw, rh);
     regionCtx.filter = 'none';
     return result;
   };
-  // Lays a picture (the size of the region) over the face through a mask.
+  // Lays a picture of the region (from the top left of its buffer) over the face through a mask.
   const through = (picture: HTMLCanvasElement, alpha: Float32Array, mode: GlobalCompositeOperation, amount: number) => {
     if (amount <= 0.001 || !upload(alpha, [1, 1, 1])) return;
-    const work = scratch.work = canvas(rw, rh, scratch.work);
+    const work = scratch.work = regionCanvas(rw, rh, scratch.work);
     const workCtx = work.getContext('2d')!;
     workCtx.setTransform(1, 0, 0, 1, 0, 0);
     workCtx.globalCompositeOperation = 'source-over';
-    workCtx.clearRect(0, 0, rw, rh);
-    workCtx.drawImage(picture, 0, 0);
+    workCtx.clearRect(0, 0, work.width, work.height);
+    workCtx.drawImage(picture, 0, 0, rw, rh, 0, 0, rw, rh);
     workCtx.globalCompositeOperation = 'destination-in';
     place(workCtx, rx, ry);
     workCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -493,7 +521,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
     ctx.save();
     ctx.globalCompositeOperation = mode;
     ctx.globalAlpha = saturate(amount * fade);
-    ctx.drawImage(work, rx, ry);
+    ctx.drawImage(work, 0, 0, rw, rh, rx, ry, rw, rh);
     ctx.restore();
   };
 
@@ -508,7 +536,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
         through(soft, skin, 'source-over', saturate(t.smoothing.amount * 1.5) * (1 - t.smoothing.texture));
         through(soft, skin, 'color', t.tone.amount * 0.8);
         through(soft, skin, 'screen', t.glow.amount * 0.6);
-        if (t.shine.amount) {
+        if (t.shine.amount && picture) {
           // Calms only the hot spots, the parts brighter than the skin's own colour.
           for (let i = 0; i < count; i++) {
             const l = (0.2126 * picture[i * 4] + 0.7152 * picture[i * 4 + 1] + 0.0722 * picture[i * 4 + 2]) / 255;
@@ -536,7 +564,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
     }
     if (built.has('eyeZone') && t.eyes.sharpen) {
       // Unsharp masking: the picture over its own inverted blur is a high-pass centred on grey, and hard light adds it back.
-      const detail = region('none', scratch.soft);
+      const detail = scratch.soft = region('none', scratch.soft);
       const detailCtx = detail.getContext('2d')!;
       detailCtx.globalAlpha = 0.5;
       detailCtx.filter = `invert(1) blur(${Math.max(cell.faceWidth * 0.004, 1).toFixed(2)}px)`;
@@ -545,7 +573,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
       detailCtx.globalAlpha = 1;
       through(detail, masks.plane('eyeZone'), 'hard-light', saturate(t.eyes.sharpen * 1.6));
     }
-    if (built.has('teeth') && t.teeth.whiten) {
+    if (built.has('teeth') && t.teeth.whiten && picture) {
       const teeth = masks.plane('teeth');
       for (let i = 0; i < count; i++) {
         const r = picture[i * 4] / 255;
@@ -576,10 +604,11 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   }
   const blush = built.has('blush') ? masks.plane('blush') : undefined;
   if (built.has('contour') && m.contour.opacity) {
-    // Contour is mixed toward the skin's own shadow, and gives way where the blush is strongest.
+    // Contour is mixed toward the skin's own shadow, and gives way where the blush is strongest, as far as blush is worn.
     const contour = masks.plane('contour');
+    const giveWay = 0.5 * saturate(m.blush.opacity / 0.3);
     for (let i = 0; i < count; i++) {
-      values[i] = m.contour.opacity * smoothStep(0, 1, contour[i]) * (1 - 0.5 * (blush ? smoothStep(0, 1, blush[i]) : 0));
+      values[i] = m.contour.opacity * smoothStep(0, 1, contour[i]) * (1 - (blush ? giveWay * smoothStep(0, 1, blush[i]) : 0));
     }
     paint(values, blend(rgb(m.contour.color), mean.map((c) => c * 0.62) as RGB, 0.3), 0.7);
   }
@@ -601,11 +630,13 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   if (built.has('lid')) {
     const lid = masks.plane('lid');
     paint(scaled(lid, shadow.opacity, true), rgb(shadow.color), 0.5);
-    paint(scaled(masks.plane('crease'), shadow.opacity * 0.9, true), rgb(shadow.color2), 0.55);
+    if (built.has('crease')) paint(scaled(masks.plane('crease'), shadow.opacity * 0.9, true), rgb(shadow.color2), 0.55);
     if (shadow.shimmer) {
-      const amount = shadow.shimmer * shadow.opacity;
-      solid(scaled(lid, amount, true), rgb(shadow.color).map((c) => c * 0.18) as RGB, 'lighter');
-      if (built.has('lidSheen')) {
+      // The lift is in the shadow's colour, so it goes with that colour. The sheen and glints have shimmer's own strength,
+      // eased in so a light shimmer stays subtle.
+      solid(scaled(lid, shadow.shimmer * shadow.opacity, true), rgb(shadow.color).map((c) => c * 0.18) as RGB, 'lighter');
+      const amount = 0.6 * shadow.shimmer ** (4 / 3);
+      if (built.has('lidSheen') && picture) {
         // A satin sheen in the shadow's own colour that brightens the parts of the lid already catching the light, most
         // across its rounded middle, and glints of the pigment there.
         const sheen = masks.plane('lidSheen');
@@ -640,24 +671,23 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   if (built.has('brows')) paint(scaled(masks.plane('brows'), m.brows.opacity), rgb(m.brows.color), 0.5);
 
   const lips = m.lips;
+  const finish = choices.finish.indexOf(lips.finish);
+  const [depth, glossy] = [[0.5, 0], [0.4, 0.35], [0.35, 1], [0.3, 0.6]][Math.max(finish, 0)];
   if (built.has('lips') && lips.opacity) {
-    const finish = choices.finish.indexOf(lips.finish);
-    const [depth, glossy] = [[0.5, 0], [0.4, 0.35], [0.35, 1], [0.3, 0.6]][Math.max(finish, 0)];
     let ink = rgb(lips.color);
     if (lips.finish === 'metallic') ink = blend(ink, withLuma(ink, luma(ink) + 0.25), 0.6);
     const lipMask = masks.plane('lips');
     const full = built.has('lipFull') ? masks.plane('lipFull') : undefined;
     for (let i = 0; i < count; i++) values[i] = lips.opacity * (lipMask[i] + (full ? full[i] * lips.fullness : 0));
-    const lipPower = saturate(lips.opacity * 2);
     paint(values, ink, depth);
     if (lips.finish === 'metallic') {
       const glitter = glitterFor(size);
       for (let i = 0; i < count; i++) values[i] = glitter[i] * 0.4 * lips.opacity * lipMask[i];
       solid(values, [1, 1, 1], 'lighter');
     }
-    if (built.has('lipLine')) paint(scaled(masks.plane('lipLine'), lips.liner * lipPower), rgb(lips.linerColor ?? linerColor(lips.color)), 0.6);
-    if (built.has('lipGloss')) solid(scaled(masks.plane('lipGloss'), saturate(lips.gloss * glossy * lipPower) * 0.7), [1, 1, 1], 'screen');
   }
+  if (built.has('lipLine')) paint(scaled(masks.plane('lipLine'), lips.liner), rgb(lips.linerColor ?? linerColor(lips.color)), 0.6);
+  if (built.has('lipGloss')) solid(scaled(masks.plane('lipGloss'), saturate(lips.gloss * glossy) * 0.7), [1, 1, 1], 'screen');
 }
 
 type Entry = {
@@ -672,6 +702,12 @@ type Entry = {
 
 let paintVersion = 0;
 const MAX_INFERENCE_SIDE = 384;
+
+// Camera feeds and canvases made without alpha, like the preview's video frames, are never see-through.
+function opaque(source: TexImageSource) {
+  return source instanceof HTMLVideoElement
+    || ('getContext' in source && (source as HTMLCanvasElement).getContext('2d')?.getContextAttributes?.().alpha === false);
+}
 
 /** Landmarks belong to a single source frame, never to a time window around it. */
 export class MakeupFrames {
@@ -728,6 +764,15 @@ export class MakeupFrames {
         scaleLook(paint);
         const faces = paint.who === 'main' ? [mainFace(entry.faces)] : entry.faces;
         for (const face of faces) paintMakeup(ctx, face, paint);
+        if (!opaque(input)) {
+          // Blend modes composite over the picture, so paint would also fill in its see-through parts. Drawing the source
+          // back 'destination-atop' restores its own alpha and keeps the paint only as far as the source was there.
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = 'destination-atop';
+          ctx.drawImage(input, 0, 0, width, height);
+          ctx.restore();
+        }
         entry.frame = { source: output, version: `makeup:${++paintVersion}` };
       } else {
         entry.frame = { source: input, version: frame.version };

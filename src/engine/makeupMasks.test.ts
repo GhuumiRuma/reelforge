@@ -38,10 +38,10 @@ function face(openness = 1) {
   return points;
 }
 
-function draw(planes: Plane[], points = face(), look: Partial<FaceShape> = {}, size = 256) {
+function draw(planes: Plane[], points = face(), look: Partial<FaceShape> = {}, size = 256, eyeKeep: [number, number] = [1, 1]) {
   const cell = cellAround(points)!;
   const masks = new FaceMasks(size);
-  expect(masks.build(points, cell, planes, { ...shape, ...look })).toBe(true);
+  expect(masks.build(points, cell, planes, { ...shape, ...look }, eyeKeep)).toBe(true);
   // The mask's value at a spot in the picture.
   const at = (plane: Plane, x: number, y: number) => {
     const spot = align(cell, x, y);
@@ -90,6 +90,18 @@ it('draws the wing as a filled flick from the outer corner up to a sharp point, 
   expect(liner(152, 238)).toBeGreaterThan(0.5);
 });
 
+it('ends the liner in a point at the outer corner when it has no wing', () => {
+  const { at } = draw(['liner'], face(), { linerWing: 0 }, 768);
+  const liner = (x: number, y: number) => at('liner', x, y);
+  // Nothing runs on past the corner (x = 170, y = 250).
+  let past = 0;
+  for (let x = 150; x <= 167; x++) for (let y = 225; y <= 260; y++) past = Math.max(past, liner(x, y));
+  expect(past).toBeLessThan(0.05);
+  // It still reaches the corner, narrowing to a point there rather than stopping blunt.
+  expect(liner(172, 247)).toBeGreaterThan(0.5);
+  expect(thickness(liner, 172, 225, 260)).toBeLessThan(thickness(liner, 180, 225, 260) * 0.6);
+});
+
 it('lays eyeshadow on the lid up to its fold and blends the second shade over the fold, never onto the brow or the eye', () => {
   for (const shadowSpread of [0.5, 1]) {
     const { at } = draw(['lid', 'crease'], face(), { shadowSpread });
@@ -136,6 +148,18 @@ it('keeps the lashes at the inner corner short and lets the outer ones grow long
       return sum / (to - from);
     };
     expect(amount(245, 262), lashStyle).toBeLessThan(amount(150, 200) * 0.6);
+  }
+});
+
+it('draws only the band along the roots of the upper lashes when they have no length', () => {
+  const { at } = draw(['lashes'], face(), { lashLength: 0 });
+  // The left eye's upper lid, from x = 170 (outer) to 260.
+  const lid = (x: number) => 250 - 16 * Math.sin(Math.PI * (x - 170) / 90);
+  let above = 0;
+  for (let x = 172; x <= 258; x += 0.5) for (let d = 6; d <= 16; d++) above = Math.max(above, at('lashes', x, lid(x) - d));
+  expect(above).toBeLessThan(0.05);
+  for (const x of [180, 200, 220, 240]) {
+    expect(Math.max(...[0, 1, 2, 3].map((d) => at('lashes', x, lid(x) - d))), String(x)).toBeGreaterThan(0.2);
   }
 });
 
@@ -195,6 +219,18 @@ it('sets the lower lashes in an even row along the lower lash line', () => {
     const gaps = centres.slice(1).map((centre, i) => Math.hypot(centre.x - centres[i].x, centre.y - centres[i].y));
     expect(centres.length).toBeGreaterThanOrEqual(17);
     expect(Math.max(...gaps)).toBeLessThan(Math.min(...gaps) * 1.6);
+  }
+});
+
+it('draws only the line along the roots of the lower lashes when they have no length', () => {
+  const { at } = draw(['lowerLashes'], face(), { lowerLashLength: 0 }, 768);
+  for (const s of [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]) {
+    const root = lashLine(s);
+    // The most there is within 2 px either side of the root, `from` to `to` px below it.
+    const below = (from: number, to: number) => Math.max(...[-2, -1, 0, 1, 2].flatMap((dx) =>
+      Array.from({ length: to - from + 1 }, (_, d) => at('lowerLashes', root.x + dx, root.y + from + d))));
+    expect(below(0, 2), String(s)).toBeGreaterThan(0.4);
+    expect(below(4, 10), String(s)).toBeLessThan(0.05);
   }
 });
 
@@ -309,4 +345,13 @@ it('fades a turned-away eye', () => {
     masks.plane('liner')[Math.floor((p.y / cell.height + 0.5) * 256) * 256 + Math.floor((p.x / cell.width + 0.5) * 256)];
   expect(value(spot)).toBe(0);
   expect(value(right)).toBeGreaterThan(0);
+});
+
+it('fades the tint beside a brow with its eye when that eye is turned away', () => {
+  const front = draw(['browSide'], outlined());
+  const turned = draw(['browSide'], outlined(), {}, 256, [1, 0.25]);
+  // Just past the tail of each brow: the person's right one at x = 142 and their left at 438.
+  for (const x of [142, 438]) expect(front.at('browSide', x, 210), String(x)).toBeGreaterThan(0.3);
+  expect(turned.at('browSide', 142, 210)).toBe(front.at('browSide', 142, 210));
+  expect(turned.at('browSide', 438, 210)).toBeCloseTo(0.25 * front.at('browSide', 438, 210), 3);
 });
