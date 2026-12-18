@@ -183,6 +183,8 @@ To set it up, once:
 
 Until step 2 is done, the workflow builds and checks the app but doesn't upload it.
 
+The same settings also send the regular Reelly? app there: on `main`, `.github/workflows/android.yml` uploads `ReelForge.apk` to the same container through the `experimental` environment, as versioned `ReelForge-1.42.apk` and `ReelForge-1.42.json` blobs plus the fixed `ReelForge.apk` and `ReelForge.json` latest aliases. The public release is unchanged.
+
 ## Development
 
 For the internal data flow, media pipeline, method contracts and build/release
