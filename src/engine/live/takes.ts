@@ -1,13 +1,7 @@
-/**
- * The arithmetic of recording in takes: which format to record, what the files are called, and how much of the length
- * limit is left. Pure, so it runs under test.
- */
+/** Recording preferences, playback durations and take file formats. */
 
 /** Speeds a take can play at in the project. Recording itself always runs in real time. */
 export const SPEEDS = [0.3, 0.5, 1, 2, 3] as const;
-
-/** Longest a recording can be, in seconds of finished video. */
-export const LIMITS = [15, 60, 180] as const;
 
 /** A take shorter than this is a slipped thumb, so it is not kept. */
 export const MIN_TAKE = 0.5;
@@ -20,12 +14,11 @@ export const STOP_AFTERS = [0, 5, 10, 15, 30] as const;
 
 /** What the camera remembers between visits. The speed is not kept: slow motion should be a choice each time. */
 export interface CameraPrefs {
-  limit: number;
   countdown: number;
   stopAfter: number;
 }
 
-export const DEFAULT_PREFS: CameraPrefs = { limit: 60, countdown: 0, stopAfter: 0 };
+export const DEFAULT_PREFS: CameraPrefs = { countdown: 0, stopAfter: 0 };
 
 const oneOf = (list: readonly number[], value: unknown, fallback: number) => list.find((n) => n === value) ?? fallback;
 
@@ -33,7 +26,6 @@ const oneOf = (list: readonly number[], value: unknown, fallback: number) => lis
 export function cleanPrefs(raw: unknown): CameraPrefs {
   const stored = (raw !== null && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof CameraPrefs, unknown>>;
   return {
-    limit: oneOf(LIMITS, stored.limit, DEFAULT_PREFS.limit),
     countdown: oneOf(COUNTDOWNS, stored.countdown, DEFAULT_PREFS.countdown),
     stopAfter: oneOf(STOP_AFTERS, stored.stopAfter, DEFAULT_PREFS.stopAfter),
   };
@@ -55,20 +47,8 @@ export const outputSeconds = (take: Timed) => take.seconds / take.speed;
 
 export const totalDuration = (takes: readonly Timed[]) => takes.reduce((sum, take) => sum + outputSeconds(take), 0);
 
-/** Seconds of finished video that still fit under the limit. */
-export const remainingBudget = (takes: readonly Timed[], limit: number) => Math.max(0, limit - totalDuration(takes));
-
 /** The speed of each take in order, as the project import wants them. */
 export const takeSpeeds = (takes: readonly Pick<Take, 'speed'>[]) => takes.map((take) => take.speed);
-
-/**
- * Real seconds a take may run before it stops by itself: when the length limit is full, or after the timer's
- * "stop after" is up. Both are in seconds of finished video, so a faster take runs longer in real time.
- */
-export function takeAllowance(speed: number, remaining: number, stopAfter: number): number {
-  const finished = stopAfter > 0 ? Math.min(remaining, stopAfter) : remaining;
-  return finished * speed;
-}
 
 export const formatSpeed = (speed: number) => `${speed}×`;
 

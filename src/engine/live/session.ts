@@ -472,12 +472,9 @@ export class LiveSession {
     }
   }
 
-  /**
-   * Starts recording a take. `maxSeconds` is how long it may run before it stops by itself. Returns false when it
-   * could not start, and says why through `onNotice`.
-   */
-  startTake(speed: number, maxSeconds: number): boolean {
-    if (this.disposed || !this.opened || maxSeconds <= 0) return false;
+  /** Records until stopped unless the creator set a timer in seconds of finished video. */
+  startTake(speed: number, stopAfter = 0): boolean {
+    if (this.disposed || !this.opened) return false;
     if (this.run) {
       this.cb.onNotice('Still saving the last take. Try again in a second.');
       return false;
@@ -505,7 +502,7 @@ export class LiveSession {
       rec.onerror = () => void this.stopTake();
       rec.start(1000);
       run.startedAt = performance.now();
-      run.timer = setTimeout(() => void this.stopTake(), maxSeconds * 1000);
+      if (stopAfter > 0) run.timer = setTimeout(() => void this.stopTake(), stopAfter * speed * 1000);
       this.run = run;
       this.cb.onRecording({ startedAt: run.startedAt, speed });
       return true;
@@ -811,7 +808,7 @@ export class LiveSession {
     const state = this.state;
     const video = this.video;
     const live = video && video.readyState >= 2 && video.videoWidth > 0 ? video : null;
-    const cameraFrame = live && this.makeup.apply(CAMERA_KEY, { source: live, version: ++this.camVersion }, state.makeup, live.currentTime);
+    const cameraFrame = live && this.makeup.apply(CAMERA_KEY, { source: live, version: ++this.camVersion }, state.makeup);
     const matte = this.matte;
     const assets: LiveAssets = {
       camera: live && cameraFrame ? { ref: { key: CAMERA_KEY, ...cameraFrame }, w: live.videoWidth, h: live.videoHeight } : null,

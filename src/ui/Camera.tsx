@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { TakeResult } from '../engine/live/session';
 import { MAX_ITEMS, initialLiveState, liveReducer, pictureOnly } from '../engine/live/state';
 import type { LiveItem } from '../engine/live/state';
-import { DEFAULT_PREFS, MIN_TAKE, cleanPrefs, formatSpeed, remainingBudget, takeAllowance, takeSpeeds } from '../engine/live/takes';
+import { DEFAULT_PREFS, cleanPrefs, formatSpeed, takeSpeeds } from '../engine/live/takes';
 import type { CameraPrefs, Take } from '../engine/live/takes';
 import { afterClosing, useBack } from '../lib/back';
 import { pickFiles } from '../lib/device';
@@ -41,7 +41,6 @@ const TABS: { id: TrayId; label: string; icon: ReactNode }[] = [
 ];
 
 const PREFS_KEY = 'rf-camera';
-const AT_LONGEST = 'Your video is at its longest. Delete a take or choose a longer limit in Timer.';
 
 /** The camera: record in takes with effects live on the picture, then carry the takes into a new project. */
 export function Camera() {
@@ -68,9 +67,7 @@ export function Camera() {
   }, []);
 
   const onTake = (take: TakeResult) => {
-    const next = [...takesRef.current, { id: uid('take_'), ...take }];
-    commit(next);
-    if (remainingBudget(next, prefs.limit) < MIN_TAKE) toast(AT_LONGEST);
+    commit([...takesRef.current, { id: uid('take_'), ...take }]);
   };
 
   // Picking the key color needs the camera's own picture: keyed, the cloth is the part that is gone. The effects come
@@ -103,9 +100,7 @@ export function Camera() {
   }, [cutout]);
 
   const beginTake = () => {
-    if (!session) return;
-    const room = remainingBudget(takesRef.current, prefs.limit);
-    if (!session.startTake(speed, takeAllowance(speed, room, prefs.stopAfter))) return;
+    if (!session?.startTake(speed, prefs.stopAfter)) return;
     haptic('medium');
     // Speed and timer belong to the next take, so they stay out of the way while this one runs.
     setTab((current) => (current === 'speed' || current === 'timer' ? null : current));
@@ -202,10 +197,6 @@ export function Camera() {
     }
     if (recording) {
       void session?.stopTake();
-      return;
-    }
-    if (remainingBudget(takesRef.current, prefs.limit) < MIN_TAKE) {
-      toast(AT_LONGEST);
       return;
     }
     if (prefs.countdown > 0) {
@@ -445,12 +436,12 @@ export function Camera() {
 
       <div className="cam-ui" data-typing={(typing && tab === 'text') || undefined}>
         <header className="cam-top">
-          {!problem && <TakeBar takes={takes} recording={recording} limit={prefs.limit} />}
+          {!problem && <TakeBar takes={takes} recording={recording} />}
           <div className="cam-top-row">
             <button type="button" className="cam-close" aria-label="Close the camera" onClick={() => void close()}>
               <X size={22} aria-hidden />
             </button>
-            {!problem && <Readout takes={takes} recording={recording} limit={prefs.limit} />}
+            {!problem && <Readout takes={takes} recording={recording} />}
           </div>
         </header>
 

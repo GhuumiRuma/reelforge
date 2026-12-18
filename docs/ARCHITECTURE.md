@@ -265,10 +265,10 @@ Three boundaries keep it extensible and safe:
   background-removal model, so filming gives the result the editor would. The cutout
   is sampled a few times a second and trails the picture by a beat.
 
-A take ends when the creator stops it, when its length or timer limit runs out, when
-the page is hidden or the GL context is lost, or when the camera ends. It is kept in
-every case, except one shorter than half a second or without data, which is dropped
-with a notice. Finishing hands the takes to `startProject`, which saves an empty
+There is no overall recording limit. A take ends when the creator stops it, an
+optional per-take timer expires, the page is hidden, the GL context is lost or
+the camera ends. Only takes shorter than half a second or without data are
+dropped, with a notice. Finishing hands the takes to `startProject`, which saves an empty
 project and queues the files as its pending import together with each take's playback
 speed (kept beside the file and applied by the project, never recorded into the
 picture). The editor imports them like any other footage, so takes need no storage of

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RecordingInfo } from '../../engine/live/session';
-import { outputSeconds, remainingBudget, totalDuration } from '../../engine/live/takes';
+import { outputSeconds, totalDuration } from '../../engine/live/takes';
 import type { Take } from '../../engine/live/takes';
 import { formatTime } from '../../lib/util';
 
@@ -12,7 +12,7 @@ export const TRAY_ID = 'cam-tray';
  * Seconds of finished video the take in progress has made so far, redrawn ten times a second. It lives here, not in the
  * screen, so only the two readouts redraw while filming.
  */
-function useLiveSeconds(recording: RecordingInfo | null, room: number): number {
+function useLiveSeconds(recording: RecordingInfo | null): number {
   const [now, setNow] = useState(() => performance.now());
   useEffect(() => {
     if (!recording) return;
@@ -21,39 +21,35 @@ function useLiveSeconds(recording: RecordingInfo | null, room: number): number {
     return () => clearInterval(id);
   }, [recording]);
   if (!recording) return 0;
-  return Math.min(Math.max(0, now - recording.startedAt) / 1000 / recording.speed, room);
+  return Math.max(0, now - recording.startedAt) / 1000 / recording.speed;
 }
 
 interface MeterProps {
   takes: readonly Take[];
   recording: RecordingInfo | null;
-  limit: number;
 }
 
-/** One segment for each take along the top, and one growing while a take is being recorded. */
-export function TakeBar({ takes, recording, limit }: MeterProps) {
-  const live = useLiveSeconds(recording, remainingBudget(takes, limit));
-  const used = totalDuration(takes) + live;
-  const span = Math.max(limit, used);
+/** Each segment shows its share of the finished video, including the take in progress. */
+export function TakeBar({ takes, recording }: MeterProps) {
+  const live = useLiveSeconds(recording);
+  const span = totalDuration(takes) + live;
   return (
     <div className="cam-takebar" aria-hidden>
       {takes.map((take) => (
         <i key={take.id} style={{ flexGrow: outputSeconds(take) / span }} />
       ))}
       {live > 0 && <i className="live" style={{ flexGrow: live / span }} />}
-      {span > used && <b style={{ flexGrow: (span - used) / span }} />}
     </div>
   );
 }
 
-/** How much video there is of how much is allowed. */
-export function Readout({ takes, recording, limit }: MeterProps) {
-  const live = useLiveSeconds(recording, remainingBudget(takes, limit));
+/** Elapsed time at the selected playback speeds. */
+export function Readout({ takes, recording }: MeterProps) {
+  const live = useLiveSeconds(recording);
   return (
     <div className="cam-readout tnum">
       {recording && <span className="cam-dot" aria-hidden />}
       <span>{formatTime(totalDuration(takes) + live)}</span>
-      <span className="cam-readout-limit">/ {formatTime(limit)}</span>
     </div>
   );
 }

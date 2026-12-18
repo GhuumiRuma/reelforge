@@ -49,7 +49,9 @@ Tap **New project** to select one or more saved clips, images, or GIFs. **Add fr
 
 ## MagicMirror
 
-Open **MagicMirror** on Home to save named looks with foundation, blush, contour, highlight, brows, eye, lash, and lip makeup. In the camera, open **MagicMirror** and apply a look before or during a take; the recorded video includes the effect. To add makeup to footage you already have, select a video or image on the timeline, tap **MagicMirror**, and apply a look. Editor makeup is non-destructive and included in preview and export. The tracker processes one face entirely on your device and leaves frames without a detected face unchanged.
+Open **MagicMirror** on Home to save named looks with foundation, blush, contour, highlight, brows, eye, lash and lip makeup, or import a StreamStudio FaceLook v1 file. Choose **Main face** or **Everyone** (up to four faces). The tracker runs on your device and leaves frames without a detected face unchanged.
+
+In the camera, apply a look before or during a take. The recording includes the effect until you tap **Turn off**. To keep the original footage untouched, record without makeup, then select a video or image on the timeline and tap **MagicMirror**. Editor makeup is non-destructive and included in preview and export.
 
 ## AssetAndy
 
@@ -67,13 +69,14 @@ Only download and clip videos you own or have permission to use, and follow the 
 
 Tap the camera button at the bottom of the home screen to film a vertical video the way you would in TikTok or Instagram Reels, then start a project from it. Allow camera and microphone access when asked. Browsers only offer the camera on a secure page, so use the installed app or the HTTPS site. If the microphone is unavailable the camera still records, without sound.
 
-- **Record:** tap the red button to start a take and tap it again to stop. Each take is a segment in the bar across the top, and the counter shows the length of the finished video against **Longest video** (15 seconds, 1 minute or 3 minutes). The undo button beside the record button deletes the last take.
+- **Record:** tap the red button to start a take and tap it again to stop. There's no app time limit on a take or the full video. Keep the camera open and leave enough storage on your device. The top bar shows each take's share of the video, and the counter shows the total playback time. The undo button beside the record button deletes the last take.
 - **Edit while you film:** the tabs under the picture change what is recorded, and they keep working during a take.
   - **Looks:** the 20 filters at the strength you choose.
   - **Green screen:** choose **Green screen** to remove a green or blue screen, or any color you tap on the picture with the eyedropper, or **Auto green screen** to find your outline without a screen. Auto green screen starts with a green transparency checker, then lets you replace it with a solid color, a gradient, an animated scene, a blurred copy of your own room or a photo/video from your device.
   - **Stickers** and **Text:** add emoji, badges and styled text, then drag, pinch and twist them on the picture. Tap one to select it, then delete it or, for text, change what it says.
   - **Frames:** vignette, film, neon, camcorder, polaroid and cinema bars.
-- **Side buttons:** flip between cameras; open **Options** for full-view framing, zoom and every focus/exposure/lens control the device reports; set the speed the next take plays at (0.3× to 3×; you still film in real time); set a 3 or 10 second countdown; stop each take after 5 to 30 seconds of finished video; switch the flash on (when the camera has one); and mirror the picture. Pinch an empty part of the picture to change zoom. Speed and the timer are locked while a take is running.
+- **Timer:** optionally count down for 3 or 10 seconds before recording. Leave **Stop each take after** set to **Off** to record until you tap Stop, or choose 5, 10, 15 or 30 seconds of finished video for hands-free takes.
+- **Side buttons:** flip between cameras; open **Options** for full-view framing, zoom and every focus/exposure/lens control the device reports; set the speed the next take plays at (0.3× to 3×; you still film in real time); switch the flash on (when the camera has one); and mirror the picture. Pinch an empty part of the picture to change zoom. Speed and the timer are locked while a take is running.
 - **Next:** tap **Next** to open a new project with every take as a clip, in the order you filmed them. The speed you picked for a take is the speed of its clip. The effects are baked into each take, so what you saw is what you get, and each clip stays an ordinary clip you can trim, split, caption and restyle. If the camera can't open (access refused, no camera, or a page that isn't secure), the screen says why and **Pick a video instead** starts a project from a file.
 
 Nothing is uploaded. Auto cutout runs the on-device model that Clip studio uses and downloads it once the first time. Going back with takes recorded asks before it discards them.

@@ -3875,6 +3875,7 @@ html[data-kb] .cx-bar {
 
 .cam-takebar {
   display: flex;
+  overflow: hidden;
   gap: 2px;
   height: 8px;
   padding: 2px;
@@ -3892,10 +3893,6 @@ html[data-kb] .cx-bar {
 
 .cam-takebar i.live {
   background: var(--accent-fill);
-}
-
-.cam-takebar b {
-  flex: 0 1 0%;
 }
 
 .cam-top-row {
@@ -3932,10 +3929,6 @@ html[data-kb] .cx-bar {
   color: var(--on-media-text);
   font-size: 14px;
   font-weight: 700;
-}
-
-.cam-readout-limit {
-  font-weight: 500;
 }
 
 .cam-dot {

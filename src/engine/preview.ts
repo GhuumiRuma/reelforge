@@ -369,7 +369,6 @@ export class PreviewEngine {
       provider: this.provider,
       texts: this.texts,
       makeup: this.makeup,
-      playing: this.isPlaying,
       seed: Math.floor(t * p.fps),
     });
     this.comp.render(spec);

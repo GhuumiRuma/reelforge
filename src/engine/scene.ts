@@ -43,8 +43,6 @@ export interface SceneContext {
   provider: FrameProvider;
   texts: TextCache;
   makeup?: MakeupFrames;
-  /** Source time is used only to throttle tracking during live playback. */
-  playing?: boolean;
   seed: number;
 }
 
@@ -364,7 +362,7 @@ function itemTexture(item: MainItem | OverlayItem, t: number, ctx: SceneContext)
   let st = sourceTime(item, t);
   if (a) st = clamp(st, 0, Math.max(0, a.duration - 0.001));
   const raw = ctx.provider.video(item, st);
-  const f = raw && (ctx.makeup?.apply(item.id, raw, item.makeup, ctx.playing ? st : undefined) ?? raw);
+  const f = raw && (ctx.makeup?.apply(item.id, raw, item.makeup) ?? raw);
   return f
     ? {
         ref: { key: 'vid:' + item.id, source: f.source, version: f.version },

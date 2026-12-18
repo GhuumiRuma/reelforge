@@ -37,7 +37,16 @@ function setup(front = camera('user', 3), back = camera('environment', 2)) {
   });
   vi.stubGlobal('window', { isSecureContext: true });
   vi.stubGlobal('MediaStream', Stream);
-  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  vi.stubGlobal('MediaRecorder', class {
+    static isTypeSupported() { return true; }
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() {}
+    stop() {
+      this.ondataavailable?.({ data: new Blob(['video']) });
+      this.onstop?.();
+    }
+  });
   vi.stubGlobal('HTMLCanvasElement', class { captureStream() {} });
   vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
@@ -45,6 +54,7 @@ function setup(front = camera('user', 3), back = camera('environment', 2)) {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     createElement: () => ({
+      captureStream: () => ({ getVideoTracks: () => [{ stop: vi.fn() }] }),
       style: {},
       setAttribute: vi.fn(),
       remove: vi.fn(),
@@ -67,7 +77,46 @@ function setup(front = camera('user', 3), back = camera('environment', 2)) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('recording takes', () => {
+  it('keeps recording beyond the former maximum and accepts another take after a manual stop', async () => {
+    vi.useFakeTimers();
+    const { session, callbacks } = setup();
+    try {
+      await session.open();
+      expect(session.startTake(1, 0)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(3_600_000);
+      expect(callbacks.onRecording).not.toHaveBeenCalledWith(null);
+      await session.stopTake();
+      expect(callbacks.onTake).toHaveBeenCalledWith(expect.objectContaining({ seconds: 3600, speed: 1 }));
+      expect(session.startTake(0.5)).toBe(true);
+      vi.advanceTimersByTime(200_000);
+      expect(callbacks.onTake).toHaveBeenCalledTimes(1);
+      await session.stopTake();
+      expect(callbacks.onTake).toHaveBeenCalledTimes(2);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it.each([0.5, 2])('honors an optional five-second finished take at %s×', async (speed) => {
+    vi.useFakeTimers();
+    const { session, callbacks } = setup();
+    try {
+      await session.open();
+      expect(session.startTake(speed, 5)).toBe(true);
+      vi.advanceTimersByTime(5000 * speed - 1);
+      expect(callbacks.onTake).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(callbacks.onTake).toHaveBeenCalledWith(expect.objectContaining({ seconds: 5 * speed, speed }));
+    } finally {
+      session.dispose();
+    }
+  });
 });
 
 describe('opening the camera at its widest view', () => {
