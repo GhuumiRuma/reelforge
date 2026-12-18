@@ -22,9 +22,15 @@ function landmarks(shift = 0) {
   set(454, 700, 450);
   set(10, 500, 200);
   set(152, 500, 750);
-  const eyes = [[[33, 246, 161, 160, 159, 158, 157, 173, 133], 370, 460], [[263, 466, 388, 387, 386, 385, 384, 398, 362], 630, 540]] as const;
-  for (const [lid, outer, inner] of eyes) {
-    lid.forEach((index, i) => set(index, outer + (inner - outer) * i / 8, 400 - 16 * Math.sin(Math.PI * i / 8)));
+  const eyes = [
+    [[33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133], [130, 247, 30, 29, 27, 28, 56, 190, 243], 370, 460],
+    [[263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362], [359, 467, 260, 259, 257, 258, 286, 414, 463], 630, 540],
+  ] as const;
+  for (const [upper, lower, fold, outer, inner] of eyes) {
+    const along = (i: number) => outer + (inner - outer) * i / 8;
+    lower.forEach((index, i) => set(index, along(i), 400 + 8 * Math.sin(Math.PI * i / 8)));
+    fold.forEach((index, i) => set(index, along(i), 398 - 30 * Math.sin(Math.PI * i / 8)));
+    upper.forEach((index, i) => set(index, along(i), 400 - 16 * Math.sin(Math.PI * i / 8)));
   }
   return points;
 }
@@ -80,6 +86,45 @@ it('reuses the output canvas but repaints for each decoded frame', async () => {
   expect(b.source).toMatchObject({ width: 1280, height: 720 });
   expect(detect).toHaveBeenCalledTimes(2);
   expect(putImageData.mock.calls.length).toBeGreaterThan(painted);
+});
+
+it('glints a shimmering shadow as points of light at the picture resolution that stay fixed to the lid', async () => {
+  const { frames, drawImage, putImageData } = await setup();
+  const source = document.createElement('canvas');
+  // Each glint sheet is put into its own canvas and drawn once at the frame position it covers.
+  const glints = () => drawImage.mock.calls.filter((call) => call.length === 3 && call[1] > 0).map(([sheet, left, top]) => {
+    const image = putImageData.mock.calls.map((put) => put[0]).reverse()
+      .find((data) => data.width === sheet.width && data.height === sheet.height);
+    const lit: [number, number][] = [];
+    for (let p = 0; p < image.width * image.height; p++) {
+      if (image.data[p * 4 + 3]) lit.push([left + p % image.width, top + Math.floor(p / image.width)]);
+    }
+    return { left, top, lit, data: image.data };
+  });
+  const look = (shimmer: number) => readFaceLook({ makeup: { eyeshadow: { on: true, opacity: 0.6, shimmer } } });
+
+  frames.apply('clip', { source, version: 1 }, look(1));
+  const [here] = glints();
+  expect(here.lit.length).toBeGreaterThan(20);
+  // Pinpoints scattered over the lids, between each fold and lash line, not a tinted patch.
+  expect(here.lit.length).toBeLessThan(0.25 * here.data.length / 4);
+  for (const [x, y] of here.lit) {
+    expect(x > 362 && x < 468 || x > 532 && x < 638).toBe(true);
+    expect(y).toBeGreaterThan(362);
+    expect(y).toBeLessThan(404);
+  }
+
+  drawImage.mockClear();
+  putImageData.mockClear();
+  detect.mockReturnValueOnce({ faceLandmarks: [landmarks(200)] });
+  frames.apply('clip', { source, version: 2 }, look(1));
+  const [moved] = glints();
+  expect([moved.left - here.left, moved.top - here.top]).toEqual([200, 0]);
+  expect(moved.data).toEqual(here.data);
+
+  drawImage.mockClear();
+  frames.apply('clip', { source, version: 3 }, look(0));
+  expect(glints()).toEqual([]);
 });
 
 it('tracks the captured pixels once per camera frame and drops paint immediately on losing the face', async () => {

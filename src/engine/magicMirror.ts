@@ -3,7 +3,7 @@ import { toFaceLook, type Makeup } from '../lib/magicMirror';
 import { activeLook, choices, linerColor, type FaceLook } from '../lib/faceLook';
 import { clamp } from '../lib/util';
 import {
-  cellAround, EYES as EYE_MESH, FaceMasks, faceYaw, REGIONS, smoothStep, visibleAt, type FaceCell, type FaceShape, type Plane,
+  align, cellAround, EYES as EYE_MESH, FaceMasks, faceYaw, REGIONS, smoothStep, visibleAt, type FaceCell, type FaceShape, type Plane,
 } from './makeupMasks';
 import type { FrameSource } from './scene';
 import loader from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js?url';
@@ -156,6 +156,9 @@ const scratch = {
   soft: undefined as HTMLCanvasElement | undefined,
   work: undefined as HTMLCanvasElement | undefined,
   values: new Float32Array(0),
+  light: new Float32Array(0),
+  glints: new Float32Array(0),
+  glintCanvas: undefined as HTMLCanvasElement | undefined,
 };
 
 // Scattered specks of varied brightness, so shimmer sparkles instead of forming a regular grid of dots.
@@ -175,6 +178,146 @@ function glitterFor(size: number) {
     scratch.glitter.set(size, glitter);
   }
   return glitter;
+}
+
+const lumaAt = (picture: Uint8ClampedArray, i: number) =>
+  (0.2126 * picture[i * 4] + 0.7152 * picture[i * 4 + 1] + 0.0722 * picture[i * 4 + 2]) / 255;
+
+// Where the bare lid catches the light, from 0 on its shaded parts to 1 on its brightest, measured against the lid's own
+// average so it follows the lighting whatever the skin tone or exposure.
+function litLid(lid: Float32Array, picture: Uint8ClampedArray, count: number) {
+  if (scratch.light.length !== count) scratch.light = new Float32Array(count);
+  const light = scratch.light;
+  let sum = 0;
+  let weight = 0;
+  for (let i = 0; i < count; i++) {
+    if (lid[i] < 0.5) continue;
+    sum += lid[i] * lumaAt(picture, i);
+    weight += lid[i];
+  }
+  const mean = weight ? sum / weight : 0.5;
+  for (let i = 0; i < count; i++) light[i] = lid[i] > 0.01 ? smoothStep(mean - 0.03, mean + 0.1, lumaAt(picture, i)) : 0;
+  return light;
+}
+
+interface Glints {
+  cell: FaceCell;
+  size: number;
+  lid: Float32Array;
+  light: Float32Array;
+  sheen: Float32Array;
+  // Where the glints' grid is fixed to the face, in the cell's own frame, and how the head is turned.
+  anchor: { x: number; y: number };
+  pose: [number, number, number];
+  ink: RGB;
+  amount: number;
+}
+
+/**
+ * The glints of a shimmering shadow, drawn at the picture's own resolution so each is a point of light rather than a
+ * blurred fleck. They sit on a grid fixed to the face, so they stay put on the lid; most are faint and a few bright, the
+ * way pigment flakes catch the light; and they gather where the lid is lit. Each flake faces its own way, so they
+ * twinkle as the head turns.
+ */
+function sparkle(ctx: CanvasRenderingContext2D, { cell, size, lid, light, sheen, anchor, pose, ink, amount }: Glints) {
+  let c0 = size;
+  let c1 = -1;
+  let r0 = size;
+  let r1 = -1;
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (lid[r * size + c] <= 0.04) continue;
+      c0 = Math.min(c0, c);
+      c1 = Math.max(c1, c);
+      r0 = Math.min(r0, r);
+      r1 = Math.max(r1, r);
+    }
+  }
+  if (c1 < 0) return;
+  const x0 = (c0 / size - 0.5) * cell.width;
+  const x1 = ((c1 + 1) / size - 0.5) * cell.width;
+  const y0 = (r0 / size - 0.5) * cell.height;
+  const y1 = ((r1 + 1) / size - 0.5) * cell.height;
+  const cos = Math.cos(cell.roll);
+  const sin = Math.sin(cell.roll);
+  const toPicture = (x: number, y: number) => [cell.cx + x * cos - y * sin, cell.cy + x * sin + y * cos];
+  const corners = [toPicture(x0, y0), toPicture(x1, y0), toPicture(x1, y1), toPicture(x0, y1)];
+  const left = Math.max(0, Math.floor(Math.min(...corners.map((p) => p[0]))) - 3);
+  const top = Math.max(0, Math.floor(Math.min(...corners.map((p) => p[1]))) - 3);
+  const width = Math.min(ctx.canvas.width, Math.ceil(Math.max(...corners.map((p) => p[0]))) + 3) - left;
+  const height = Math.min(ctx.canvas.height, Math.ceil(Math.max(...corners.map((p) => p[1]))) + 3) - top;
+  if (width <= 0 || height <= 0) return;
+  if (scratch.glints.length < width * height * 3) scratch.glints = new Float32Array(width * height * 3);
+  const glow = scratch.glints;
+  glow.fill(0, 0, width * height * 3);
+
+  const at = (plane: Float32Array, x: number, y: number) => {
+    const u = (x / cell.width + 0.5) * size - 0.5;
+    const w = (y / cell.height + 0.5) * size - 0.5;
+    const c = Math.floor(u);
+    const r = Math.floor(w);
+    if (c < 0 || r < 0 || c >= size - 1 || r >= size - 1) return 0;
+    const fu = u - c;
+    const fw = w - r;
+    const i = r * size + c;
+    return (plane[i] * (1 - fu) + plane[i + 1] * fu) * (1 - fw) + (plane[i + size] * (1 - fu) + plane[i + size + 1] * fu) * fw;
+  };
+  const splat = (px: number, py: number, sigma: number, reach: number, strength: number, tint: RGB) => {
+    const cx = Math.floor(px);
+    const cy = Math.floor(py);
+    for (let y = Math.max(cy - reach, 0); y <= Math.min(cy + reach, height - 1); y++) {
+      for (let x = Math.max(cx - reach, 0); x <= Math.min(cx + reach, width - 1); x++) {
+        const weight = strength * Math.exp(-((x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2) / (2 * sigma * sigma));
+        const k = (y * width + x) * 3;
+        glow[k] += weight * tint[0];
+        glow[k + 1] += weight * tint[1];
+        glow[k + 2] += weight * tint[2];
+      }
+    }
+  };
+
+  // About 220 flakes across the width of the face.
+  const step = Math.max(1.2, 0.0045 * cell.faceWidth);
+  for (let j = Math.floor((y0 - anchor.y) / step); j <= Math.ceil((y1 - anchor.y) / step); j++) {
+    for (let i = Math.floor((x0 - anchor.x) / step); i <= Math.ceil((x1 - anchor.x) / step); i++) {
+      const x = anchor.x + (i + hash(i * 1.31 + 0.17, j * 0.73 + 4.1)) * step;
+      const y = anchor.y + (j + hash(i * 0.59 + 9.3, j * 1.83 + 0.7)) * step;
+      const onLid = at(lid, x, y);
+      if (onLid < 0.05) continue;
+      const turn = 2 * Math.PI * hash(i * 0.83 + 1.9, j * 1.27 + 8.3)
+        + (hash(i * 1.13 + 2.6, j * 0.67 + 3.3) - 0.5) * 300 * pose[0]
+        + (hash(i * 0.47 + 7.7, j * 1.51 + 5.2) - 0.5) * 300 * pose[1]
+        + (hash(i * 1.71 + 4.4, j * 0.29 + 6.1) - 0.5) * 40 * pose[2];
+      const twinkle = Math.max(0, Math.cos(turn)) ** 3;
+      const bright = hash(i * 2.07 + 5.3, j * 0.41 + 13.9) ** 5;
+      const facing = Math.max(at(light, x, y), at(sheen, x, y));
+      // Where the shadow is packed on, not its blended edge, which would otherwise string glints along the fold.
+      const strength = 1.1 * amount * smoothStep(0.15, 0.85, onLid) * (0.35 + 0.65 * facing) * (0.12 + 0.88 * bright) * twinkle;
+      if (strength < 0.01) continue;
+      const [px, py] = toPicture(x, y);
+      const tint = blend(ink, [1, 1, 1], 0.3 + 0.6 * bright);
+      splat(px - left, py - top, 0.5, 1, strength, tint);
+      // The brightest bloom a little, as a point of light does through a camera lens.
+      if (bright > 0.7) splat(px - left, py - top, 1, 2, strength * 0.6 * (bright - 0.7) / 0.3, tint);
+    }
+  }
+
+  const sheet = scratch.glintCanvas = canvas(width, height, scratch.glintCanvas);
+  const sheetCtx = sheet.getContext('2d')!;
+  const image = sheetCtx.createImageData(width, height);
+  for (let p = 0, k = 0; p < width * height; p++, k += 3) {
+    if (!(glow[k] || glow[k + 1] || glow[k + 2])) continue;
+    image.data[p * 4] = Math.min(255, Math.round(glow[k] * 255));
+    image.data[p * 4 + 1] = Math.min(255, Math.round(glow[k + 1] * 255));
+    image.data[p * 4 + 2] = Math.min(255, Math.round(glow[k + 2] * 255));
+    image.data[p * 4 + 3] = 255;
+  }
+  sheetCtx.putImageData(image, 0, 0);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(sheet, left, top);
+  ctx.restore();
 }
 
 // StreamStudio's colour estimate: the middle colour of the spots the skin mask is sure of, then the mean of those near it,
@@ -463,13 +606,21 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
       const amount = shadow.shimmer * shadow.opacity;
       solid(scaled(lid, amount, true), rgb(shadow.color).map((c) => c * 0.18) as RGB, 'lighter');
       if (built.has('lidSheen')) {
-        // Light catching the middle of the lid, sparkling there in the shadow's own colour rather than in white specks.
+        // A satin sheen in the shadow's own colour that brightens the parts of the lid already catching the light, most
+        // across its rounded middle, and glints of the pigment there.
         const sheen = masks.plane('lidSheen');
         const shine = blend(rgb(shadow.color), [1, 1, 1], 0.6);
-        solid(scaled(sheen, amount * 0.5, true), shine, 'screen');
-        const glitter = glitterFor(size);
-        for (let i = 0; i < count; i++) values[i] = glitter[i] * 0.5 * smoothStep(0, 1, lid[i]) * (0.3 + 0.7 * sheen[i]) * amount;
-        solid(values, shine, 'lighter');
+        const light = litLid(lid, picture, count);
+        for (let i = 0; i < count; i++) values[i] = smoothStep(0, 1, lid[i]) * (0.35 * sheen[i] + 0.65 * light[i]) * amount * 0.45;
+        solid(values, shine, 'screen');
+        const point = (index: number) => align(cell, points[index * 3], points[index * 3 + 1]);
+        const nose = point(REGIONS.noseTip);
+        const [right, left] = EYE_MESH.map((eye) => point(eye.inner));
+        sparkle(ctx, {
+          cell, size, lid, light, sheen, ink: rgb(shadow.color), amount: amount * fade,
+          anchor: { x: (right.x + left.x) / 2, y: (right.y + left.y) / 2 },
+          pose: [nose.x / cell.faceWidth, nose.y / cell.faceWidth, cell.roll],
+        });
       }
     }
   }
