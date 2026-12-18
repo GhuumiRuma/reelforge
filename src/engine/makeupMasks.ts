@@ -56,6 +56,14 @@ export const REGIONS = {
   sideRight: [67, 103, 54, 21, 162, 127, 234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152],
   sideLeft: [297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152],
   hollowRight: 93, hollowLeft: 323,
+  // The middle of the nose from between the brows down to the tip, and each side of its bridge level with each of those
+  // points from the inner corners of the eyes down.
+  noseRidge: [9, 168, 6, 197, 195, 5, 4, 1],
+  noseSideRight: [193, 122, 196, 3, 51, 45],
+  noseSideLeft: [417, 351, 419, 248, 281, 275],
+  // The top of each cheekbone, from below the outer half of the eye out and up toward the temple.
+  cheekboneRight: [118, 117, 111, 143, 139],
+  cheekboneLeft: [347, 346, 340, 372, 368],
   lipsOuter: [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146],
   lipsInner: [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95],
 };
@@ -533,6 +541,7 @@ export class FaceMasks {
   private readonly raster: MaskRaster;
   private readonly planes = new Map<Plane, Float32Array>();
   private outline?: Float32Array;
+  private fine?: Float32Array;
   private aligned: Vec[] = [];
   private cell!: FaceCell;
   private farSide = 0;
@@ -1112,9 +1121,17 @@ export class FaceMasks {
     const fw = this.faceWidth;
     const soft = clamp(shape.highlightSoftness, 0, 1);
     const sides = [
-      { eye: EYES[0], mouth: REGIONS.mouthRight, ear: REGIONS.rightEdge, outward: -1, edge: REGIONS.sideRight, hollow: REGIONS.hollowRight },
-      { eye: EYES[1], mouth: REGIONS.mouthLeft, ear: REGIONS.leftEdge, outward: 1, edge: REGIONS.sideLeft, hollow: REGIONS.hollowLeft },
+      {
+        eye: EYES[0], mouth: REGIONS.mouthRight, ear: REGIONS.rightEdge, outward: -1, edge: REGIONS.sideRight, hollow: REGIONS.hollowRight,
+        nose: REGIONS.noseSideRight, cheekbone: REGIONS.cheekboneRight,
+      },
+      {
+        eye: EYES[1], mouth: REGIONS.mouthLeft, ear: REGIONS.leftEdge, outward: 1, edge: REGIONS.sideLeft, hollow: REGIONS.hollowLeft,
+        nose: REGIONS.noseSideLeft, cheekbone: REGIONS.cheekboneLeft,
+      },
     ];
+    // The nose's lines are narrow, so they go on a plane of their own that is barely blurred and is laid over the rest.
+    const fine = (contour || highlight) ? (this.fine ??= new Float32Array(this.size * this.size)) : undefined;
     for (const side of sides) {
       const eyeCorner = this.at(side.eye.outer);
       const mouth = this.at(side.mouth);
@@ -1160,35 +1177,25 @@ export class FaceMasks {
         for (let k = 0; k + 2 <= steps; k++) {
           this.fill(contour, ribbon(line.slice(k, k + 3), wedge.slice(k, k + 3)), 'strongest', (0.95 - 0.6 * (k + 1) / steps) * keep);
         }
-        // The side of the nose, from the inner end of the brow toward the nostril.
-        const bridgeTop = this.at(REGIONS.noseBridge);
-        const axisFull = sub(this.at(REGIONS.noseTip), bridgeTop);
-        const axisLength = length(axisFull);
-        if (axisLength > 1e-4) {
-          const axis = mul(axisFull, 1 / axisLength);
-          const inner = sub(this.at(side.eye.inner), bridgeTop);
-          const lateral = sub(inner, mul(axis, dot(inner, axis)));
-          this.stripe(contour, [
-            add(add(bridgeTop, mul(axis, 0.05 * axisLength)), mul(lateral, 0.95)),
-            add(add(bridgeTop, mul(axis, 0.5 * axisLength)), mul(lateral, 0.9)),
-            add(add(bridgeTop, mul(axis, 0.85 * axisLength)), lateral),
-          ], 0.02 * fw, 0.7 * keep);
-        }
       }
       if (highlight) {
-        // Bigger as it gets softer, so the blur at the end spreads it rather than wearing it away.
-        const grow = 1 + 0.8 * soft;
-        const bone = add(lerp(eyeCorner, ear, 0.55), v(0, 0.06 * fw));
-        const tilt = 15 * Math.PI / 180;
-        this.blob(highlight, bone, v(side.outward * Math.cos(tilt), -Math.sin(tilt)), 0.09 * fw * grow, 0.045 * fw * grow, keep);
+        // The top of the cheekbone, above the hollow's shade, from below the outer half of the eye curving up toward the
+        // temple: fullest on the bone itself, thinning and fading as it climbs.
+        const grow = 1 + 0.5 * soft;
+        const bone = subdivide(this.gather(side.cheekbone), 3);
+        const n = bone.length;
+        const half = bone.map((_, i) => alongValues([0.012, 0.02, 0.022, 0.016, 0.008], i / (n - 1)) * fw * grow);
+        for (let j = 0; j + 2 < n; j++) {
+          const strength = alongValues([0.4, 0.85, 0.9, 0.6, 0.15], (j + 1) / (n - 1));
+          this.fill(highlight, ribbon(bone.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength * keep);
+        }
       }
     }
     if (highlight) {
       const grow = 1 + 0.8 * soft;
-      const bridge = this.at(REGIONS.noseBridge);
-      const tip = this.at(REGIONS.noseTip);
-      this.stripe(highlight, [lerp(bridge, tip, 0.1), lerp(bridge, tip, 0.8)], (0.015 + 0.03 * soft) * fw, 1);
-      this.blob(highlight, lerp(this.at(REGIONS.forehead), bridge, 0.4), UNIT_X, 0.16 * fw * grow, 0.08 * fw * grow, 0.6);
+      // A soft glow up the middle of the forehead from between the brows, then the chin and the cupid's bow.
+      const between = this.at(REGIONS.noseRidge[0]);
+      this.blob(highlight, lerp(this.at(REGIONS.forehead), between, 0.6), UP, 0.12 * fw * grow, 0.06 * fw * grow, 0.55);
       this.blob(highlight, lerp(this.at(REGIONS.chin), this.at(REGIONS.lowerLipBottom), 0.3), UNIT_X, 0.07 * fw * grow, 0.04 * fw * grow, 0.7);
       this.blob(highlight, add(this.at(REGIONS.upperLipTop), mul(UP, 0.03 * fw)), UNIT_X, 0.05 * fw * grow, 0.02 * fw * grow, 0.6);
     }
@@ -1204,11 +1211,71 @@ export class FaceMasks {
       this.soften(contour, 0.03);
       this.cutToFace(contour);
       this.soften(contour, 0.004);
+      fine!.fill(0);
+      for (const side of sides) this.drawNoseSide(fine!, side.nose, side.eye, this.keepSide(side.outward));
+      this.soften(fine!, 0.016);
+      this.cutToSkin(fine!, 1.3);
+      for (let i = 0; i < contour.length; i++) contour[i] = Math.max(contour[i], fine![i]);
     }
     if (highlight) {
       // Spreading the shapes thins them out, so a softer highlight is also lifted to keep its glow.
       this.soften(highlight, 0.008 + 0.05 * soft);
       this.cutToSkin(highlight, 1 + 0.7 * soft);
+      fine!.fill(0);
+      this.drawNoseHighlight(fine!, soft);
+      for (const side of sides) this.drawBrowBone(fine!, side.eye, soft, this.keepSide(side.outward));
+      this.soften(fine!, 0.01 + 0.016 * soft);
+      this.cutToSkin(fine!, 1.2 + 0.4 * soft);
+      for (let i = 0; i < highlight.length; i++) highlight[i] = Math.max(highlight[i], fine![i]);
     }
+  }
+
+  // Contour down one side of the nose as it is drawn by hand: from under the inner end of the brow, curving in past the
+  // inner corner of the eye onto the side of the bridge, then straight down just outside the bridge to the ball of the
+  // nose, strongest along the bridge and fading into the brow and at the tip.
+  private drawNoseSide(plane: Float32Array, nose: number[], eye: Eye, keep: number) {
+    if (keep <= 0) return;
+    const fw = this.faceWidth;
+    const ridge = REGIONS.noseRidge;
+    const browHead = lerp(this.at(eye.browLower[4]), this.at(eye.browUpper[4]), 0.2);
+    // Each point just outside the edge of the bridge, a quarter of the way again out from the middle of the nose.
+    const sideOf = nose.map((index, k) => lerp(this.at(ridge[k + 1]), this.at(index), 1.25));
+    const line = subdivide([browHead, ...sideOf], 3);
+    const n = line.length;
+    const halves = [0.02, 0.018, 0.016, 0.016, 0.016, 0.017, 0.014];
+    const strengths = [0.3, 0.7, 0.9, 0.9, 0.85, 0.65, 0.3];
+    const half = line.map((_, i) => alongValues(halves, i / (n - 1)) * fw);
+    for (let j = 0; j + 2 < n; j++) {
+      const strength = alongValues(strengths, (j + 1) / (n - 1));
+      this.fill(plane, ribbon(line.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength * keep);
+    }
+  }
+
+  // Highlight on the nose as it is placed by hand: a thin line down the middle of the bridge from between the brows,
+  // stopping short of the tip so the nose looks lifted, and a separate small dot on the ball of the tip.
+  private drawNoseHighlight(plane: Float32Array, soft: number) {
+    const fw = this.faceWidth;
+    const ridge = this.gather(REGIONS.noseRidge);
+    // Between the brows to above the tip (the first five points); a little wider where it fans out between the brows,
+    // fading in from the forehead's glow and out before the tip.
+    const line = subdivide(ridge.slice(0, 5), 3);
+    const n = line.length;
+    const width = (0.01 + 0.008 * soft) * fw;
+    const half = line.map((_, i) => width * alongValues([0.8, 1.3, 1, 0.9, 0.55], i / (n - 1)));
+    for (let j = 0; j + 2 < n; j++) {
+      const strength = alongValues([0.2, 0.85, 1, 0.95, 0.45], (j + 1) / (n - 1));
+      this.fill(plane, ribbon(line.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength);
+    }
+    const tip = lerp(this.at(REGIONS.noseRidge[6]), this.at(REGIONS.noseRidge[7]), 0.3);
+    const grow = 1 + 0.4 * soft;
+    this.blob(plane, tip, UNIT_X, 0.032 * fw * grow, 0.024 * fw * grow, 1, 0.7);
+  }
+
+  // A thin sweep along the brow bone, under the arch of the brow out to its tail.
+  private drawBrowBone(plane: Float32Array, eye: Eye, soft: number, keep: number) {
+    if (keep <= 0) return;
+    const fw = this.faceWidth;
+    const arch = this.gather([eye.browLower[2], eye.browLower[1], eye.browLower[0]]).map((point) => add(point, mul(DOWN, 0.025 * fw)));
+    this.stripe(plane, arch, (0.009 + 0.006 * soft) * fw, 0.5 * keep);
   }
 }

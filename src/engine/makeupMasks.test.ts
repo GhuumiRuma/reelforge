@@ -217,6 +217,40 @@ it('follows the edge of the jaw down onto its underside when the head is tipped 
   expect(back.at('contour', x, y - 20)).toBeLessThan(back.at('contour', x, y + 30) / 2);
 });
 
+// The outlined face with a nose down the middle from between the brows (y = 200) to its tip (y = 358), its bridge 15 px
+// either side of the middle.
+function nosed() {
+  const points = outlined();
+  const set = (index: number, x: number, y: number) => {
+    points[index * 3] = x;
+    points[index * 3 + 1] = y;
+  };
+  const heights = [200, 250, 275, 300, 320, 335, 348, 358];
+  REGIONS.noseRidge.forEach((index, k) => set(index, 300, heights[k]));
+  REGIONS.noseSideRight.forEach((index, k) => set(index, 285, heights[k + 1]));
+  REGIONS.noseSideLeft.forEach((index, k) => set(index, 315, heights[k + 1]));
+  return points;
+}
+
+it('shades each side of the nose bridge and lights its middle and its tip, as it is done by hand', () => {
+  const { at } = draw(['contour', 'highlight'], nosed());
+  for (const y of [275, 300]) {
+    // Shade just outside the bridge, fading out over the cheek and leaving the middle of the nose bare.
+    const side = at('contour', 282, y);
+    expect(side).toBeGreaterThan(0.5);
+    expect(at('contour', 270, y)).toBeLessThan(side * 0.6);
+    expect(at('contour', 300, y)).toBeLessThan(side / 4);
+    // A narrow line of light down the middle that doesn't spread onto the shaded side.
+    expect(at('highlight', 300, y)).toBeGreaterThan(0.6);
+    expect(at('highlight', 282, y)).toBeLessThan(0.15);
+  }
+  // The line stops short of the tip, which has a dot of its own; the shade fades out there.
+  const tip = at('highlight', 300, 351);
+  expect(tip).toBeGreaterThan(0.6);
+  expect(at('highlight', 300, 330)).toBeLessThan(Math.min(tip, at('highlight', 300, 275)) / 2);
+  expect(at('contour', 282, 351)).toBeLessThan(0.2);
+});
+
 it('keeps a closed eye shut and draws no waterline or long lower lashes on it', () => {
   const open = draw(['waterline', 'lowerLashes']);
   const shut = draw(['waterline', 'lowerLashes'], face(0));
