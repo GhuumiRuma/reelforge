@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { BackupExtra } from '../lib/backup';
 import type { LibrarySettings } from '../lib/cloudLibrary';
 
 /** A feature Reelly? Experimental is trying, as its Experimental features sheet lists it. */
@@ -134,4 +135,19 @@ export interface Experimental {
     /** Fills the setup field from Stream Studio's QR code; renders nothing where the camera can't read QR codes. */
     ScanButton: ComponentType<{ disabled?: boolean; onScan: (code: string) => void }>;
   } | null;
+  /**
+   * The Newsroom: a presenter's desk with a show rundown, scripts, a teleprompter and recording, opened from Home.
+   * Null outside the experimental build, where there is no Newsroom to open and no button for it.
+   */
+  Newsroom: {
+    /** The screen for the `#/newsroom` route. */
+    Screen: ComponentType;
+    /** Home's button for it, laid out like the other buttons in Home's actions. */
+    HomeButton: ComponentType;
+  } | null;
+  /**
+   * The data experimental features keep of their own, which a backup carries and a restore merges back (see
+   * `BackupExtra`): the Newsroom's shows, scripts and takes. Empty outside the experimental build.
+   */
+  BackupExtras: readonly BackupExtra[];
 }

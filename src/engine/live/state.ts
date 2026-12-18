@@ -5,6 +5,7 @@
  */
 import type { BackgroundRemoval } from '../../types';
 import type { Makeup } from '../../lib/magicMirror';
+import { normalizeMakeup } from '../../lib/magicMirror';
 import { normalizeBackgroundRemoval } from '../../lib/background';
 import { clamp, hexToRgb, uid } from '../../lib/util';
 
@@ -90,6 +91,12 @@ export interface LiveState {
   items: LiveItem[];
 }
 
+/**
+ * How the picture looks, apart from what is placed on it and which camera is in use: the grade, the makeup, the cutout
+ * and its backdrop, the frame, and the zoom and framing. A set of these that was kept can be taken on again in one go.
+ */
+export type LivePicture = Pick<LiveState, 'look' | 'lookAmount' | 'makeup' | 'green' | 'backdrop' | 'frame' | 'camera'>;
+
 /** Stickers and text together stop here, so the picture stays readable and the GPU memory bounded. */
 export const MAX_ITEMS = 24;
 export const MIN_SCALE = 0.2;
@@ -128,6 +135,7 @@ export type LiveAction =
   | { type: 'frame'; id: string }
   | { type: 'mirror'; on: boolean }
   | { type: 'camera'; patch: CameraPatch }
+  | { type: 'preset'; value: Partial<LivePicture> }
   | { type: 'add'; item: LiveItem }
   | { type: 'update'; id: string; patch: ItemPatch }
   | { type: 'remove'; id: string }
@@ -148,6 +156,48 @@ function mergeGreen(prev: GreenState, patch: Partial<GreenState>): GreenState {
   if (finite(patch.smoothness)) next.smoothness = patch.smoothness;
   if (finite(patch.feather)) next.feather = patch.feather;
   return normalizeBackgroundRemoval(next);
+}
+
+/** An effect id read as text, or `none` when it isn't one a person could have chosen. */
+const effectId = (v: unknown): string => (typeof v === 'string' && v !== '' && v.length <= 64 ? v : 'none');
+
+const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {});
+
+/**
+ * The picture settings in a value, from a kept look or a whole state. Anything missing or unusable falls back to where
+ * the camera starts, so a look names the whole picture and never inherits what was on before it. The photo or video
+ * backdrop is the person's own file, kept only in the session, so it reads as no backdrop. As with the green screen and
+ * backdrop actions, a cutout always has a backdrop to show and a backdrop always has a cutout to show it through.
+ */
+function pictureFrom(value: unknown): LivePicture {
+  const v = asRecord(value);
+  const cam = asRecord(v.camera);
+  let green = mergeGreen({ ...DEFAULT_GREEN }, asRecord(v.green) as Partial<GreenState>);
+  let backdrop = v.backdrop === 'media' ? 'none' : effectId(v.backdrop);
+  if (backdrop !== 'none' && green.mode === 'off') green = mergeGreen(green, { mode: 'subject' });
+  if (green.mode === 'subject' && backdrop === 'none') backdrop = AUTO_GREEN_BACKDROP;
+  return {
+    look: effectId(v.look),
+    lookAmount: finite(v.lookAmount) ? clamp(v.lookAmount, 0, 1) : 1,
+    makeup: normalizeMakeup(v.makeup),
+    green,
+    backdrop,
+    frame: effectId(v.frame),
+    camera: {
+      zoom: finite(cam.zoom) ? clamp(cam.zoom, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM) : MIN_CAMERA_ZOOM,
+      framing: cam.framing === 'fill' ? 'fill' : 'fit',
+    },
+  };
+}
+
+/** The picture settings of a state, as a value to keep. Taking it on again makes the same picture. */
+export function pictureOf(state: LiveState): LivePicture {
+  return pictureFrom(state);
+}
+
+/** A picture read back from storage or a backup, or null when the value isn't an object. */
+export function readPicture(raw: unknown): LivePicture | null {
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? pictureFrom(raw) : null;
 }
 
 function patchItem(item: LiveItem, patch: ItemPatch): LiveItem {
@@ -197,6 +247,8 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
       };
       return camera.framing === state.camera.framing && camera.zoom === state.camera.zoom ? state : { ...state, camera };
     }
+    case 'preset':
+      return { ...state, ...pictureFrom(action.value) };
     case 'add':
       if (state.items.length >= MAX_ITEMS || state.items.some((item) => item.id === action.item.id)) return state;
       // Through the same limits as an update, so no item can start outside them.

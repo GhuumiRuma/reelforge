@@ -19,10 +19,12 @@ import type { CameraOption, CameraOptionKey } from './cameraOptions';
 import { getEffect } from './effects';
 import { LiveError, unsupportedReason } from './errors';
 import type { LiveEnvironment } from './errors';
+import { overlayPlace, uniqueOverlays } from './overlay';
+import type { LiveOverlay } from './overlay';
 import { PaintedCache } from './painted';
 import { MakeupFrames } from '../magicMirror';
 import { buildLiveFrame, frameToSource } from './scene';
-import type { LiveAssets, LiveBackdrop, LiveQuad, LiveTex } from './scene';
+import type { LiveAssets, LiveBackdrop, LiveOverlayTex, LiveQuad, LiveTex } from './scene';
 import { initialLiveState } from './state';
 import type { LiveItem, LiveState, TextLive } from './state';
 import { MIN_TAKE, pickRecorderMime, takeFile } from './takes';
@@ -168,6 +170,7 @@ export class LiveSession {
   });
   private textItems = new Map<string, { key: string; item: TextItem }>();
   private state: LiveState = initialLiveState();
+  private overlays: readonly LiveOverlay[] = [];
   private quads: readonly LiveQuad[] = [];
   private quadSig = '';
   private video: HTMLVideoElement | null = null;
@@ -274,6 +277,15 @@ export class LiveSession {
       for (const id of this.textItems.keys()) if (!ids.has(id)) this.textItems.delete(id);
     }
     this.syncMatte();
+  }
+
+  /**
+   * Hands the session the graphics to draw over the picture and under the stickers, in the same frame the preview and
+   * the recording share. An overlay is repainted only when its painter is a new function, so keep the same list's
+   * painters between changes. An id used twice keeps its first overlay.
+   */
+  setOverlays(list: readonly LiveOverlay[]) {
+    this.overlays = uniqueOverlays(list);
   }
 
   /** Switches between the front and back camera. Resolves to the one now in use, or null if it could not switch. */
@@ -816,6 +828,7 @@ export class LiveSession {
       look: getEffect('look', state.look)?.params,
       backdrop: this.backdropFor(state, t),
       frame: this.frameFor(state, t),
+      overlays: this.overlayTextures(t),
       item: (item) => this.itemTexture(item, t),
     };
     const { spec, quads } = buildLiveFrame(state, assets, OUTPUT_W, OUTPUT_H);
@@ -854,6 +867,17 @@ export class LiveSession {
     if (state.frame === 'none') return null;
     const def = getEffect('frame', state.frame);
     return def ? this.painted.get(`frame:${def.id}`, def.paint, !!def.animated, OUTPUT_W, OUTPUT_H, t) : null;
+  }
+
+  private overlayTextures(t: number): LiveOverlayTex[] {
+    const out: LiveOverlayTex[] = [];
+    for (const overlay of this.overlays) {
+      const place = overlayPlace(overlay.box, OUTPUT_W, OUTPUT_H);
+      if (!place) continue;
+      const tex = this.painted.get(`overlay:${overlay.id}`, overlay.paint, !!overlay.animated, place.w, place.h, t);
+      if (tex) out.push({ tex, box: overlay.box });
+    }
+    return out;
   }
 
   private itemTexture(item: LiveItem, t: number): LiveTex | null {

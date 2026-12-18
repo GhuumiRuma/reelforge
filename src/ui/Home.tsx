@@ -34,7 +34,7 @@ const INSTALL_HINT_KEY = 'rf-install-hint';
 const TAB_KEY = 'rf-home-tab';
 
 // Only Reelly? Experimental has one (see src/experimental).
-const { HomeButton: ExperimentalButton } = experimental;
+const { HomeButton: ExperimentalButton, Newsroom } = experimental;
 
 type Tab = 'projects' | 'clips' | 'sounds' | 'images' | 'gifs';
 const TABS: Tab[] = ['projects', 'clips', 'sounds', 'images', 'gifs'];
@@ -337,6 +337,7 @@ export function Home() {
             <small>Save makeup looks for recording and editing</small>
           </span>
         </button>
+        {Newsroom && <Newsroom.HomeButton />}
       </div>
       {newProjectOpen && <NewProjectSheet onClose={() => setNewProjectOpen(false)} />}
       {makeupOpen && <MagicMirrorSheet onClose={() => setMakeupOpen(false)} />}

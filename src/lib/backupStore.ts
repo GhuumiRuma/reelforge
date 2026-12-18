@@ -2,6 +2,7 @@
  * The app's own storage as a backup sees it: IndexedDB for projects, files and clips, localStorage for
  * the few preferences worth carrying over. `backup.ts` only knows the `BackupStore` shape.
  */
+import { experimental } from '@experimental';
 import { parseLook } from '../state/appearance';
 import { LOOK_KEY, parsePref, setLook, setThemePref, THEME_KEY } from '../state/theme';
 import type { BackupStore } from './backup';
@@ -83,4 +84,8 @@ export const appStore: BackupStore = {
   getClip,
   /** Inserts or replaces a complete clip record. */
   putClip,
+  /** The data experimental features keep of their own. Read when a backup starts, as the slot's code may import this module. */
+  get extras() {
+    return experimental.BackupExtras;
+  },
 };

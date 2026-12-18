@@ -1,0 +1,720 @@
+/* The Newsroom (src/experimental/newsroom). Like styles.css, every radius from 5px up is scaled by the Corners option. */
+
+/* ------------------------------------------------------------------ the teleprompter, over the top of the camera */
+
+.nr-dock {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, var(--nr-opacity, 0.85));
+  color: var(--on-media-text);
+  pointer-events: auto;
+}
+
+.nr-empty {
+  padding: 12px 14px;
+  font-size: 14px;
+}
+
+.nr-view {
+  position: relative;
+  height: clamp(96px, 18dvh, 168px);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.nr-view:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The words fade in and out at the edges. Flipped, they read right in a mirror held to the lens. */
+.nr-flip {
+  position: absolute;
+  inset: 0;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 82%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 82%, transparent);
+}
+
+.nr-dock[data-mirror] .nr-flip {
+  transform: scaleX(-1);
+}
+
+/* The line the presenter reads. The text starts on it and scrolls up past it. */
+.nr-band {
+  position: absolute;
+  top: var(--nr-read);
+  left: 0;
+  right: 0;
+  height: calc(var(--nr-size) * 1.35);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.nr-text {
+  position: absolute;
+  top: var(--nr-read);
+  left: 0;
+  right: 0;
+  padding: 0 14px;
+  font-size: var(--nr-size);
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  will-change: transform;
+}
+
+.nr-left {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  padding: 2px 8px;
+  border-radius: calc(10px * var(--rs));
+  background: rgba(0, 0, 0, 0.7);
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.nr-progress {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.nr-progress i {
+  display: block;
+  height: 100%;
+  background: var(--accent-bright);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.nr-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 4px;
+  padding: 4px;
+}
+
+.nr-group {
+  display: flex;
+  align-items: center;
+}
+
+.nr-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: calc(12px * var(--rs));
+  color: var(--on-media-text);
+}
+
+.nr-btn.big {
+  width: 48px;
+}
+
+.nr-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.nr-btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.nr-btn.primary {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.nr-btn.primary:active:not(:disabled) {
+  background: var(--accent-press);
+}
+
+.nr-value {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  line-height: 1.1;
+}
+
+.nr-value b {
+  font-size: 15px;
+}
+
+.nr-value small {
+  font-size: 11px;
+  color: var(--on-media-dim);
+}
+
+/* ------------------------------------------------------------------ the stories, along the bottom of the camera */
+
+.nr-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+/* while the keyboard is up for text, the tray is all that is left above it */
+.cam-ui[data-typing] .nr-strip {
+  display: none;
+}
+
+.nr-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: calc(16px * var(--rs));
+  background: rgba(0, 0, 0, 0.66);
+  pointer-events: auto;
+}
+
+.nr-chips {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.nr-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.nr-seg {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: calc(12px * var(--rs));
+  color: var(--on-media-text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nr-seg:focus-visible,
+.nr-script:focus-visible {
+  outline-offset: -2px;
+}
+
+.nr-seg[aria-current='true'] {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.nr-seg:active,
+.nr-script:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.nr-num {
+  color: var(--on-media-dim);
+  font-size: 12px;
+}
+
+.nr-seg[aria-current='true'] .nr-num {
+  color: var(--on-media-text);
+}
+
+.nr-slug {
+  min-width: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nr-script {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: calc(12px * var(--rs));
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--on-media-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* the same button with only its icon */
+.nr-script.nr-review {
+  justify-content: center;
+  width: 44px;
+  padding: 0;
+}
+
+.nr-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--on-media-text);
+  font-size: 14px;
+}
+
+.nr-now .nr-slug {
+  max-width: none;
+  color: var(--on-media-dim);
+}
+
+/* Empty for a story with no take, half full for one still to be refined, full for one marked ready. */
+.nr-dot {
+  --nr-tone: var(--on-media-dim);
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--nr-tone);
+}
+
+.nr-dot[data-status='edit'] {
+  --nr-tone: #ffb84d;
+  background: linear-gradient(90deg, var(--nr-tone) 50%, transparent 50%);
+}
+
+.nr-dot[data-status='ready'] {
+  --nr-tone: #33c98a;
+  background: var(--nr-tone);
+}
+
+/* ------------------------------------------------------------------ on the camera and on the desk */
+
+.nr-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 6px 6px 12px;
+  border-radius: calc(14px * var(--rs));
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+.nr-notice svg {
+  flex: none;
+  color: var(--danger);
+}
+
+.nr-notice p {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.nr-notice .notice-actions {
+  flex: none;
+  margin-left: auto;
+}
+
+.nr-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: calc(10px * var(--rs));
+  box-shadow: inset 0 0 0 1px currentColor;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.nr-chip[data-status='edit'] {
+  color: #f5b53d;
+}
+
+.nr-chip[data-status='ready'] {
+  color: #33c98a;
+}
+
+:root[data-theme='light'] .nr-chip[data-status='edit'] {
+  color: #8a5200;
+}
+
+:root[data-theme='light'] .nr-chip[data-status='ready'] {
+  color: #0b6b43;
+}
+
+/* ------------------------------------------------------------------ the desk */
+
+.nr-deskhead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nr-show {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 44px;
+  margin-left: -12px;
+  padding: 0 12px;
+  border-radius: calc(12px * var(--rs));
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.nr-show span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nr-show svg {
+  flex: none;
+  color: var(--dim);
+}
+
+.nr-show:active {
+  background: var(--raised);
+}
+
+.nr-go span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nr-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  border-radius: calc(14px * var(--rs));
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.nr-story {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.nr-story:last-child {
+  border-bottom: 0;
+}
+
+.nr-story[data-active] {
+  background: var(--raised);
+}
+
+.nr-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 8px 4px 8px 6px;
+  text-align: left;
+}
+
+.nr-open:focus-visible,
+.nr-rec:focus-visible,
+.nr-watch:focus-visible {
+  outline-offset: -2px;
+}
+
+.nr-open .nr-num {
+  width: 28px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.nr-open[aria-current='true'] .nr-num {
+  color: var(--accent);
+}
+
+.nr-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nr-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.nr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.nr-rec {
+  margin-right: 4px;
+  color: var(--accent);
+}
+
+.nr-assemble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.input.nr-script-text {
+  min-height: 180px;
+  line-height: 1.5;
+}
+
+/* ------------------------------------------------------------------ the desk's header, and the sheets stacked over it */
+
+.nr-deskrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nr-deskrow .nr-show {
+  min-width: 0;
+}
+
+/* the buttons are 44px for a thumb, so they hang out a little to put their icons on the page margin */
+.nr-undo {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  margin-right: -10px;
+}
+
+.nr-watch {
+  color: var(--dim);
+}
+
+/* A sheet under another stays mounted, with its words and its place, but is neither seen nor reached. */
+.nr-layer {
+  display: contents;
+}
+
+.nr-layer[data-under] {
+  visibility: hidden;
+}
+
+/* ------------------------------------------------------------------ scripts */
+
+.nr-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  margin-left: -12px;
+}
+
+.nr-scripts .nr-open {
+  padding-left: 14px;
+  padding-right: 12px;
+}
+
+.nr-scripts .nr-open svg {
+  flex: none;
+  color: var(--dim);
+}
+
+.nr-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nr-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: calc(14px * var(--rs));
+  border: 1px solid var(--line);
+}
+
+.nr-section-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nr-section-head .input {
+  flex: 1;
+  min-width: 0;
+  margin-right: 2px;
+}
+
+.input.nr-section-text {
+  min-height: 112px;
+  line-height: 1.5;
+}
+
+.nr-section-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 4px;
+}
+
+.nr-section-foot .note {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The words a story reads from a script, as they will be read. */
+.nr-preview {
+  max-height: 180px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: calc(12px * var(--rs));
+  border: 1px solid var(--line);
+  background: var(--raised);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The two buttons share one row, and "Move down" is the longer: less padding keeps it on one line on a narrow screen. */
+.nr-moves .secondary-btn {
+  padding: 0 12px;
+}
+
+/* ------------------------------------------------------------------ types */
+
+.nr-add {
+  display: flex;
+  gap: 8px;
+}
+
+.nr-add .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.nr-types {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nr-type {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nr-type .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A built-in type: shown like the ones that can be picked, but it can't be changed. */
+.nr-fixed {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: calc(16px * var(--rs));
+  border: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 14px;
+}
+
+/* ------------------------------------------------------------------ takes and the teleprompter's settings */
+
+.nr-video {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 46dvh;
+  max-height: 440px;
+  padding: 0 16px;
+  border-radius: calc(12px * var(--rs));
+  background: #000;
+  color: #fff;
+  object-fit: contain;
+  font-size: 14px;
+  text-align: center;
+}
+
+.nr-danger {
+  color: var(--danger);
+}
+
+.nr-fit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.nr-fit .secondary-btn {
+  flex: none;
+}
+
+.nr-fit .note {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ graphics and looks */
+
+/* Two tools to a row where they fit, the last one as wide as the row; all three on a wide one. */
+.btn-row.nr-tools {
+  flex-wrap: wrap;
+}
+
+.btn-row.nr-tools > * {
+  flex: 1 1 140px;
+}
+
+/* A stand-in for the picture the graphics sit over. It is the same in light and dark: the graphics are made for any picture. */
+.nr-gfx-preview {
+  overflow: hidden;
+  border-radius: calc(12px * var(--rs));
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, #5b6472, #2a2f39);
+}
+
+.nr-gfx-preview canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}

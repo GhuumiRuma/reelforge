@@ -20,12 +20,12 @@ describes how those contracts cooperate.
 | Subsystem | Files | Primary responsibility |
 | --- | --- | --- |
 | Timeline domain helpers | `defaults.ts`, `layout.ts`, `clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
-| Persistence | `db.ts`, `backup.ts`, `backupStore.ts`, `backupReminder.ts`, `build.ts` | IndexedDB schema, backup container, merge restore, live preference adapter and update reminders |
+| Persistence | `db.ts`, `backup.ts`, `backupStore.ts`, `backupReminder.ts`, `build.ts` | IndexedDB schema, backup container (with a section for each feature that keeps its own data), merge restore, live preference adapter and update reminders |
 | Cloud storage | `cloudStorage.ts`, `cloudBrowse.ts`, `cloudTransfer.ts`, `azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
 | Media | `media.ts`, `library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `text.ts`, `filters.ts`, `color.ts`, `background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
 | Device/browser glue | `device.ts`, `native.ts`, `haptics.ts`, `back.ts` | File/share/filesystem, keyboard and wake-lock behavior, Capacitor networking, tactile feedback and modal history |
-| External media adapters | `youtube.ts`, `route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in Reelly? Experimental), and expose hash routes (home, Studio, editor, camera, cloud files) |
+| External media adapters | `youtube.ts`, `route.ts` | Parse/extract YouTube results (TikTok/Instagram and YouTube downloading are in `src/experimental`, only in Reelly? Experimental), and expose hash routes (home, Studio, editor, camera, cloud files, and the Newsroom, which only Reelly? Experimental has) |
 | General utilities | `util.ts`, `abort.ts`, `bytes.ts`, `errors.ts`, `format.ts` | IDs, math/easing, clocks, formatting, platform detection, local saves and safe names; plus the one shared way to cancel, encode bytes, read an error message and format percents and plurals |
 
 ## File and public-API index
@@ -62,7 +62,10 @@ describes how those contracts cooperate.
   `requestPersistence`, plus `ThumbRecord`, `PeakRecord` and `ClipRecord`.
 - **`backupStore.ts`** — `appStore`, the production `BackupStore` bridge from
   abstract backup operations to IndexedDB and localStorage, with immediate
-  application of restored theme/look preferences.
+  application of restored theme/look preferences. Its `extras` is
+  `experimental.BackupExtras`, read each time it is asked for rather than when
+  the module loads, because a feature's code (the Newsroom's store) imports this
+  module in turn.
 - **`cloudStorage.ts`** — `AzureBlobConnection` discriminates Microsoft and SAS
   connections; validates container URLs, tests access with a `GET` and uploads
   cancellable block blobs. `discoverStorageTenant` reads the directory from the
@@ -105,7 +108,8 @@ describes how those contracts cooperate.
   with `SIGNED_OUT` and deletes a kept copy. Disconnect cancels pending sign-in and clears native
   tokens, kept or not.
 - **`backup.ts`** — `BACKUP_EXTENSION`, `BACKUP_MIME`, `SETTING_KEYS`,
-  `BlobRef`, `BackupIndex`, `BackupStore`, `BackupSink`, `BlobSink`,
+  `BlobRef`, `BackupExtra`, `ExtraCount`, `ExtraEntry`, `ExtraGathered`,
+  `ExtraFiles`, `BackupIndex`, `BackupStore`, `BackupSink`, `BlobSink`,
   `BackupProblem`/`BackupError`, `backupFileName`, `BackupOptions`,
   `BackupSummary`, `BackupEstimate`, `estimateBackup`, `writeBackup`,
   `OpenedBackup`, `openBackup`, `RestoreOptions`/`RestoreSummary`,
@@ -170,8 +174,11 @@ describes how those contracts cooperate.
 - **`haptics.ts`** — `haptic`, using Vibration on Android and a hidden native
   switch compatibility path on iOS.
 - **`route.ts`** — `Route`, `parseRoute`, `useRoute`, `openProject`, `openStudio`,
-  `openStudioSource`, `takeStudioSource`, `openCamera`, `openCloud`, `goHome`. Routing is hash based (`#/studio`,
-  `#/camera`, `#/cloud`, `#/p/<id>`) and uses `useSyncExternalStore`.
+  `openStudioSource`, `takeStudioSource`, `openCamera`, `openCloud`,
+  `openNewsroom`, `goHome`. Routing is hash based (`#/studio`, `#/camera`,
+  `#/cloud`, `#/newsroom`, `#/p/<id>`) and uses `useSyncExternalStore`.
+  `#/newsroom` is parsed in every build, but only Reelly? Experimental has a
+  screen for it; elsewhere `App` shows Home.
 - **`youtube.ts`** — `YtVideo`, `YouTubeError`, `canUseYouTubeApi`,
   `youTubeSession`, `searchYouTube`, `youTubeDetails`. Search and details only:
   it never fetches YouTube's player code and cannot download. Downloading
@@ -339,8 +346,9 @@ An `.rfbackup` is a versioned, single-pass binary container:
 ```
 
 The index contains build/time metadata, settings, folders, projects, media
-descriptors and clips. Blob descriptors carry offsets, lengths and MIME hints.
-The terminal marker allows a stopped/native write or truncated copy to be
+descriptors and clips, and optionally `extras`: a section for each feature that
+keeps its own data (see below). Blob descriptors carry offsets, lengths and MIME
+hints. The terminal marker allows a stopped/native write or truncated copy to be
 identified as `incomplete`.
 
 Important write behavior:
@@ -350,8 +358,21 @@ Important write behavior:
   copies the complete clip library. A projects-only backup copies no binary
   data.
 - Allow-listed settings are `rf-theme`, `rf-look`, `rf-text-style`,
-  `rf-studio`, `rf-export` and `rf-captions`; unrelated localStorage is not
-  copied.
+  `rf-studio`, `rf-export`, `rf-captions` and the MagicMirror makeup presets
+  (`MAKEUP_PRESETS_KEY`); unrelated localStorage is not copied.
+- A feature that keeps its own data adds a section through a `BackupExtra` (`id`,
+  `label`, `gather`, `file`, `restore`), so `backup.ts` never learns what the data
+  is. `store.extras` lists them, and the Newsroom is the only one so far. After the
+  media and clips, each extra's `gather` returns its data, what it holds for the
+  summary and the files it wants copied. The size of those files is added to
+  `estimateBackup` and to the progress total, and a projects-only backup asks for
+  the data without the files. Each file is then read through the extra's `file`
+  and copied, and the section is written to the index under the extra's `id` as
+  `{ data, counts, files }`: the feature's own JSON, what it holds for the
+  summary, and refs to its files. An extra that can't be read stops the backup, as
+  one that quietly left it out would look like it had worked. With no extras the
+  index has no `extras` key, so a build without such a feature writes the same
+  backup as ever, and the format stays 1.
 - `BlobSink` retains pieces for an in-memory blob. Android writes can instead
   consume an incremental sink so progress and cancellation are available.
 - Offset sizes and the closing marker are validated before restore reads any
@@ -360,23 +381,47 @@ Important write behavior:
 `openBackup` classifies errors as `not-backup`, `incomplete`, `newer` or
 `damaged`. Invalid optional entries may be dropped and counted rather than
 preventing valid projects/files from being restored. Schema-critical index
-data and blob ranges must pass validation.
+data and blob ranges must pass validation. A section of `extras` is read the same
+way: one under a key that isn't a short lowercase name (`__proto__` included), or
+without `data`, is dropped and counted, and malformed counts and file refs inside
+it are left out. The feature checks its own `data`.
 
 Restore is a safe merge:
 
 1. detect existing folders, clips and media;
 2. write missing folders first;
 3. add missing source files and clips;
-4. save an absent project, or update a same-ID project only when the backup copy
+4. hand each section whose feature this build has to that `BackupExtra.restore`,
+   with a way to open its files; a section from a feature this build lacks stays
+   in the file and is counted as `unsupported`;
+5. save an absent project, or update a same-ID project only when the backup copy
    is newer and all media it references are present;
-5. restore settings only when the local setting is absent.
+6. restore settings only when the local setting is absent.
 
 Therefore repeated restoration is idempotent for existing binary records, does
-not replace unrelated local data, and can be resumed after cancellation. A
-projects-only backup may add a project that references unavailable bytes;
+not replace unrelated local data, and can be resumed after cancellation. An
+extra's `restore` has to merge as well: add what is missing, never delete, and
+check everything it reads, since a backup can be damaged or from another
+version. Its files count toward the restore's progress, the counts it returns
+become `RestoreSummary.extras`, and what it dropped is added to `dropped`.
+A projects-only backup may add a project that references unavailable bytes;
 the summary records it as `incomplete`. Backup files are not encrypted and
 contain the selected source/project data, so their filesystem/share destination
 should be treated as sensitive.
+
+The Newsroom's extra (`id` `newsroom`) puts in its shows, scripts, settings and,
+in a full backup, each take with its video. A take whose story has gone (after an
+undo) is left out. Its restore saves scripts, then shows, then takes, so
+stopping part way never leaves a take without its story. A show or script is
+saved when it isn't here or the backup's copy was touched more recently. A take
+is added only when it isn't here yet and its story is; it becomes the story's
+current take only if the story has no current take yet, so a story never has two,
+and the backup's own current take of a story goes in first, then the newest. Of the
+settings, the prompter and graphics preferences come over only when the phone
+has none, and the rundown types and saved looks only for ids the phone lacks.
+Which show and story were open and whether the first-run note was read are never
+carried over. Once it has run, whether it finished or not, the Newsroom reloads
+what is saved.
 
 ## Native, network and external adapters
 
@@ -434,13 +479,15 @@ while unexpected formats remain errors at the caller boundary.
 ## Browser behavior, routing and UI helpers
 
 `route.ts` stores route snapshots in a tiny external store. `openProject`,
-`openStudio`, `openCamera` and `openCloud` append hash entries and mark them as
-eligible for a one-step history return; routes opened directly fall back to hash
-replacement. `openProject(id, { replace: true })` swaps the current entry
-instead. The camera and the cloud explorer use it because they exist only to
-make a project, so leaving the editor goes Home rather than back to a used-up
-recording or list. A sheet's history entry is the one a replace would take, so
-callers close sheets and await `afterClosing()` before navigating.
+`openStudio`, `openCamera`, `openCloud` and `openNewsroom` append hash entries
+and mark them as eligible for a one-step history return; routes opened directly
+fall back to hash replacement. `openProject(id, { replace: true })` swaps the
+current entry instead. The camera and the cloud explorer use it because they
+exist only to make a project, so leaving the editor goes Home rather than back
+to a used-up recording or list. The Newsroom's desk is worth coming back to, so
+it opens its show in the editor without `replace`. A sheet's history entry is the
+one a replace would take, so callers close sheets and await `afterClosing()`
+before navigating.
 
 `back.ts` layers modal entries onto browser history independently of route
 hashes. It ignores `popstate` events caused by its own programmatic rewinds and

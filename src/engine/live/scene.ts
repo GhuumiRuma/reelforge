@@ -8,6 +8,7 @@ import type { FxParams } from '../../lib/filters';
 import { fxFromPreset } from '../../lib/filters';
 import { hexToRgb } from '../../lib/util';
 import { hitTest } from '../scene';
+import { type OverlayBox, overlayPlace } from './overlay';
 import type { LiveItem, LiveState } from './state';
 import type { CameraFraming } from './state';
 
@@ -26,6 +27,12 @@ export interface LiveTex {
   h: number;
 }
 
+/** A painted overlay, with the box it fills. The texture is as big as the box lands in the frame (see `overlayPlace`). */
+export interface LiveOverlayTex {
+  tex: LiveTex;
+  box: OverlayBox;
+}
+
 export interface LiveAssets {
   camera: LiveTex | null;
   /** the person's outline from the AI cutout, when it has one for a recent frame */
@@ -34,6 +41,8 @@ export interface LiveAssets {
   look: Partial<FxParams> | undefined;
   backdrop: LiveBackdrop | null;
   frame: LiveTex | null;
+  /** graphics a screen draws over the frame, under the stickers. They are not selectable */
+  overlays?: readonly LiveOverlayTex[];
   item(item: LiveItem): LiveTex | null;
 }
 
@@ -143,6 +152,10 @@ export function buildLiveFrame(state: LiveState, assets: LiveAssets, W: number, 
 
   const layers: DrawLayer[] = [];
   if (assets.frame) layers.push(layer(assets.frame.ref, W / 2, H / 2, W, H));
+  for (const overlay of assets.overlays ?? []) {
+    const place = overlayPlace(overlay.box, W, H);
+    if (place) layers.push(layer(overlay.tex.ref, place.cx, place.cy, place.w, place.h));
+  }
 
   const quads: LiveQuad[] = [];
   for (const item of state.items) {

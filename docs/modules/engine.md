@@ -26,7 +26,8 @@ sharing mutable timing state.
 | [`sfx.ts`](../../src/engine/sfx.ts) | Procedurally build effects, render offline audio, and import them through the media library. |
 | [`live/session.ts`](../../src/engine/live/session.ts) | Own the camera and microphone, draw each live frame through `Compositor`, and record that canvas as takes. |
 | [`live/scene.ts`](../../src/engine/live/scene.ts) | Pure: turn a `LiveState` and its textures into one compositor `FrameSpec` plus hit-test quads. |
-| [`live/state.ts`](../../src/engine/live/state.ts) | Everything switched on in the camera as plain data and a reducer, plus the drag/pinch pose math. |
+| [`live/state.ts`](../../src/engine/live/state.ts) | Everything switched on in the camera as plain data and a reducer, plus the drag/pinch pose math, and a `LivePicture` a screen can keep and take on again. |
+| [`live/overlay.ts`](../../src/engine/live/overlay.ts) | Pure: the `LiveOverlay` graphics a screen draws over the live picture, and where each one lands in the frame. |
 | [`live/effects.ts`](../../src/engine/live/effects.ts), [`live/builtins.ts`](../../src/engine/live/builtins.ts) | The effect registry (`registerEffect`) and the looks, backdrops, stickers and frames registered through it. |
 | [`live/painted.ts`](../../src/engine/live/painted.ts) | Keep one canvas per painted effect and repaint it only when it must. |
 | [`live/takes.ts`](../../src/engine/live/takes.ts) | Playback durations, countdown and timer preferences, recorder format choice and take file naming. |
@@ -209,8 +210,9 @@ Per animation frame (capped near 30 fps):
    hands the latest value to the session through `setState`. `liveReducer` in
    `live/state.ts` is the only thing that changes it, and it clamps every pose.
 2. `draw` gathers `LiveAssets`: the camera `<video>`, the cutout matte (Auto
-   cutout only), the look's grade values, the backdrop, the frame overlay and a
-   per-item texture lookup. With MagicMirror on, `MakeupFrames` captures the
+   cutout only), the look's grade values, the backdrop, the frame overlay, the
+   textures of any overlay graphics and a per-item texture lookup. With
+   MagicMirror on, `MakeupFrames` captures the
    video once, detects faces on a downsized copy of that snapshot and paints
    the same snapshot before mirroring or cropping. The makeup is drawn through
    soft per-face masks (`makeupMasks.ts`, a port of StreamStudio's `FaceMasks`)
@@ -225,8 +227,9 @@ Per animation frame (capped near 30 fps):
    in **Auto cutout** mode it carries a `cutout` matte with a feather. A color
    or painted backdrop is a layer under the picture; "Blur my room" (Auto
    cutout only) is instead the compositor's blurred page background, made from a
-   copy of the camera picture. The frame overlay, then stickers and text in list
-   order, go over the page. It also returns each item's frame-pixel quad for hit
+   copy of the camera picture. The frame overlay, then any overlay graphics (see
+   below), then stickers and text in list order, go over the page. It also
+   returns each item's frame-pixel quad for hit
    testing (`hitTopmost` reuses the editor's `hitTest`) and the selection
    outline.
 4. `Compositor.render` draws the spec. `PaintedCache` and `TextCache` are swept
@@ -292,6 +295,36 @@ backdrops are painted at 0.75 scale and scaled up to the frame; stickers are
 painted 512 px on their longer side. Canvases unused for a while are released by
 `sweep`. Text uses the editor's `textItem`, `TEXT_PRESETS` and `TextCache`, so
 camera text looks like editor text.
+
+A screen can also draw graphics of its own over the picture; the Newsroom uses
+this for its news bug, lower third and ticker. `LiveSession.setOverlays(list)`
+takes `LiveOverlay`s (`live/overlay.ts`): an `id`, a `box` in fractions of the
+output frame, a `Painter`, and whether it is `animated`. `draw` paints each into
+its own `PaintedCache` texture, only as big as its box lands in the frame
+(`overlayPlace` rounds to whole pixels and trims to the frame, and gives null
+when nothing is left), so a thin ticker strip costs a strip of canvas rather than
+a second full frame. `buildLiveFrame` adds them after the frame overlay and under
+stickers and text, so they are never selectable, and since they are drawn into
+the canvas that is recorded they are in the preview and in every take, like
+everything else. `uniqueOverlays` keeps the first of a repeated `id`. The cache
+keys a texture by its painter function, so a new function means a new canvas and
+restarts an animated overlay's clock: a caller keeps the same list, and the same
+painters in it, for as long as what they draw is the same. The camera screen
+hands the session no overlays while a color is picked, as it hands it
+`pictureOnly(state)`. The module is pure and touches neither the DOM nor the GPU.
+
+`LivePicture` (`live/state.ts`) is the part of a `LiveState` that is how the
+picture looks: look and strength, makeup, green screen, backdrop, frame, and
+camera zoom and framing. It leaves out the stickers, the text and the mirror,
+which follows the camera in use. `pictureOf(state)` takes one and the reducer's
+`preset` action puts a whole one back in a single step, so a look can be kept and
+taken on again. Both go through the same validation: anything missing or
+unusable falls back to where the camera starts, so a look names the whole
+picture and never inherits what was on before it, a cutout always has a backdrop
+and a backdrop always has a cutout, and a photo or video backdrop, which exists
+only in the session, reads as no backdrop. `readPicture(raw)` applies it to a
+value read from storage or a backup, and gives null for anything that isn't an
+object.
 
 The constructor throws a `LiveError` (`unsupported`, `insecure` or `webgl`) when
 the device cannot run the camera at all. `open` rejects with the browser's own
@@ -408,17 +441,20 @@ state or a rejected promise.
 
 - [`live/session.ts`](../../src/engine/live/session.ts): `OUTPUT_W`,
   `OUTPUT_H`, `Facing`, `CutoutStatus`, `RecordingInfo`, `TakeResult`,
-  `LiveCallbacks`, `LiveSession` (`open`, `setState`, `flip`, `setTorch`,
-  `sampleColor`, `setBackdropMedia`, `startTake`, `stopTake`, `dispose`)
+  `LiveCallbacks`, `LiveSession` (`open`, `setState`, `setOverlays`, `flip`,
+  `setTorch`, `sampleColor`, `setBackdropMedia`, `startTake`, `stopTake`,
+  `dispose`)
 - [`live/scene.ts`](../../src/engine/live/scene.ts): `LiveBackdrop`, `LiveTex`,
-  `LiveAssets`, `LiveQuad`, `CLEAR`, `STICKER_SIZE`, `coverSize`, `itemSize`,
-  `buildLiveFrame`, `hitTopmost`, `frameToSource`
+  `LiveOverlayTex`, `LiveAssets`, `LiveQuad`, `CLEAR`, `STICKER_SIZE`,
+  `coverSize`, `itemSize`, `buildLiveFrame`, `hitTopmost`, `frameToSource`
 - [`live/state.ts`](../../src/engine/live/state.ts): `GreenMode`, `GreenState`,
-  `DEFAULT_GREEN`, `chromaReach`, `keyTolerance`, `pictureOnly`, `StickerLive`,
-  `TextLive`, `LiveItem`, `LiveState`, `MAX_ITEMS`, `MIN_SCALE`, `MAX_SCALE`,
-  `initialLiveState`, `ItemPatch`, `LiveAction`, `liveReducer`, `spawnPosition`,
-  `newSticker`, `newText`, `wrapDegrees`, `Gesture`, `Point`, `applyGesture`,
-  `pinchDelta`
+  `DEFAULT_GREEN`, `chromaReach`, `keyTolerance`, `pictureOnly`, `LivePicture`,
+  `pictureOf`, `readPicture`, `StickerLive`, `TextLive`, `LiveItem`,
+  `LiveState`, `MAX_ITEMS`, `MIN_SCALE`, `MAX_SCALE`, `initialLiveState`,
+  `ItemPatch`, `LiveAction`, `liveReducer`, `spawnPosition`, `newSticker`,
+  `newText`, `wrapDegrees`, `Gesture`, `Point`, `applyGesture`, `pinchDelta`
+- [`live/overlay.ts`](../../src/engine/live/overlay.ts): `OverlayBox`,
+  `LiveOverlay`, `OverlayPlace`, `overlayPlace`, `uniqueOverlays`
 - [`live/effects.ts`](../../src/engine/live/effects.ts): `Painter`, `LookEffect`,
   `BackdropEffect`, `StickerEffect`, `FrameEffect`, `EffectDef`, `EffectKind`,
   `EffectOf`, `registerEffect`, `effectsOf`, `getEffect`, `onEffectsChanged`,

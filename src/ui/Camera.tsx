@@ -2,7 +2,7 @@ import { Check, Flashlight, FlashlightOff, FlipHorizontal2, Frame, Gauge, Layers
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TakeResult } from '../engine/live/session';
-import { MAX_ITEMS, initialLiveState, liveReducer, pictureOnly } from '../engine/live/state';
+import { MAX_ITEMS, initialLiveState, liveReducer, pictureOf, pictureOnly } from '../engine/live/state';
 import type { LiveItem } from '../engine/live/state';
 import { DEFAULT_PREFS, cleanPrefs, formatSpeed, takeSpeeds } from '../engine/live/takes';
 import type { CameraPrefs, Take } from '../engine/live/takes';
@@ -19,6 +19,7 @@ import { RailButton, Readout, RecordButton, TabButton, TakeBar, TRAY_ID } from '
 import type { RecordState } from './camera/Controls';
 import { FramesTray, LooksTray, StickersTray } from './camera/EffectTrays';
 import { GreenTray } from './camera/GreenTray';
+import type { CameraKit } from './camera/kit';
 import { OptionsTray } from './camera/OptionsTray';
 import { Stage } from './camera/Stage';
 import { EMPTY_DRAFT, TextTray } from './camera/TextTray';
@@ -42,8 +43,11 @@ const TABS: { id: TrayId; label: string; icon: ReactNode }[] = [
 
 const PREFS_KEY = 'rf-camera';
 
-/** The camera: record in takes with effects live on the picture, then carry the takes into a new project. */
-export function Camera() {
+/**
+ * The camera: record in takes with effects live on the picture, then carry the takes into a new project. With a `kit`,
+ * another screen uses it instead: the takes go to the kit and the screen goes back to it.
+ */
+export function Camera({ kit }: { kit?: CameraKit }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, dispatch] = useReducer(liveReducer, true, initialLiveState);
   const [takes, setTakes] = useState<Take[]>([]);
@@ -67,19 +71,23 @@ export function Camera() {
   }, []);
 
   const onTake = (take: TakeResult) => {
-    commit([...takesRef.current, { id: uid('take_'), ...take }]);
+    if (kit) kit.onTake(take);
+    else commit([...takesRef.current, { id: uid('take_'), ...take }]);
   };
 
   // Picking the key color needs the camera's own picture: keyed, the cloth is the part that is gone. The effects come
-  // back with the tap, and picking is not offered while filming, so none of this reaches a take.
+  // back with the tap, and picking is not offered while filming, so none of this reaches a take. A kit's graphics step
+  // aside the same way.
   const shown = useMemo(() => (picking ? pictureOnly(state) : state), [picking, state]);
-  const camera = useLiveSession(host, shown, onTake);
+  const camera = useLiveSession(host, shown, onTake, picking ? undefined : kit?.overlays);
   const { session, ready, problem, recording, cutout } = camera;
 
   const selected = state.items.find((item) => item.id === selectedId) ?? null;
   const editing = tab === 'text' && selected?.kind === 'text' ? selected : null;
   const busy = recording !== null || counting !== null;
   const bigTray = tab !== null && tab !== 'speed' && tab !== 'timer';
+  const KitTop = kit?.Top;
+  const KitStrip = kit?.Strip;
 
   // Text that was emptied and then put away has nothing to show, so it goes rather than lingering as an invisible box.
   useEffect(() => {
@@ -99,8 +107,21 @@ export function Camera() {
     dispatch({ type: 'green', patch: { mode: 'off' } });
   }, [cutout]);
 
+  // A kit can ask for a look. Each new request replaces the picture once, and the person can change it afterwards.
+  const kitLook = kit?.look;
+  useEffect(() => {
+    if (kitLook) dispatch({ type: 'preset', value: kitLook.picture });
+  }, [kitLook]);
+
+  // And it hears what the picture is, so it can keep it as a look.
+  const onPicture = kit?.onPicture;
+  useEffect(() => {
+    onPicture?.(pictureOf(state));
+  }, [onPicture, state.look, state.lookAmount, state.makeup, state.green, state.backdrop, state.frame, state.camera]);
+
   const beginTake = () => {
     if (!session?.startTake(speed, prefs.stopAfter)) return;
+    kit?.onBegin?.();
     haptic('medium');
     // Speed and timer belong to the next take, so they stay out of the way while this one runs.
     setTab((current) => (current === 'speed' || current === 'timer' ? null : current));
@@ -191,6 +212,8 @@ export function Camera() {
   };
 
   const record = () => {
+    // A take that began while the screen was being handed back would be dropped with the camera.
+    if (leaving) return;
     if (counting !== null) {
       setCounting(null);
       return;
@@ -227,7 +250,18 @@ export function Camera() {
     if (!(await startProject(files, { speeds, replace: true }))) setStarting(false);
   };
 
+  /** Hands the screen back to the kit. A take in progress ends first, and its file reaches the kit before the camera goes. */
+  const handBack = async (to: CameraKit) => {
+    if (leaving) return;
+    setLeaving(true);
+    putAway();
+    await session?.stopTake();
+    await afterClosing();
+    to.onExit();
+  };
+
   const finish = async () => {
+    if (kit) return handBack(kit);
     if (starting || leaving) return;
     setStarting(true);
     putAway();
@@ -259,9 +293,13 @@ export function Camera() {
     goHome();
   };
 
-  /** Leaves for Home, asking first when there are takes that would be lost. */
+  /** Leaves for Home, asking first when there are takes that would be lost. A kit keeps its takes, so it needs no asking. */
   const exit = (): Promise<boolean | undefined> | undefined => {
     if (leaving || starting) return;
+    if (kit) {
+      void handBack(kit);
+      return;
+    }
     const count = takesRef.current.length;
     if (count > 0) {
       return confirmDialog({
@@ -422,9 +460,15 @@ export function Camera() {
                 Try again
               </button>
             )}
-            <button type="button" className="secondary-btn" onClick={pickInstead}>
-              Pick a video instead
-            </button>
+            {kit ? (
+              <button type="button" className="secondary-btn" onClick={() => void close()}>
+                Close the camera
+              </button>
+            ) : (
+              <button type="button" className="secondary-btn" onClick={pickInstead}>
+                Pick a video instead
+              </button>
+            )}
             {takes.length > 0 && (
               <button type="button" className="secondary-btn" onClick={() => void finish()}>
                 Use your {plural(takes.length, 'take', 'takes')}
@@ -436,13 +480,14 @@ export function Camera() {
 
       <div className="cam-ui" data-typing={(typing && tab === 'text') || undefined}>
         <header className="cam-top">
-          {!problem && <TakeBar takes={takes} recording={recording} />}
+          {!problem && !kit && <TakeBar takes={takes} recording={recording} />}
           <div className="cam-top-row">
             <button type="button" className="cam-close" aria-label="Close the camera" onClick={() => void close()}>
               <X size={22} aria-hidden />
             </button>
             {!problem && <Readout takes={takes} recording={recording} />}
           </div>
+          {!problem && !picking && KitTop && <KitTop recording={recording} counting={counting !== null} />}
         </header>
 
         {!problem && !bigTray && !picking && (
@@ -454,15 +499,17 @@ export function Camera() {
               name="Camera options"
               onClick={() => openTab('options')}
             />
-            <RailButton
-              icon={<Gauge size={22} />}
-              label={speed === 1 ? 'Speed' : formatSpeed(speed)}
-              name={`Speed, ${formatSpeed(speed)}`}
-              on={speed !== 1}
-              expanded={tab === 'speed'}
-              disabled={busy}
-              onClick={() => openTab('speed')}
-            />
+            {!kit && (
+              <RailButton
+                icon={<Gauge size={22} />}
+                label={speed === 1 ? 'Speed' : formatSpeed(speed)}
+                name={`Speed, ${formatSpeed(speed)}`}
+                on={speed !== 1}
+                expanded={tab === 'speed'}
+                disabled={busy}
+                onClick={() => openTab('speed')}
+              />
+            )}
             <RailButton
               icon={<Timer size={22} />}
               label={prefs.countdown > 0 ? `${prefs.countdown}s` : 'Timer'}
@@ -502,6 +549,7 @@ export function Camera() {
               </div>
             ) : (
               <>
+                {KitStrip && <KitStrip recording={recording} counting={counting !== null} />}
                 {tray && (
                   <div id={TRAY_ID} className="cam-tray-wrap">
                     {tray}
@@ -513,19 +561,30 @@ export function Camera() {
                   ))}
                 </nav>
                 <div className="cam-controls">
-                  <button type="button" className="cam-side" aria-label="Delete the last take" disabled={busy || takes.length === 0} onClick={() => void deleteLast()}>
-                    <Undo2 size={22} aria-hidden />
-                  </button>
+                  {kit ? (
+                    <span />
+                  ) : (
+                    <button type="button" className="cam-side" aria-label="Delete the last take" disabled={busy || takes.length === 0} onClick={() => void deleteLast()}>
+                      <Undo2 size={22} aria-hidden />
+                    </button>
+                  )}
                   <RecordButton state={recordState} disabled={!ready || starting} onClick={record} />
-                  <button type="button" className="cam-next" aria-label={nextName} disabled={!canFinish || starting} onClick={() => void finish()}>
-                    <span>Next</span>
-                    {takes.length > 0 && (
-                      <b className="cam-badge" aria-hidden>
-                        {takes.length}
-                      </b>
-                    )}
-                    <Check size={20} aria-hidden />
-                  </button>
+                  {kit ? (
+                    <button type="button" className="cam-next" aria-label={kit.doneLabel} disabled={leaving} onClick={() => void finish()}>
+                      <span>{kit.doneLabel}</span>
+                      <Check size={20} aria-hidden />
+                    </button>
+                  ) : (
+                    <button type="button" className="cam-next" aria-label={nextName} disabled={!canFinish || starting} onClick={() => void finish()}>
+                      <span>Next</span>
+                      {takes.length > 0 && (
+                        <b className="cam-badge" aria-hidden>
+                          {takes.length}
+                        </b>
+                      )}
+                      <Check size={20} aria-hidden />
+                    </button>
+                  )}
                 </div>
               </>
             )}
