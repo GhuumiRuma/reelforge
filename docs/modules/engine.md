@@ -212,7 +212,10 @@ Per animation frame (capped near 30 fps):
    cutout only), the look's grade values, the backdrop, the frame overlay and a
    per-item texture lookup. With MagicMirror on, `MakeupFrames` captures the
    video once, detects faces on a downsized copy of that snapshot and paints
-   the same snapshot before mirroring or cropping. Camera, editor preview and
+   the same snapshot before mirroring or cropping. The makeup is drawn through
+   soft per-face masks (`makeupMasks.ts`, a port of StreamStudio's `FaceMasks`)
+   and blended with canvas composite modes that follow StreamStudio's makeup
+   shader. Camera, editor preview and
    export share this renderer. Landmarks are never reused across frame versions.
 3. `buildLiveFrame` (`live/scene.ts`, pure) turns them into a `FrameSpec`. The
    camera defaults to **Full view** (`cameraSize`), keeping the whole feed visible
