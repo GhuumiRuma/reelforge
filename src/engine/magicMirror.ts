@@ -3,7 +3,8 @@ import { toFaceLook, type Makeup } from '../lib/magicMirror';
 import { activeLook, choices, linerColor, type FaceLook } from '../lib/faceLook';
 import { clamp } from '../lib/util';
 import {
-  align, cellAround, EYES as EYE_MESH, FaceMasks, faceYaw, REGIONS, smoothStep, visibleAt, type FaceCell, type FaceShape, type Plane,
+  align, cellAround, EYES as EYE_MESH, FaceMasks, faceYaw, REGIONS, smoothStep, unalign, visibleAt, type FaceCell, type FaceShape,
+  type Plane,
 } from './makeupMasks';
 import type { FrameSource } from './scene';
 import loader from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.js?url';
@@ -67,7 +68,7 @@ function scaleLook(look: FaceLook) {
 }
 
 /** The mask planes a (scaled) look draws with. */
-export function planesFor(look: FaceLook) {
+function planesFor(look: FaceLook) {
   const { makeup: m, touchUp: t } = look;
   const planes = new Set<Plane>();
   const need = (on: unknown, ...names: Plane[]) => {
@@ -124,7 +125,7 @@ function withLuma(c: RGB, target: number): RGB {
   return out;
 }
 
-// StreamStudio's shader hash, for the glitter in shimmering shadow and metallic lips.
+// StreamStudio's shader hash, for the glints in shimmering shadow and the glitter in metallic lips.
 function hash(x: number, y: number) {
   const fract = (n: number) => n - Math.floor(n);
   let a = fract(x * 0.1031);
@@ -154,6 +155,19 @@ function canvas(width: number, height: number, existing?: HTMLCanvasElement) {
 function regionCanvas(width: number, height: number, existing?: HTMLCanvasElement) {
   const fit = (need: number, have = 0) => (have >= need && have <= 2 * need ? have : Math.ceil(need / 64) * 64);
   return canvas(fit(width, existing?.width), fit(height, existing?.height), existing);
+}
+
+// The whole pixels of a picture `width` × `height` that a rectangle in a face's cell covers, with `pad` more each side.
+function pixelBox(cell: FaceCell, [x0, y0, x1, y1]: number[], pad: number, width: number, height: number) {
+  const corners = [unalign(cell, x0, y0), unalign(cell, x1, y0), unalign(cell, x1, y1), unalign(cell, x0, y1)];
+  const left = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.x))) - pad);
+  const top = Math.max(0, Math.floor(Math.min(...corners.map((c) => c.y))) - pad);
+  return {
+    left,
+    top,
+    width: Math.min(width, Math.ceil(Math.max(...corners.map((c) => c.x))) + pad) - left,
+    height: Math.min(height, Math.ceil(Math.max(...corners.map((c) => c.y))) + pad) - top,
+  };
 }
 
 /** Scratch shared by every face painted on this thread. */
@@ -186,7 +200,7 @@ function masksFor(size: number) {
   return masks;
 }
 
-// Scattered specks of varied brightness, so shimmer sparkles instead of forming a regular grid of dots.
+// Scattered specks of varied brightness, so metallic lips sparkle instead of forming a regular grid of dots.
 function glitterFor(size: number) {
   let glitter = scratch.glitter.get(size);
   if (!glitter) {
@@ -263,14 +277,7 @@ function sparkle(ctx: CanvasRenderingContext2D, { cell, size, lid, light, sheen,
   const x1 = ((c1 + 1) / size - 0.5) * cell.width;
   const y0 = (r0 / size - 0.5) * cell.height;
   const y1 = ((r1 + 1) / size - 0.5) * cell.height;
-  const cos = Math.cos(cell.roll);
-  const sin = Math.sin(cell.roll);
-  const toPicture = (x: number, y: number) => [cell.cx + x * cos - y * sin, cell.cy + x * sin + y * cos];
-  const corners = [toPicture(x0, y0), toPicture(x1, y0), toPicture(x1, y1), toPicture(x0, y1)];
-  const left = Math.max(0, Math.floor(Math.min(...corners.map((p) => p[0]))) - 3);
-  const top = Math.max(0, Math.floor(Math.min(...corners.map((p) => p[1]))) - 3);
-  const width = Math.min(ctx.canvas.width, Math.ceil(Math.max(...corners.map((p) => p[0]))) + 3) - left;
-  const height = Math.min(ctx.canvas.height, Math.ceil(Math.max(...corners.map((p) => p[1]))) + 3) - top;
+  const { left, top, width, height } = pixelBox(cell, [x0, y0, x1, y1], 3, ctx.canvas.width, ctx.canvas.height);
   if (width <= 0 || height <= 0) return;
   if (scratch.glints.length < width * height * 3) scratch.glints = new Float32Array(width * height * 3);
   const glow = scratch.glints;
@@ -319,7 +326,7 @@ function sparkle(ctx: CanvasRenderingContext2D, { cell, size, lid, light, sheen,
       // Where the shadow is packed on, not its blended edge, which would otherwise string glints along the fold.
       const strength = 1.1 * amount * smoothStep(0.15, 0.85, onLid) * (0.35 + 0.65 * facing) * (0.12 + 0.88 * bright) * twinkle;
       if (strength < 0.01) continue;
-      const [px, py] = toPicture(x, y);
+      const { x: px, y: py } = unalign(cell, x, y);
       const tint = blend(ink, [1, 1, 1], 0.3 + 0.6 * bright);
       splat(px - left, py - top, 0.5, 1, strength, tint);
       // The brightest bloom a little, as a point of light does through a camera lens.
@@ -485,15 +492,8 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
   };
 
   // Touch-ups work from a blurred copy of the face, so a region around the cell is lifted out of the frame.
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, w]) => {
-    const x = u * cell.width / 2;
-    const y = w * cell.height / 2;
-    return [cell.cx + x * cos - y * sin, cell.cy + x * sin + y * cos];
-  });
-  const rx = Math.max(0, Math.floor(Math.min(...corners.map((c) => c[0]))));
-  const ry = Math.max(0, Math.floor(Math.min(...corners.map((c) => c[1]))));
-  const rw = Math.min(width, Math.ceil(Math.max(...corners.map((c) => c[0])))) - rx;
-  const rh = Math.min(height, Math.ceil(Math.max(...corners.map((c) => c[1])))) - ry;
+  const { left: rx, top: ry, width: rw, height: rh } =
+    pixelBox(cell, [-cell.width / 2, -cell.height / 2, cell.width / 2, cell.height / 2], 0, width, height);
   const region = (filter: string, into?: HTMLCanvasElement) => {
     const result = regionCanvas(rw, rh, into);
     const regionCtx = result.getContext('2d')!;
@@ -538,10 +538,7 @@ function paintMakeup(ctx: CanvasRenderingContext2D, face: Point[], look: FaceLoo
         through(soft, skin, 'screen', t.glow.amount * 0.6);
         if (t.shine.amount && picture) {
           // Calms only the hot spots, the parts brighter than the skin's own colour.
-          for (let i = 0; i < count; i++) {
-            const l = (0.2126 * picture[i * 4] + 0.7152 * picture[i * 4 + 1] + 0.0722 * picture[i * 4 + 2]) / 255;
-            values[i] = skin[i] * saturate((l - meanLuma - 0.1) * 5);
-          }
+          for (let i = 0; i < count; i++) values[i] = skin[i] * saturate((lumaAt(picture, i) - meanLuma - 0.1) * 5);
           through(soft, values, 'source-over', t.shine.amount * 0.75);
         }
       }

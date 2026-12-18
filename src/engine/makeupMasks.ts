@@ -3,7 +3,7 @@
 // sized by shares of the ear-to-ear width, so it looks the same at any tilt or distance. Keep the shapes in step with
 // StreamStudio: its looks were tuned live against real faces.
 
-export type Vec = { x: number; y: number };
+type Vec = { x: number; y: number };
 
 export const PLANES = [
   'skin', 'lips', 'whites', 'teeth', 'blush', 'contour', 'highlight', 'underEye', 'lid', 'crease', 'liner',
@@ -280,7 +280,7 @@ export interface FaceCell {
 const MARGIN = 0.12;
 const at = (points: ArrayLike<number>, index: number) => v(points[index * 3], points[index * 3 + 1]);
 
-export function faceRoll(points: ArrayLike<number>) {
+function faceRoll(points: ArrayLike<number>) {
   const right = at(points, EYES[0].outer);
   const left = at(points, EYES[1].outer);
   return Math.atan2(left.y - right.y, left.x - right.x);
@@ -356,13 +356,20 @@ export function align(cell: FaceCell, x: number, y: number): Vec {
   return v(dx * cos + dy * sin, -dx * sin + dy * cos);
 }
 
-export type MaskBlend = 'strongest' | 'add' | 'cut';
+/** Where a point in a face's cell lies in the picture, undoing `align`. */
+export function unalign(cell: FaceCell, x: number, y: number): Vec {
+  const sin = Math.sin(cell.roll);
+  const cos = Math.cos(cell.roll);
+  return v(cell.cx + x * cos - y * sin, cell.cy + x * sin + y * cos);
+}
+
+type MaskBlend = 'strongest' | 'add' | 'cut';
 
 /**
  * Draws soft-edged shapes into a square mask. A shape's edge comes from how much of each pixel it really covers
  * (Raph Levien's accumulation method), so a thin line stays smooth and doesn't shimmer as the face moves.
  */
-export class MaskRaster {
+class MaskRaster {
   private readonly edges: Float32Array;
   private readonly scratch: Float32Array;
   private readonly sums: Float32Array;
@@ -566,10 +573,6 @@ export class FaceMasks {
     return plane;
   }
 
-  get faceCell() {
-    return this.cell;
-  }
-
   /** `points` are the mesh in picture pixels as x, y, depth each. Returns false, drawing nothing, if they aren't usable. */
   build(points: ArrayLike<number>, cell: FaceCell, needs: Iterable<Plane>, shape: FaceShape, eyeKeep: [number, number] = [1, 1]) {
     this.built = new Set();
@@ -684,6 +687,15 @@ export class FaceMasks {
     const n = smooth.length;
     const half = smooth.map((_, i) => halfWidth * Math.max(Math.sin(Math.PI * i / (n - 1)), 0) ** 0.7);
     this.fill(plane, ribbon(smooth, half), 'strongest', strength);
+  }
+
+  // A stripe half[i] wide each side of point i of a line, drawn in overlapping three-point pieces so its strength can
+  // change along it without seams. `strength` is given each piece's share of the way along (its middle point's).
+  private shadeAlong(plane: Float32Array, line: Vec[], half: number[], strength: (share: number) => number) {
+    const n = line.length;
+    for (let j = 0; j + 2 < n; j++) {
+      this.fill(plane, ribbon(line.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength((j + 1) / (n - 1)));
+    }
   }
 
   // Keeps only what lies on the skin, so makeup never lands on the eyes, lips or brows.
@@ -918,8 +930,7 @@ export class FaceMasks {
       if (this.keep <= 0) return;
       const end = lerp(this.at(eye.browUpper[0]), this.at(eye.browLower[0]), 0.5);
       const outward = direction(this.at(eye.inner), this.at(eye.outer));
-      const down = v(0, 1);
-      this.blob(plane, add(add(end, mul(outward, 0.045 * fw)), mul(down, 0.03 * fw)), add(mul(outward, 0.5), down), 0.07 * fw, 0.04 * fw, 0.9);
+      this.blob(plane, add(add(end, mul(outward, 0.045 * fw)), mul(DOWN, 0.03 * fw)), add(mul(outward, 0.5), DOWN), 0.07 * fw, 0.04 * fw, 0.9);
     });
     this.keep = 1;
     this.soften(plane, 0.015);
@@ -970,9 +981,7 @@ export class FaceMasks {
       const smooth = subdivide(points, 3);
       const m = smooth.length;
       const halves = smooth.map((_, i) => alongValues(half, i / (m - 1)));
-      for (let i = 0; i + 2 < m; i++) {
-        this.fill(plane, ribbon(smooth.slice(i, i + 3), halves.slice(i, i + 3)), 'strongest', alongValues(strength, (i + 1) / (m - 1)));
-      }
+      this.shadeAlong(plane, smooth, halves, (share) => alongValues(strength, share));
     }
     if (build.has('outerCorner')) {
       // Darkest at the point of the V, just past the corner, and blended in along both arms.
@@ -1041,12 +1050,8 @@ export class FaceMasks {
           centre.push(add(add(root, mul(towards, size * t)), mul(curl, size * strands.curl * t * t)));
           half.push(width * (1 - t ** 1.3) + tipHalf);
         }
-        // Dense at the root and thinning out toward a fine, slightly see-through tip, the way a coated hair looks,
-        // drawn in overlapping pieces so the fade has no seams.
-        for (let j = 0; j + 2 < steps; j++) {
-          const t = (j + 1) / (steps - 1);
-          this.fill(plane, ribbon(centre.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', 1 - 0.45 * t ** 1.6);
-        }
+        // Dense at the root and thinning out toward a fine, slightly see-through tip, the way a coated hair looks.
+        this.shadeAlong(plane, centre, half, (t) => 1 - 0.45 * t ** 1.6);
       }
     }
   }
@@ -1166,16 +1171,11 @@ export class FaceMasks {
       // From the tail (0) to the head (1).
       const line = subdivide(centre, 7);
       const n = line.length;
-      for (let j = 0; j + 2 < n; j++) {
-        const piece: Vec[] = [];
-        const half: number[] = [];
-        for (let c = 0; c < 3; c++) {
-          const share = (j + c) / (n - 1);
-          piece.push(line[j + c]);
-          half.push(alongValues(width, share) * (0.25 + 0.75 * smoothStep(0, 0.35, share)) * (1 - 0.35 * smoothStep(0.75, 1, share)));
-        }
-        this.fill(brows, ribbon(piece, half), 'strongest', 1 - 0.8 * smoothStep(0.6, 1, (j + 1) / (n - 1)));
-      }
+      const half = line.map((_, i) => {
+        const share = i / (n - 1);
+        return alongValues(width, share) * (0.25 + 0.75 * smoothStep(0, 0.35, share)) * (1 - 0.35 * smoothStep(0.75, 1, share));
+      });
+      this.shadeAlong(brows, line, half, (share) => 1 - 0.8 * smoothStep(0.6, 1, share));
     });
     this.keep = 1;
     this.soften(brows, 0.006);
@@ -1224,10 +1224,7 @@ export class FaceMasks {
           0.03, 0.026, 0.022];
         const strengths = [0, 0.35, 0.55, 0.7, 0.75, 0.6, 0.55, 0.85, 0.9, 0.9, 0.88, 0.82, 0.75, 0.66, 0.56, 0.46, 0.38];
         const half = edge.map((_, i) => alongValues(halves, i / (n - 1)) * fw);
-        for (let j = 0; j + 2 < n; j++) {
-          const strength = alongValues(strengths, (j + 1) / (n - 1));
-          if (strength > 0.01) this.fill(contour, ribbon(edge.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength * keep);
-        }
+        this.shadeAlong(contour, edge, half, (share) => alongValues(strengths, share) * keep);
         // The hollow under the cheekbone: a wedge rooted past the edge of the face that narrows and fades as it runs in
         // toward the corner of the mouth, ending under the outer half of the eye.
         const root = this.at(side.hollow);
@@ -1241,9 +1238,7 @@ export class FaceMasks {
           line.push(add(lerp(start, tip, t), mul(UP, 0.012 * fw * Math.sin(Math.PI * t))));
           wedge.push(0.05 * fw * (1 - t) ** 0.9 + 0.002 * fw);
         }
-        for (let k = 0; k + 2 <= steps; k++) {
-          this.fill(contour, ribbon(line.slice(k, k + 3), wedge.slice(k, k + 3)), 'strongest', (0.95 - 0.6 * (k + 1) / steps) * keep);
-        }
+        this.shadeAlong(contour, line, wedge, (share) => (0.95 - 0.6 * share) * keep);
       }
       if (highlight) {
         // The top of the cheekbone, above the hollow's shade, from below the outer half of the eye curving up toward the
@@ -1252,10 +1247,7 @@ export class FaceMasks {
         const bone = subdivide(this.gather(side.cheekbone), 3);
         const n = bone.length;
         const half = bone.map((_, i) => alongValues([0.012, 0.02, 0.022, 0.016, 0.008], i / (n - 1)) * fw * grow);
-        for (let j = 0; j + 2 < n; j++) {
-          const strength = alongValues([0.4, 0.85, 0.9, 0.6, 0.15], (j + 1) / (n - 1));
-          this.fill(highlight, ribbon(bone.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength * keep);
-        }
+        this.shadeAlong(highlight, bone, half, (share) => alongValues([0.4, 0.85, 0.9, 0.6, 0.15], share) * keep);
       }
     }
     if (highlight) {
@@ -1312,10 +1304,7 @@ export class FaceMasks {
     const halves = [0.02, 0.018, 0.016, 0.016, 0.016, 0.017, 0.014];
     const strengths = [0.3, 0.7, 0.9, 0.9, 0.85, 0.65, 0.3];
     const half = line.map((_, i) => alongValues(halves, i / (n - 1)) * fw);
-    for (let j = 0; j + 2 < n; j++) {
-      const strength = alongValues(strengths, (j + 1) / (n - 1));
-      this.fill(plane, ribbon(line.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength * keep);
-    }
+    this.shadeAlong(plane, line, half, (share) => alongValues(strengths, share) * keep);
   }
 
   // Highlight on the nose as it is placed by hand: a thin line down the middle of the bridge from between the brows,
@@ -1329,10 +1318,7 @@ export class FaceMasks {
     const n = line.length;
     const width = (0.01 + 0.008 * soft) * fw;
     const half = line.map((_, i) => width * alongValues([0.8, 1.3, 1, 0.9, 0.55], i / (n - 1)));
-    for (let j = 0; j + 2 < n; j++) {
-      const strength = alongValues([0.2, 0.85, 1, 0.95, 0.45], (j + 1) / (n - 1));
-      this.fill(plane, ribbon(line.slice(j, j + 3), half.slice(j, j + 3)), 'strongest', strength);
-    }
+    this.shadeAlong(plane, line, half, (share) => alongValues([0.2, 0.85, 1, 0.95, 0.45], share));
     const tip = lerp(this.at(REGIONS.noseRidge[6]), this.at(REGIONS.noseRidge[7]), 0.3);
     const grow = 1 + 0.4 * soft;
     this.blob(plane, tip, UNIT_X, 0.032 * fw * grow, 0.024 * fw * grow, 1, 0.7);

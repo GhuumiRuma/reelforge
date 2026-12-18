@@ -69,6 +69,18 @@ async function setup() {
 const placed = (setTransform: ReturnType<typeof vi.fn>) => setTransform.mock.calls
   .filter((call) => call[1] === 0 && call[2] === -0 && call[0] === 1 && call[4] > 100).map((call) => Math.round(call[4]));
 
+// The glint sheets drawn since the spies were last cleared. Each is put into its own canvas and drawn once, at the frame
+// position it covers.
+const glintSheets = () => context.drawImage.mock.calls.filter((call) => call.length === 3 && call[1] > 0).map(([sheet, left, top]) => {
+  const image = context.putImageData.mock.calls.map((put) => put[0]).reverse()
+    .find((data) => data.width === sheet.width && data.height === sheet.height);
+  const lit: [number, number][] = [];
+  for (let p = 0; p < image.width * image.height; p++) {
+    if (image.data[p * 4 + 3]) lit.push([left + p % image.width, top + Math.floor(p / image.width)]);
+  }
+  return { left, top, lit, data: image.data };
+});
+
 it('reuses the output canvas but repaints for each decoded frame', async () => {
   const { frames, putImageData } = await setup();
   const first = document.createElement('canvas');
@@ -109,20 +121,10 @@ it('reads back the picture under a face only for the skin work, whitening and sh
 it('glints a shimmering shadow as points of light at the picture resolution that stay fixed to the lid', async () => {
   const { frames, drawImage, putImageData } = await setup();
   const source = document.createElement('canvas');
-  // Each glint sheet is put into its own canvas and drawn once at the frame position it covers.
-  const glints = () => drawImage.mock.calls.filter((call) => call.length === 3 && call[1] > 0).map(([sheet, left, top]) => {
-    const image = putImageData.mock.calls.map((put) => put[0]).reverse()
-      .find((data) => data.width === sheet.width && data.height === sheet.height);
-    const lit: [number, number][] = [];
-    for (let p = 0; p < image.width * image.height; p++) {
-      if (image.data[p * 4 + 3]) lit.push([left + p % image.width, top + Math.floor(p / image.width)]);
-    }
-    return { left, top, lit, data: image.data };
-  });
   const look = (shimmer: number) => readFaceLook({ makeup: { eyeshadow: { on: true, opacity: 0.6, shimmer } } });
 
   frames.apply('clip', { source, version: 1 }, look(1));
-  const [here] = glints();
+  const [here] = glintSheets();
   expect(here.lit.length).toBeGreaterThan(20);
   // Pinpoints scattered over the lids, between each fold and lash line, not a tinted patch.
   expect(here.lit.length).toBeLessThan(0.25 * here.data.length / 4);
@@ -136,13 +138,13 @@ it('glints a shimmering shadow as points of light at the picture resolution that
   putImageData.mockClear();
   detect.mockReturnValueOnce({ faceLandmarks: [landmarks(200)] });
   frames.apply('clip', { source, version: 2 }, look(1));
-  const [moved] = glints();
+  const [moved] = glintSheets();
   expect([moved.left - here.left, moved.top - here.top]).toEqual([200, 0]);
   expect(moved.data).toEqual(here.data);
 
   drawImage.mockClear();
   frames.apply('clip', { source, version: 3 }, look(0));
-  expect(glints()).toEqual([]);
+  expect(glintSheets()).toEqual([]);
 });
 
 it('puts on shimmer, lip liner and lip gloss at their own strength without any colour under them', async () => {
@@ -166,10 +168,8 @@ it('puts on shimmer, lip liner and lip gloss at their own strength without any c
   const inked = (images: ImageData[], ink: number[]) => images.some(({ data }) =>
     data.some((alpha, k) => k % 4 === 3 && alpha > 0 && ink.every((c, j) => data[k - 3 + j] === c)));
 
-  const sheets = put(1, { eyeshadow: { on: true, opacity: 0, shimmer: 1 } });
-  const [sheet] = drawImage.mock.calls.filter((call) => call.length === 3 && call[1] > 0).map(([canvas]) => canvas);
-  const glints = sheets.find((image) => image.width === sheet?.width && image.height === sheet?.height);
-  expect(glints?.data.filter((alpha, k) => k % 4 === 3 && alpha > 0).length).toBeGreaterThan(20);
+  put(1, { eyeshadow: { on: true, opacity: 0, shimmer: 1 } });
+  expect(glintSheets()[0]?.lit.length).toBeGreaterThan(20);
 
   expect(inked(put(2, { lips: { on: true, opacity: 0, liner: 1, linerColor: '#204060', gloss: 0 } }), [0x20, 0x40, 0x60])).toBe(true);
   expect(inked(put(3, { lips: { on: true, opacity: 0, gloss: 1, finish: 'gloss' } }), [255, 255, 255])).toBe(true);
