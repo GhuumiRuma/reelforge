@@ -103,6 +103,8 @@ jobs:
 
   apk:
     runs-on: ubuntu-latest
+    outputs:
+      cert: ${{ steps.signature.outputs.cert }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -193,6 +195,7 @@ jobs:
 
       # Read the certificate back out of the finished APK, so what is checked is what people would install.
       - name: Check the signature
+        id: signature
         run: |
           set -euo pipefail
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -213,6 +216,7 @@ jobs:
             echo "::error::The signing secrets give certificate $cert, but installed copies of Reelly? were signed with $EXPECTED_CERT_SHA256, so this build couldn't update them. Fix the secrets, or if you are deliberately moving to a new key, update EXPECTED_CERT_SHA256 in .github/workflows/android.yml."
             exit 1
           fi
+          echo "cert=$cert" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -245,3 +249,93 @@ jobs:
             --title "Latest Android app (build ${{ github.run_number }})" \
             --target "${{ github.sha }}" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
+
+  # The main build also goes to the private Azure Storage container the website reads, next to Reelly? Experimental.
+  # It reuses the experimental environment, whose federated credential is the only one Azure accepts for that
+  # container, and that environment allows only main, so this job runs only there.
+  storage:
+    needs: apk
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: experimental
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      EXPECTED_PACKAGE: io.github.monicariverawork.reelforge
+      CONTAINER: reelforge-experimental
+    steps:
+      - name: Check the settings
+        id: settings
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_STORAGE_ACCOUNT: ${{ secrets.AZURE_STORAGE_ACCOUNT }}
+        run: |
+          upload=false
+          [ -n "$AZURE_CLIENT_ID" ] && [ -n "$AZURE_TENANT_ID" ] && [ -n "$AZURE_STORAGE_ACCOUNT" ] && upload=true
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+          if [ "$upload" != true ]; then
+            echo "::warning::Reelly? wasn't uploaded to storage: the experimental environment needs AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_STORAGE_ACCOUNT. See Experimental features in the README."
+          fi
+
+      - if: steps.settings.outputs.upload == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: ReelForge-android
+
+      - name: Sign in to Azure
+        if: steps.settings.outputs.upload == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      # Keep a versioned copy of every build. The fixed names remain "latest" aliases for the website.
+      # APKs go up first and their details last, so details never describe an APK that isn't there yet.
+      - name: Upload to private storage
+        if: steps.settings.outputs.upload == 'true'
+        env:
+          AZURE_STORAGE_ACCOUNT: ${{ secrets.AZURE_STORAGE_ACCOUNT }}
+          CERT_SHA256: ${{ needs.apk.outputs.cert }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          [ "$CERT_SHA256" = "$EXPECTED_CERT_SHA256" ] || { echo "::error::The APK's certificate '$CERT_SHA256' isn't $EXPECTED_CERT_SHA256, so it wasn't uploaded."; exit 1; }
+          apk=ReelForge.apk
+          details=ReelForge.json
+          version_name="1.$BUILD_NUMBER"
+          versioned_apk="ReelForge-$version_name.apk"
+          versioned_details="ReelForge-$version_name.json"
+          size="$(stat -c %s "$apk")"
+          sha256="$(sha256sum "$apk" | cut -d ' ' -f 1)"
+          jq -n \
+            --arg packageName "$EXPECTED_PACKAGE" \
+            --argjson versionCode "$BUILD_NUMBER" \
+            --arg versionName "$version_name" \
+            --arg fileName "$versioned_apk" \
+            --arg commit "$GITHUB_SHA" \
+            --arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson size "$size" \
+            --arg sha256 "$sha256" \
+            --arg certSha256 "$CERT_SHA256" \
+            --arg runUrl "$RUN_URL" \
+            '{packageName: $packageName, versionCode: $versionCode, versionName: $versionName, fileName: $fileName, commit: $commit, builtAt: $builtAt, size: $size, sha256: $sha256, certSha256: $certSha256, runUrl: $runUrl}' \
+            > "$details"
+          upload() {
+            az storage blob upload --auth-mode login --account-name "$AZURE_STORAGE_ACCOUNT" --container-name "$CONTAINER" \
+              --name "$2" --file "$1" --content-type "$3" --overwrite --only-show-errors --output none
+          }
+          upload "$apk" "$versioned_apk" application/vnd.android.package-archive
+          upload "$apk" "$apk" application/vnd.android.package-archive
+          upload "$details" "$versioned_details" application/json
+          upload "$details" "$details" application/json
+          {
+            echo "### Reelly? in private storage"
+            echo "- Version \`$version_name\`, $((size / 1024 / 1024)) MB"
+            echo "- APK \`$versioned_apk\`"
+            echo "- SHA-256 \`$sha256\`"
+            echo "- Uploaded the versioned build and refreshed the website's latest aliases."
+          } >> "$GITHUB_STEP_SUMMARY"

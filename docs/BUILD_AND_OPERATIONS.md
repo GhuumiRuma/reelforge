@@ -201,8 +201,12 @@ must be checked against the deployed broker after operator setup.
 2. run the tests and Android web build;
 3. assemble the release APK;
 4. inspect the finished APK's signer with `apksigner`;
-5. upload the APK as a workflow artifact; and
-6. on `main`, replace the `android-latest` release.
+5. upload the APK as a workflow artifact;
+6. on `main`, replace the `android-latest` release; and
+7. on `main`, upload the APK and its JSON details to the private Azure Blob
+   container used for Experimental (`storage` job, `experimental` environment),
+   as `ReelForge-1.<run>.apk`/`.json` plus the fixed `ReelForge.apk` and
+   `ReelForge.json` latest aliases. Without the Azure secrets it warns and skips.
 
 APK version code/name come from the Actions run number. Public releases require the
 permanent signing key because Android's package updater accepts only the same

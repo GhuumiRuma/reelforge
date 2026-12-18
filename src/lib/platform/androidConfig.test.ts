@@ -41,6 +41,31 @@ describe('Android update identity', () => {
   });
 });
 
+describe('Reelly? in private storage', () => {
+  const workflow = read('.github/workflows/android.yml').replace(/\r\n/g, '\n');
+  const job = workflow.slice(workflow.indexOf('\n  storage:'));
+
+  it('uploads only main builds, through the environment Azure trusts', () => {
+    expect(job).toContain('needs: apk');
+    expect(job).toContain("if: ${{ github.ref == 'refs/heads/main' }}");
+    expect(job).toMatch(/^ {4}environment: experimental$/m);
+    expect(job).toContain(`EXPECTED_PACKAGE: ${APP_ID}\n`);
+    expect(job).toContain('CERT_SHA256: ${{ needs.apk.outputs.cert }}');
+  });
+
+  it('keeps each build under its version and refreshes the latest aliases, details last', () => {
+    expect(job).toContain('versioned_apk="ReelForge-$version_name.apk"');
+    const order = [
+      'upload "$apk" "$versioned_apk"',
+      'upload "$apk" "$apk"',
+      'upload "$details" "$versioned_details"',
+      'upload "$details" "$details"',
+    ].map((line) => job.indexOf(line));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+});
+
 describe('Reelly? Experimental', () => {
   // The suffix keeps Experimental separate from stable while retaining the original package established on phones.
   it('keeps the established separate app identity', () => {
