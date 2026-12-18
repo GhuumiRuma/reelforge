@@ -5,11 +5,9 @@
  */
 import { abortError } from '../../lib/shared/abort';
 import type { BackgroundRequest, BackgroundWorkerMessage } from './background.worker';
+import { BACKGROUND_MODEL_VERSION } from './model';
 
-/** Remote model identifier used by the worker; changing it should also bump the cache version. */
-export const BACKGROUND_MODEL = 'Xenova/modnet';
-/** Cache namespace version, invalidating stale mattes after model or sampling changes. */
-export const BACKGROUND_MODEL_VERSION = '1';
+export { BACKGROUND_MODEL, BACKGROUND_MODEL_VERSION } from './model';
 /** Number of source-time buckets per second used for stable video-frame matte reuse. */
 export const SUBJECT_SAMPLE_RATE = 6;
 const MAX_SIDE = 512;

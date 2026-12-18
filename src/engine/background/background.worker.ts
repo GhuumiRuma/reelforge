@@ -5,6 +5,7 @@
  */
 import { env, pipeline, RawImage } from '@huggingface/transformers';
 import { errorMessage } from '../../lib/shared/errors';
+import { BACKGROUND_MODEL } from './model';
 
 /** Main-thread request containing transferable RGBA pixels plus an unambiguous correlation id. */
 export interface BackgroundRequest {
@@ -34,7 +35,7 @@ let loaded: Promise<Remover> | null = null;
 let queue = Promise.resolve();
 
 /**
- * Lazily downloads and initializes the quantized WASM segmentation pipeline.
+ * Lazily downloads and initializes the WASM segmentation pipeline.
  *
  * The promise is shared for the worker lifetime to prevent concurrent model
  * allocation. Download progress is normalized to 0..1. A rejected load clears
@@ -43,10 +44,11 @@ let queue = Promise.resolve();
 function load(): Promise<Remover> {
   loaded ??= (pipeline as unknown as (task: string, model: string, options: Record<string, unknown>) => Promise<Remover>)(
     'background-removal',
-    'Xenova/modnet',
+    BACKGROUND_MODEL,
     {
       device: 'wasm',
-      dtype: 'q8',
+      // The quantized weights can erase most of a close-up portrait, including the face.
+      dtype: 'fp32',
       progress_callback: (event: { status: string; progress?: number; loaded?: number; total?: number }) => {
         if (event.status === 'progress_total') {
           post({
