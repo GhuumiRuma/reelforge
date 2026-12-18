@@ -17,8 +17,12 @@ vi.mock('./store', async (importOriginal) => {
 const { Desk } = await import('./Desk');
 const { NewsroomScreen } = await import('./NewsroomScreen');
 const { PrompterDock } = await import('./PrompterDock');
+const { PrompterSheet } = await import('./PrompterSheet');
+const { ReviewSheet } = await import('./ReviewSheet');
+const { ScriptsSheet } = await import('./ScriptsSheet');
 const { SegmentStrip } = await import('./SegmentStrip');
 const { StorySheet } = await import('./StorySheet');
+const { TypesSheet } = await import('./TypesSheet');
 
 const NOW = 1_700_000_000_000;
 const SCRIPT = 'Good evening. Tonight we begin.';
@@ -26,6 +30,15 @@ const SCRIPT = 'Good evening. Tonight we begin.';
 const idle: CameraKitState = { recording: null, counting: false };
 const counting: CameraKitState = { recording: null, counting: true };
 const recording: CameraKitState = { recording: { startedAt: 0, speed: 1 }, counting: false };
+
+/** A script of two sections: one for a top story and one for the weather. Its top story section has 3 words. */
+const PACK: Script = {
+  ...newScript('Evening pack', NOW),
+  sections: [
+    { id: 'sec_top', typeId: 'top-story', text: 'Lead with this.' },
+    { id: 'sec_wet', typeId: 'weather', text: 'Then the weather, if it is dry.' },
+  ],
+};
 
 /** The state of an open Newsroom: a show of five stories, the second chosen and reading SCRIPT. */
 function open(over: Partial<NewsroomState> = {}, script = SCRIPT): Show {
@@ -36,14 +49,26 @@ function open(over: Partial<NewsroomState> = {}, script = SCRIPT): Show {
     problem: null,
     shows: [show],
     scripts: [],
+    types: [],
     takes: [],
     unsaved: [],
     prefs: DEFAULT_PREFS,
     showId: show.id,
     storyId: show.stories[1].id,
+    seenIntro: true,
+    undoLabel: null,
+    redoLabel: null,
     ...over,
   } as NewsroomState;
   return show;
+}
+
+/** The open show's chosen story, now reading `scriptId` from the library, which holds `scripts`. */
+function readFrom(scriptId: string | null, scripts: Script[] = [PACK]): Show {
+  const show = open();
+  const linked = updateStory(show, show.stories[1].id, { scriptId });
+  fake.state = { ...fake.state, scripts, shows: [linked] };
+  return linked;
 }
 
 function takeOf(show: Show, at: number, over: Partial<TakeMeta> = {}): TakeMeta {
@@ -74,22 +99,28 @@ describe('the teleprompter', () => {
     const html = renderToStaticMarkup(<PrompterDock {...idle} />);
     expect(html).toContain('aria-label="Teleprompter"');
     expect(html).toContain(SCRIPT);
-    for (const name of ['Play the script', 'Back to the start', 'Slower', 'Faster', 'Smaller text', 'Larger text']) expect(html).toContain(`aria-label="${name}"`);
+    for (const name of ['Play the script', 'Back to the start', 'Slower', 'Faster', 'Teleprompter settings']) expect(html).toContain(`aria-label="${name}"`);
     expect(html).toContain('<b class="tnum">150</b>');
     expect(html).toContain('--nr-size:30px');
     for (const flag of ['data-empty', 'data-mirror', 'data-live']) expect(html).not.toContain(flag);
   });
 
-  it('keeps to the speed and play controls while it counts down and records, so a text size can’t change mid take', () => {
+  it('keeps to the speed and play controls while it counts down and records, so a setting can’t change mid take', () => {
     for (const state of [counting, recording]) {
       const html = renderToStaticMarkup(<PrompterDock {...state} />);
       expect(html).toContain('aria-label="Speed"');
       expect(html).toContain('aria-label="Play the script"');
       expect(html).not.toContain('Back to the start');
-      expect(html).not.toContain('aria-label="Text size"');
+      expect(html).not.toContain('Teleprompter settings');
     }
     expect(renderToStaticMarkup(<PrompterDock {...recording} />)).toContain('data-live="true"');
     expect(renderToStaticMarkup(<PrompterDock {...counting} />)).not.toContain('data-live');
+  });
+
+  it('marks where to read only while the presenter wants the reading line', () => {
+    expect(renderToStaticMarkup(<PrompterDock {...idle} />)).toContain('class="nr-band"');
+    open({ prefs: { ...DEFAULT_PREFS, band: false } });
+    expect(renderToStaticMarkup(<PrompterDock {...idle} />)).not.toContain('nr-band');
   });
 
   it('flips the text only when the presenter asks for it', () => {
@@ -146,6 +177,17 @@ describe('the story strip', () => {
     expect(renderToStaticMarkup(<SegmentStrip {...recording} />)).toContain('No story chosen');
   });
 
+  it('offers to review the takes of the chosen story only once it has some, and not during a take', () => {
+    const show = open();
+    const review = 'aria-label="Review takes"';
+    expect(renderToStaticMarkup(<SegmentStrip {...idle} />)).not.toContain(review);
+    fake.state = { ...fake.state, takes: [takeOf(show, 0)] };
+    expect(renderToStaticMarkup(<SegmentStrip {...idle} />)).not.toContain(review);
+    fake.state = { ...fake.state, takes: [takeOf(show, 1)] };
+    expect(renderToStaticMarkup(<SegmentStrip {...idle} />)).toContain(review);
+    expect(renderToStaticMarkup(<SegmentStrip {...recording} />)).not.toContain(review);
+  });
+
   it('tells of a take that wasn’t saved between takes, and not during one', () => {
     const show = open();
     fake.state = { ...fake.state, unsaved: [unsaved(show, 'The phone is full.')] };
@@ -183,6 +225,37 @@ describe('the desk', () => {
     expect(html.match(/data-status="draft"/g)).toHaveLength(3);
     expect(html.match(/data-status="edit"/g)).toHaveLength(1);
     expect(html.match(/data-status="ready"/g)).toHaveLength(1);
+    expect(html.match(/aria-label="Review takes of /g)).toHaveLength(2);
+    expect(html).toContain('aria-label="Review takes of Welcome"');
+    expect(html).not.toContain('aria-label="Review takes of Top story"');
+  });
+
+  it('opens the script library and the story types, and shows its first-run note only until it is dismissed', () => {
+    const html = desk();
+    expect(html).toContain('Scripts</button>');
+    expect(html).toContain('Types</button>');
+    expect(html).not.toContain('The teleprompter is only for you');
+    open({ seenIntro: false });
+    const intro = desk();
+    expect(intro).toContain('The teleprompter is only for you');
+    expect(intro).toContain('never in the video');
+    expect(intro).toContain('Got it');
+  });
+
+  it('can take back the last change and put it back, and says what each would change', () => {
+    expect(desk()).toContain('aria-label="Undo" disabled=""');
+    expect(desk()).toContain('aria-label="Redo" disabled=""');
+    open({ undoLabel: 'Move story', redoLabel: 'Add story' });
+    const html = desk();
+    expect(html).toContain('aria-label="Undo move story"');
+    expect(html).toContain('aria-label="Redo add story"');
+    expect(html).not.toContain('disabled=""');
+  });
+
+  it('names the custom type of a story', () => {
+    const show = open({ types: [{ id: 'ty_int', name: 'Interview', seconds: 90 }] });
+    fake.state = { ...fake.state, shows: [updateStory(show, show.stories[1].id, { typeId: 'ty_int' })] };
+    expect(desk()).toContain('Interview · 01:00');
   });
 
   it('says so while a take is being saved, and when a show has no stories', () => {
@@ -237,9 +310,23 @@ describe('the story sheet', () => {
     expect(html).toContain('Edit story');
     expect(html).toContain('value="Top story"');
     expect(html).toContain('aria-pressed="true">Top story</button>');
-    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html).toContain('aria-pressed="true">Its own</button>');
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(2);
     expect(html).toContain(`>${SCRIPT}</textarea>`);
     expect(html).toContain('5 words · about 00:02 at 150 wpm · planned 01:00');
+  });
+
+  it('offers the custom types beside the built-in ones, with a way to make another', () => {
+    open({ types: [{ id: 'ty_int', name: 'Interview', seconds: 90 }] });
+    const html = sheet(false);
+    expect(html).toContain('aria-pressed="false">Interview</button>');
+    expect(html).toContain('New type</button>');
+  });
+
+  it('can take back its last change, but only from the desk, where nothing is being filmed', () => {
+    open({ undoLabel: 'Edit script' });
+    expect(sheet(false)).toContain('aria-label="Undo edit script"');
+    expect(sheet(true)).not.toContain('aria-label="Undo');
   });
 
   it('can move and delete a story from the desk, but not from the camera, where the next take belongs to it', () => {
@@ -254,5 +341,233 @@ describe('the story sheet', () => {
 
   it('leaves nothing to draw for a story that is gone', () => {
     expect(renderToStaticMarkup(<StorySheet storyId="st_gone" compact={false} onClose={() => undefined} />)).toBe('');
+  });
+
+  describe('reading from a script', () => {
+    it('shows the words of the script for the story’s type, as they will be read, in place of a field to type in', () => {
+      readFrom(PACK.id);
+      const html = sheet(false);
+      expect(html).toContain('aria-pressed="true">From a script</button>');
+      expect(html).toContain(`<option value="${PACK.id}" selected="">Evening pack</option>`);
+      expect(html).toContain('It will read');
+      expect(html).toContain('>Lead with this.</div>');
+      expect(html).not.toContain('Then the weather');
+      expect(html).toContain('3 words · about 00:01 at 150 wpm · planned 01:00');
+      expect(html).toContain('Edit this script');
+      expect(html).not.toContain('<textarea');
+    });
+
+    it('offers every script of the library to choose from, in order of name', () => {
+      readFrom(PACK.id, [newScript('Weekend', NOW), PACK, newScript('Afternoon', NOW)]);
+      const html = sheet(false);
+      const at = ['Choose a script…', 'Afternoon', 'Evening pack', 'Weekend'].map((name) => html.indexOf(`>${name}</option>`));
+      expect(at.every((i) => i >= 0)).toBe(true);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+    });
+
+    it('says when the script it read is gone, and keeps the choice open', () => {
+      readFrom('sc_gone', []);
+      const html = sheet(false);
+      expect(html).toContain('No scripts yet');
+      expect(html).toContain('That script is gone. Until another is chosen, the story reads its own words.');
+      expect(html).not.toContain('Edit this script');
+      readFrom('sc_gone', [PACK]);
+      expect(sheet(false)).toContain('<option value="sc_gone" selected="">A script that is gone</option>');
+    });
+
+    it('says so when the script has nothing to read yet', () => {
+      readFrom('sc_empty', [{ ...newScript('Empty', NOW), id: 'sc_empty' }]);
+      const html = sheet(false);
+      expect(html).toContain('This script has no words yet.');
+      expect(html).toContain('No words yet.');
+    });
+  });
+});
+
+describe('the script library', () => {
+  const library = (scriptId?: string) => renderToStaticMarkup(<ScriptsSheet scriptId={scriptId} onClose={() => undefined} />);
+
+  it('says what a script is for when there are none, and offers to write one', () => {
+    const html = library();
+    expect(html).toContain('Scripts</h2>');
+    expect(html).toContain('No scripts yet');
+    expect(html).toContain('New script</button>');
+    expect(html).not.toContain('aria-label="Scripts"');
+    expect(html).toContain('aria-label="Undo" disabled=""');
+  });
+
+  it('lists the scripts by name with what is in each and how many stories read it', () => {
+    readFrom(PACK.id, [PACK, newScript('Morning', NOW)]);
+    const html = library();
+    expect(html).toContain('aria-label="Scripts"');
+    expect(html.match(/<li class="nr-story"/g)).toHaveLength(2);
+    expect(html.indexOf('Evening pack')).toBeLessThan(html.indexOf('Morning'));
+    expect(html).toContain('2 sections · 10 words · 00:04 · read by 1 story');
+    expect(html).toContain('1 section · 0 words · 00:00');
+    expect(html).not.toContain('Search scripts');
+  });
+
+  it('offers a search only once the library is long enough to need one', () => {
+    const named = (names: string[]) => names.map((name) => newScript(name, NOW));
+    readFrom(null, named(['Alpha', 'Bravo', 'Charlie', 'Delta']));
+    expect(library()).not.toContain('Search scripts');
+    readFrom(null, named(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo']));
+    expect(library()).toContain('aria-label="Search scripts"');
+  });
+
+  it('edits a script a section at a time, each for a kind of story, in order', () => {
+    readFrom(PACK.id);
+    const html = library(PACK.id);
+    expect(html).toContain('Edit script</h2>');
+    expect(html).toContain('All scripts');
+    expect(html).toContain('value="Evening pack"');
+    expect(html.match(/<li class="nr-section"/g)).toHaveLength(2);
+    expect(html).toContain('<option value="top-story" selected="">Top story</option>');
+    expect(html).toContain('<option value="weather" selected="">Weather</option>');
+    expect(html).toContain('>Lead with this.</textarea>');
+    expect(html).toContain('aria-label="Move section 1 up" disabled=""');
+    expect(html).toContain('aria-label="Move section 2 down" disabled=""');
+    expect(html).not.toContain('aria-label="Move section 1 down" disabled=""');
+    expect(html).toContain('Add section');
+    expect(html).toContain('In all, 10 words · about 00:04 at 150 wpm. Read by 1 story.');
+    expect(html).toContain('Delete script');
+  });
+
+  it('keeps a section whose type has gone, under the name of the type it falls back to', () => {
+    const odd: Script = { ...newScript('Odd', NOW), sections: [{ id: 'sec_x', typeId: 'ty_gone', text: 'Words.' }] };
+    readFrom(null, [odd]);
+    expect(library(odd.id)).toContain('<option value="ty_gone" selected="">Story</option>');
+  });
+
+  it('closes the editor for a script that has gone, as undo can do', () => {
+    readFrom(null, []);
+    const html = library('sc_gone');
+    expect(html).toContain('Scripts</h2>');
+    expect(html).toContain('No scripts yet');
+  });
+});
+
+describe('the story types', () => {
+  const types = () => renderToStaticMarkup(<TypesSheet onClose={() => undefined} />);
+
+  it('shows the built-in types as fixed, and offers to add one', () => {
+    const html = types();
+    expect(html).toContain('Story types</h2>');
+    expect(html.match(/class="nr-fixed"/g)).toHaveLength(8);
+    for (const name of ['Open', 'Top story', 'Report', 'Guest / interview', 'Weather', 'Sports', 'Break', 'Close']) expect(html).toContain(`>${name}</span>`);
+    expect(html).toContain('New type');
+    expect(html).toContain('Add</button>');
+    expect(html).not.toContain('Your types');
+  });
+
+  it('lists the types that were made, to rename and delete', () => {
+    open({ types: [{ id: 'ty_int', name: 'Interview', seconds: 60 }] });
+    const html = types();
+    expect(html).toContain('aria-label="Your types"');
+    expect(html).toContain('value="Interview"');
+    expect(html).toContain('aria-label="Name of custom type 1"');
+    expect(html).toContain('aria-label="Delete Interview"');
+  });
+
+  it('stops offering to add a type when there can be no more', () => {
+    const newTypeInput = /<input[^>]*disabled=""/;
+    expect(types()).not.toMatch(newTypeInput);
+    expect(types()).not.toContain('most types there can be');
+    open({ types: Array.from({ length: 24 }, (_, i) => ({ id: `ty_${i}`, name: `Type ${i + 1}`, seconds: 60 })) });
+    const html = types();
+    expect(html).toMatch(newTypeInput);
+    expect(html).toContain('That’s the most types there can be. Delete one to make another.');
+  });
+});
+
+describe('looking over takes', () => {
+  const review = (compact = false) => renderToStaticMarkup(<ReviewSheet storyId={fake.state.storyId!} compact={compact} onClose={() => undefined} />);
+
+  /** Two takes of the chosen story, the older one the one that is kept. */
+  function twoTakes(): Show {
+    const show = open();
+    fake.state = {
+      ...fake.state,
+      takes: [takeOf(show, 1, { id: 'tk_old', createdAt: NOW, current: true }), takeOf(show, 1, { id: 'tk_new', createdAt: NOW + 60_000, current: false, refined: true })],
+    };
+    return show;
+  }
+
+  it('lists the takes of the story, newest first, and says which is in the show and which is ready', () => {
+    twoTakes();
+    const html = review();
+    expect(html).toContain('Review takes</h2>');
+    expect(html).toContain('Top story · 2 takes');
+    expect(html).toContain('aria-label="Takes"');
+    expect(html.indexOf('>Take 2<')).toBeLessThan(html.indexOf('>Take 1<'));
+    expect(html).toContain('In the show');
+    expect(html).toContain('data-status="ready">Ready');
+    expect(html).toContain('00:42');
+    expect(html).toContain('Opening the take…');
+  });
+
+  it('opens on the take the show keeps, and offers no button to keep it', () => {
+    twoTakes();
+    const html = review();
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-pressed="true"><b class="nr-num tnum">1<\/b>/);
+    expect(html).not.toContain('Use this take in the show');
+    expect(html).toContain('role="switch" aria-checked="false"');
+  });
+
+  it('keeps the editor out of reach from the camera, where it would take the recording with it', () => {
+    twoTakes();
+    expect(review()).toContain('Open in editor');
+    expect(review(true)).not.toContain('Open in editor');
+    expect(review(true)).toContain('Delete take');
+  });
+
+  it('draws nothing for a story with no takes', () => {
+    expect(review()).toBe('');
+  });
+});
+
+describe('the teleprompter settings', () => {
+  const settings = () => renderToStaticMarkup(<PrompterSheet onClose={() => undefined} />);
+  const words = (n: number) => Array.from({ length: n }, () => 'word').join(' ');
+  /** The button that fits the pace to the planned time, when there is nothing for it to do. */
+  const fitDisabled = /<button type="button" class="secondary-btn" disabled="">/;
+
+  it('sets the pace, size and look of the teleprompter', () => {
+    const html = settings();
+    expect(html).toContain('Teleprompter</h2>');
+    for (const label of ['Speed', 'Text size', 'Background']) expect(html).toContain(`aria-label="${label}"`);
+    expect(html).toContain('150 wpm');
+    expect(html).toContain('30 px');
+    expect(html).toContain('85%');
+    for (const label of ['Scroll when recording starts', 'Reading line', 'Mirror the text']) expect(html).toContain(label);
+    expect(html).toContain('aria-checked="false"');
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(2);
+  });
+
+  it('fits the pace to the time planned for the story when the words allow it', () => {
+    open({}, words(120));
+    const html = settings();
+    expect(html).toContain('Fit to 01:00');
+    expect(html).toContain('120 words · about 01:00 at 120 wpm, to fill the planned time.');
+    expect(html).not.toMatch(fitDisabled);
+  });
+
+  it('says how near the pace can come when the planned time is out of reach', () => {
+    const html = settings();
+    expect(html).toContain('The planned time needs about 5 wpm. 60 is the closest it goes.');
+    expect(html).not.toMatch(fitDisabled);
+  });
+
+  it('has nothing to fit while the story has no words', () => {
+    open({}, '');
+    const html = settings();
+    expect(html).toContain('Fits the speed to the time planned for the story, once it has words.');
+    expect(html).toMatch(fitDisabled);
+  });
+
+  it('is done fitting once the pace is the one that fits', () => {
+    open({ prefs: { ...DEFAULT_PREFS, wpm: 120 } }, words(120));
+    expect(settings()).toMatch(fitDisabled);
   });
 });

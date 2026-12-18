@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { assemble } from './assemble';
+import { assemble, assembleTake } from './assemble';
 import { cardOf, newShow, type Show, type TakeMeta } from './model';
 
 const videos = vi.hoisted(() => new Map<string, Blob>());
@@ -72,5 +72,21 @@ describe('assembling a show', () => {
     const odd: Show = { ...show, stories: show.stories.map((s) => (s.id === welcome.id ? { ...s, slug: 'Q&A: “live”/now?' } : s.id === top.id ? { ...s, slug: '???' } : s)) };
     const { files } = await assemble(odd, [take(welcome.id, 'a'), take(top.id, 'b')]);
     expect(files.map((f) => f.name)).toEqual(['01 Q&A “live” now.webm', '02 Story.webm']);
+  });
+});
+
+describe('assembling one take', () => {
+  it('gives that take on its own, named for its story’s place, even when it is not the current one', async () => {
+    const { files, speeds, missing } = await assembleTake(show, take(report.id, 'b', { current: false, speed: 0.5 }));
+    expect(files.map((f) => f.name)).toEqual(['03 Report.webm']);
+    expect(speeds).toEqual([0.5]);
+    expect(missing).toBe(0);
+    expect(await text(files[0])).toBe('video b');
+  });
+
+  it('counts a take as missing when its video is gone, or its story is', async () => {
+    videos.delete('b');
+    await expect(assembleTake(show, take(report.id, 'b'))).resolves.toEqual({ files: [], speeds: [], missing: 1 });
+    await expect(assembleTake(show, take(welcome.id, 'a', { storyId: 'st_elsewhere' }))).resolves.toEqual({ files: [], speeds: [], missing: 1 });
   });
 });

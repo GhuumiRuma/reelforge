@@ -1,11 +1,94 @@
-import { TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
+import { Redo2, TriangleAlert, Undo2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { plural } from '../../lib/format';
-import { confirmDialog } from '../../ui/dialog';
+import { formatTime } from '../../lib/util';
+import { confirmDialog, promptDialog } from '../../ui/dialog';
 import { activeShow, useNewsroom } from './store';
-import type { StoryStatus } from './model';
+import { readSeconds, type StoryStatus } from './model';
 
 export const STATUS_LABELS: Record<StoryStatus, string> = { draft: 'Draft', edit: 'Edit', ready: 'Ready' };
+
+/** How much there is to read and how long it takes, such as “120 words · about 0:48 at 150 wpm”. */
+export function wordsNote(words: number, wpm: number): string {
+  return `${plural(words, 'word')} · about ${formatTime(readSeconds(words, wpm))} at ${wpm} wpm`;
+}
+
+/** Asks for the name of a new kind of story and makes it. Resolves to its id, or to null when none was made. */
+export async function askForType(): Promise<string | null> {
+  const name = await promptDialog({ title: 'New story type', placeholder: 'Interview, Weather map…', confirm: 'Add' });
+  return name?.trim() ? useNewsroom.getState().addType(name) : null;
+}
+
+/** Buttons that take back the latest change to the shows, scripts and types, and put it back. They say what they would change. */
+export function UndoRedo() {
+  const undoLabel = useNewsroom((s) => s.undoLabel);
+  const redoLabel = useNewsroom((s) => s.redoLabel);
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={undoLabel ? `Undo ${undoLabel.toLowerCase()}` : 'Undo'}
+        disabled={!undoLabel}
+        onClick={() => useNewsroom.getState().undo()}
+      >
+        <Undo2 size={22} aria-hidden />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={redoLabel ? `Redo ${redoLabel.toLowerCase()}` : 'Redo'}
+        disabled={!redoLabel}
+        onClick={() => useNewsroom.getState().redo()}
+      >
+        <Redo2 size={22} aria-hidden />
+      </button>
+    </>
+  );
+}
+
+interface NameFieldProps {
+  id: string;
+  /** the name as it is kept, which is never empty */
+  value: string;
+  max: number;
+  onChange: (name: string) => void;
+  label?: string;
+  placeholder?: string;
+}
+
+/**
+ * A field for a name that can't be empty. What is typed is passed on as it goes, but a name with nothing in it is not,
+ * so the field can be cleared to type another. It goes back to the kept name when it is left empty, or when the name
+ * changes some other way, such as with undo.
+ */
+export function NameField({ id, value, max, onChange, label, placeholder }: NameFieldProps) {
+  const [draft, setDraft] = useState(value);
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    if (draft.trim() !== value) setDraft(value);
+  }
+  return (
+    <input
+      id={id}
+      className="input"
+      value={draft}
+      maxLength={max}
+      aria-label={label}
+      placeholder={placeholder}
+      autoComplete="off"
+      onChange={(e) => {
+        setDraft(e.target.value);
+        if (e.target.value.trim()) onChange(e.target.value);
+      }}
+      onBlur={() => {
+        if (!draft.trim()) setDraft(value);
+      }}
+    />
+  );
+}
 
 /** Where a story stands, in the words StreamStudio's rundown uses. */
 export function StatusChip({ status }: { status: StoryStatus }) {

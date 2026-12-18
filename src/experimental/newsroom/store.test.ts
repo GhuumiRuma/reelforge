@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TakeResult } from '../../engine/live/session';
-import { LIMITS, newStory, type TakeMeta } from './model';
+import { BUILTIN_TYPES, LIMITS, newScript, newSection, newStory, type TakeMeta } from './model';
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock('../../state/store', () => ({ toast }));
@@ -301,5 +301,403 @@ describe('recording', () => {
     await api().finishTake(recording());
     api().discardTake(api().unsaved[0].meta.id);
     expect(api().unsaved).toEqual([]);
+  });
+});
+
+type Opened = Awaited<ReturnType<typeof open>>;
+const storyOf = (o: Opened, id: string) => o.activeShow(o.api())!.stories.find((s) => s.id === id)!;
+const storyIds = (o: Opened) => o.activeShow(o.api())!.stories.map((s) => s.id);
+
+/** Runs `run` with only the clock held, so the pauses between edits are the test's to decide. */
+async function atTimes(run: (at: (ms: number) => void) => Promise<void>) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    await run((ms) => vi.setSystemTime(ms));
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+describe('undo and redo', () => {
+  it('takes back the latest change and puts it back, saving each, and names what it would change', async () => {
+    const o = await open();
+    await o.api().load();
+    const id = o.api().storyId!;
+    expect(o.api().undoLabel).toBeNull();
+    expect(o.api().redoLabel).toBeNull();
+
+    o.api().updateStory(id, { typeId: 'sports' });
+    expect(o.api().undoLabel).toBe('Change type');
+    o.api().undo();
+    expect(storyOf(o, id).typeId).toBe('open');
+    expect([o.api().undoLabel, o.api().redoLabel]).toEqual([null, 'Change type']);
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).shows[0].stories[0].typeId).toBe('open');
+
+    o.api().redo();
+    expect(storyOf(o, id).typeId).toBe('sports');
+    expect([o.api().undoLabel, o.api().redoLabel]).toEqual(['Change type', null]);
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).shows[0].stories[0].typeId).toBe('sports');
+
+    // with nothing left to do, they do nothing
+    o.api().redo();
+    o.api().undo();
+    o.api().undo();
+    expect(storyOf(o, id).typeId).toBe('open');
+  });
+
+  it('keeps a run of typing as one step, and starts another after a pause', async () => {
+    await atTimes(async (at) => {
+      at(10_000);
+      const o = await open();
+      await o.api().load();
+      const id = o.api().storyId!;
+      const own = storyOf(o, id).script;
+
+      o.api().updateStory(id, { script: 'a' });
+      at(10_800);
+      o.api().updateStory(id, { script: 'ab' });
+      at(11_600);
+      o.api().updateStory(id, { script: 'abc' });
+      expect(o.api().undoLabel).toBe('Edit script');
+      at(20_000);
+      o.api().updateStory(id, { script: 'abcd' });
+
+      o.api().undo();
+      expect(storyOf(o, id).script).toBe('abc');
+      o.api().undo();
+      expect(storyOf(o, id).script).toBe(own);
+      expect(o.api().undoLabel).toBeNull();
+    });
+  });
+
+  it('counts changes to different fields as different steps', async () => {
+    await atTimes(async (at) => {
+      at(10_000);
+      const o = await open();
+      await o.api().load();
+      const id = o.api().storyId!;
+      const before = storyOf(o, id);
+
+      o.api().updateStory(id, { slug: 'Renamed' });
+      at(10_100);
+      o.api().updateStory(id, { seconds: 90 });
+      expect(o.api().undoLabel).toBe('Change planned time');
+      o.api().undo();
+      expect(storyOf(o, id)).toMatchObject({ slug: 'Renamed', seconds: before.seconds });
+      expect(o.api().undoLabel).toBe('Rename story');
+      o.api().undo();
+      expect(storyOf(o, id).slug).toBe(before.slug);
+    });
+  });
+
+  it('forgets what could be redone once something new is changed, and records nothing for a change that changes nothing', async () => {
+    const o = await open();
+    await o.api().load();
+    const id = o.api().storyId!;
+
+    o.api().updateStory(id, { slug: storyOf(o, id).slug });
+    o.api().moveStory(id, 0);
+    o.api().renameShow(o.api().showId!, o.activeShow(o.api())!.name);
+    expect(o.api().undoLabel).toBeNull();
+
+    o.api().updateStory(id, { typeId: 'sports' });
+    o.api().undo();
+    expect(o.api().redoLabel).toBe('Change type');
+    o.api().updateStory(id, { typeId: 'close' });
+    expect(o.api().redoLabel).toBeNull();
+  });
+
+  it('brings back a deleted story in its place, and moves the open story off one that is taken away', async () => {
+    const o = await open();
+    await o.api().load();
+    const [a, b, c] = storyIds(o);
+
+    o.api().removeStory(b);
+    expect(o.api().undoLabel).toBe('Delete story');
+    o.api().undo();
+    expect(storyIds(o).slice(0, 3)).toEqual([a, b, c]);
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).shows[0].stories.map((s) => s.id)).toEqual(storyIds(o));
+
+    const added = o.api().addStory('sports')!;
+    o.api().selectStory(added);
+    o.api().undo();
+    expect(storyIds(o)).not.toContain(added);
+    expect(o.api().storyId).toBe(a);
+    o.api().redo();
+    expect(storyIds(o)).toContain(added);
+  });
+
+  it('undoes a show’s new name', async () => {
+    const o = await open();
+    await o.api().load();
+    const show = o.api().showId!;
+    o.api().renameShow(show, 'Late news');
+    expect(o.api().undoLabel).toBe('Rename show');
+    o.api().undo();
+    expect(o.activeShow(o.api())!.name).toBe('My show');
+  });
+
+  it('is only for the show that is open, so it starts again with another one', async () => {
+    const o = await open();
+    await o.api().load();
+    const first = o.api().showId!;
+    o.api().updateStory(o.api().storyId!, { typeId: 'sports' });
+    expect(o.api().undoLabel).toBe('Change type');
+
+    const second = o.api().createShow('Late news')!;
+    expect(o.api().undoLabel).toBeNull();
+    o.api().updateStory(o.api().storyId!, { typeId: 'close' });
+    o.api().selectShow(first);
+    expect(o.api().undoLabel).toBeNull();
+    o.api().undo();
+    expect(o.api().shows.find((s) => s.id === second)!.stories[0].typeId).toBe('close');
+
+    o.api().updateStory(o.api().storyId!, { typeId: 'close' });
+    o.api().renameShow(first, 'Renamed');
+    o.api().deleteShow(second);
+    expect(o.api().undoLabel).toBeNull();
+  });
+});
+
+describe('the script library', () => {
+  it('adds scripts with names that differ, renames them, and keeps them', async () => {
+    const o = await open();
+    await o.api().load();
+    const a = o.api().createScript()!;
+    const b = o.api().createScript()!;
+    expect(o.api().scripts.map((s) => s.name)).toEqual(['New script', 'New script 2']);
+    expect(o.api().scripts[0].sections).toMatchObject([{ typeId: 'report', text: '' }]);
+    o.api().renameScript(b, '  Evening  ');
+    await o.flushSaves();
+    await o.storage.closeDb();
+
+    const again = await open();
+    await again.api().load();
+    expect(again.api().scripts.find((s) => s.id === a)?.name).toBe('New script');
+    expect(again.api().scripts.find((s) => s.id === b)?.name).toBe('Evening');
+  });
+
+  it('adds, edits, moves and removes sections, and saves them', async () => {
+    const o = await open();
+    await o.api().load();
+    const script = o.api().createScript()!;
+    const first = o.api().scripts[0].sections[0].id;
+    const second = o.api().addSection(script, 'weather')!;
+    o.api().updateSection(script, first, { text: 'Good evening.' });
+    o.api().updateSection(script, second, { text: 'Sunny.', typeId: 'sports' });
+    o.api().moveSection(script, second, 0);
+    const sections = () => o.api().scripts[0].sections;
+    expect(sections().map((s) => [s.id, s.typeId, s.text])).toEqual([
+      [second, 'sports', 'Sunny.'],
+      [first, 'report', 'Good evening.'],
+    ]);
+    o.api().removeSection(script, first);
+    expect(sections().map((s) => s.id)).toEqual([second]);
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).scripts[0].sections.map((s) => s.id)).toEqual([second]);
+  });
+
+  it('reads a script’s words for the story that is linked to it', async () => {
+    const o = await open();
+    await o.api().load();
+    const id = o.api().storyId!;
+    const script = o.api().createScript()!;
+    o.api().updateSection(script, o.api().scripts[0].sections[0].id, { text: 'From the library.' });
+    o.api().updateStory(id, { scriptId: script });
+    expect(o.api().undoLabel).toBe('Change script');
+    expect(storyOf(o, id).scriptId).toBe(script);
+  });
+
+  it('sends the stories of a deleted script, in every show, back to their own words, and undo brings it all back', async () => {
+    const o = await open();
+    await o.api().load();
+    const first = o.api().showId!;
+    const script = o.api().createScript()!;
+    const own = storyOf(o, o.api().storyId!).script;
+    o.api().updateStory(o.api().storyId!, { scriptId: script });
+    const second = o.api().createShow('Late news')!;
+    o.api().updateStory(o.api().storyId!, { scriptId: script });
+    o.api().selectShow(first);
+
+    o.api().deleteScript(script);
+    expect(o.api().undoLabel).toBe('Delete script');
+    expect(o.api().scripts).toEqual([]);
+    for (const show of o.api().shows) expect(show.stories[0]).toMatchObject({ scriptId: null, script: '' });
+    await o.flushSaves();
+    const saved = await o.storage.loadAll();
+    expect(saved.scripts).toEqual([]);
+    expect(saved.shows.every((s) => s.stories[0].scriptId === null)).toBe(true);
+
+    o.api().undo();
+    expect(o.api().scripts.map((s) => s.id)).toEqual([script]);
+    expect(o.api().shows.find((s) => s.id === first)!.stories[0]).toMatchObject({ scriptId: script, script: own });
+    expect(o.api().shows.find((s) => s.id === second)!.stories[0].scriptId).toBe(script);
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).scripts.map((s) => s.id)).toEqual([script]);
+  });
+
+  it('takes a new script back with undo, and deletes it from storage', async () => {
+    const o = await open();
+    await o.api().load();
+    o.api().createScript();
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).scripts).toHaveLength(1);
+    o.api().undo();
+    expect(o.api().scripts).toEqual([]);
+    await o.flushSaves();
+    expect((await o.storage.loadAll()).scripts).toEqual([]);
+  });
+
+  it('stops at the script and section limits, and says so', async () => {
+    const o = await open();
+    await o.api().load();
+    o.useNewsroom.setState({ scripts: Array.from({ length: LIMITS.scripts }, (_, i) => ({ ...newScript(`Script ${i}`), id: `sc_${i}` })) });
+    expect(o.api().createScript()).toBeNull();
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining(`${LIMITS.scripts} scripts`));
+
+    const full = { ...newScript('Full'), id: 'sc_full', sections: Array.from({ length: LIMITS.sections }, () => newSection()) };
+    o.useNewsroom.setState({ scripts: [full] });
+    expect(o.api().addSection('sc_full')).toBeNull();
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining(`${LIMITS.sections} sections`));
+    expect(o.api().addSection('nope')).toBeNull();
+  });
+});
+
+describe('custom types', () => {
+  it('adds, renames and keeps types, gives their stories the type’s name, and turns them into reports when a type goes', async () => {
+    const o = await open();
+    await o.api().load();
+    const type = o.api().addType('  Investigation ')!;
+    expect(o.api().types).toMatchObject([{ id: type, name: 'Investigation' }]);
+    const story = o.api().addStory(type)!;
+    expect(storyOf(o, story)).toMatchObject({ typeId: type, slug: 'Investigation' });
+    const script = o.api().createScript()!;
+    const section = o.api().addSection(script, type)!;
+    o.api().renameType(type, 'Deep dive');
+    await o.flushSaves();
+    await o.storage.closeDb();
+
+    const again = await open();
+    await again.api().load();
+    expect(again.api().types.map((t) => t.name)).toEqual(['Deep dive']);
+    expect(storyOf(again, story).typeId).toBe(type);
+
+    again.api().removeType(type);
+    expect(again.api().types).toEqual([]);
+    expect(storyOf(again, story).typeId).toBe('report');
+    expect(again.api().scripts[0].sections.find((s) => s.id === section)?.typeId).toBe('report');
+    await again.flushSaves();
+    expect((await again.storage.loadAll()).settings.get('types')).toEqual([]);
+
+    again.api().undo();
+    expect(again.api().types.map((t) => t.id)).toEqual([type]);
+    expect(storyOf(again, story).typeId).toBe(type);
+    expect(again.api().scripts[0].sections.find((s) => s.id === section)?.typeId).toBe(type);
+  });
+
+  it('refuses an empty name, and any type past the cap that counts the built-in ones', async () => {
+    const o = await open();
+    await o.api().load();
+    expect(o.api().addType('   ')).toBeNull();
+    for (let i = 0; i < LIMITS.types - BUILTIN_TYPES.length; i++) expect(o.api().addType(`Type ${i}`)).not.toBeNull();
+    expect(o.api().addType('One too many')).toBeNull();
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining(`${LIMITS.types} types`));
+    expect(o.api().types).toHaveLength(LIMITS.types - BUILTIN_TYPES.length);
+  });
+
+  it('leaves built-in types and unknown ones alone', async () => {
+    const o = await open();
+    await o.api().load();
+    const type = o.api().addType('Mine')!;
+    o.api().renameType('weather', 'Rain');
+    o.api().removeType('weather');
+    o.api().removeType('nope');
+    expect(o.api().types.map((t) => t.id)).toEqual([type]);
+    expect(o.api().undoLabel).toBe('Add type');
+  });
+});
+
+describe('looking over takes', () => {
+  /** Records one take for the open story and gives its id. */
+  async function record(o: Opened, name: string) {
+    o.api().beginTake();
+    await o.api().finishTake(recording(name));
+    return o.api().takes.find((t) => t.name === name)!.id;
+  }
+  const flags = (o: Opened) => o.api().takes.map((t) => [t.name, t.current, t.refined]);
+
+  it('makes another take the one kept, and marks one as refined, saving each', async () => {
+    const o = await open();
+    await o.api().load();
+    const one = await record(o, 'Take 1.mp4');
+    await record(o, 'Take 2.mp4');
+    await o.api().setCurrentTake(one);
+    expect(flags(o)).toEqual(expect.arrayContaining([['Take 1.mp4', true, false], ['Take 2.mp4', false, false]]));
+    await o.api().setRefined(one, true);
+    expect(o.api().takes.find((t) => t.id === one)?.refined).toBe(true);
+    await o.api().setRefined(one, false);
+    expect(o.api().takes.find((t) => t.id === one)?.refined).toBe(false);
+    expect((await o.storage.loadAll()).takes.find((t) => t.id === one)?.current).toBe(true);
+  });
+
+  it('deletes a take and its video, and keeps the latest of the others when it was the kept one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_000);
+      const o = await open();
+      await o.api().load();
+      const one = await record(o, 'Take 1.mp4');
+      vi.setSystemTime(2_000);
+      const two = await record(o, 'Take 2.mp4');
+      vi.setSystemTime(3_000);
+      const three = await record(o, 'Take 3.mp4');
+
+      await o.api().deleteTake(three);
+      expect(o.api().takes.map((t) => t.id).sort()).toEqual([one, two].sort());
+      expect(o.api().takes.find((t) => t.current)?.id).toBe(two);
+      expect(await o.storage.getTakeBlob(three)).toBeUndefined();
+
+      await o.api().deleteTake(one);
+      await o.api().deleteTake(two);
+      expect(o.api().takes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('forgets a take that is not saved any more, and says when a change could not be made', async () => {
+    const o = await open();
+    await o.api().load();
+    const one = await record(o, 'Take 1.mp4');
+    await (await o.storage.db()).delete('takes', one);
+    await o.api().setRefined(one, true);
+    expect(o.api().takes).toEqual([]);
+
+    vi.resetModules();
+    vi.doMock('./db', async (importOriginal) => ({ ...(await importOriginal<typeof import('./db')>()), setRefined: () => Promise.reject(new Error('no')) }));
+    const store = await import('./store');
+    opened.push({ flushSaves: store.flushSaves, storage: await import('./db') });
+    await store.useNewsroom.getState().load();
+    await store.useNewsroom.getState().setRefined('tk_x', true);
+    expect(toast).toHaveBeenCalledWith("Couldn't change the take. no", 'error');
+  });
+});
+
+describe('the first-time note', () => {
+  it('stays dismissed once it has been', async () => {
+    const o = await open();
+    await o.api().load();
+    expect(o.api().seenIntro).toBe(false);
+    o.api().dismissIntro();
+    expect(o.api().seenIntro).toBe(true);
+    await o.flushSaves();
+    await o.storage.closeDb();
+
+    const again = await open();
+    await again.api().load();
+    expect(again.api().seenIntro).toBe(true);
   });
 });

@@ -16,15 +16,33 @@ import * as storage from './db';
 import type { StoryTakes } from './db';
 import {
   LIMITS,
+  addSection as addToScript,
   addStory as addToShow,
+  canAddType,
   cardOf,
+  freshScriptName,
+  moveSection as moveInScript,
   moveStory as moveInShow,
+  newScript,
+  newSection,
   newShow,
   newStory,
+  newType,
+  removeSection as removeFromScript,
   removeStory as removeFromShow,
+  removeType as withoutType,
+  renameScript as renameInScript,
   renameShow as renameInShow,
+  renameType as renameInTypes,
+  retypeSections,
+  retypeStories,
+  sanitizeTypes,
+  unlinkScript,
+  updateSection as updateInScript,
   updateStory as updateInShow,
+  type RundownType,
   type Script,
+  type ScriptSection,
   type Show,
   type StoryCard,
   type StoryPatch,
@@ -54,11 +72,18 @@ export interface NewsroomState {
   problem: string | null;
   shows: Show[];
   scripts: Script[];
+  /** the types made by the presenter, the same in every show. The built-in types are in model.ts */
+  types: readonly RundownType[];
   takes: TakeMeta[];
   unsaved: UnsavedTake[];
   prefs: PrompterPrefs;
   showId: string | null;
   storyId: string | null;
+  /** the Desk's first-time note has been read */
+  seenIntro: boolean;
+  /** what undo and redo would change, for the buttons that name it, or null when there is nothing to undo or redo */
+  undoLabel: string | null;
+  redoLabel: string | null;
 
   load(): Promise<void>;
   selectShow(id: string): void;
@@ -70,6 +95,24 @@ export interface NewsroomState {
   updateStory(id: string, patch: StoryPatch): void;
   removeStory(id: string): void;
   moveStory(id: string, to: number): void;
+  /** Adds an empty script to the library, and gives its id, or null when the library is full. */
+  createScript(): string | null;
+  renameScript(id: string, name: string): void;
+  deleteScript(id: string): void;
+  /** Adds an empty section to a script, and gives its id, or null when the script is full. */
+  addSection(scriptId: string, typeId?: string): string | null;
+  updateSection(scriptId: string, id: string, patch: Partial<Omit<ScriptSection, 'id'>>): void;
+  removeSection(scriptId: string, id: string): void;
+  moveSection(scriptId: string, id: string, to: number): void;
+  /** Adds a type, and gives its id, or null when the name is empty or there are as many types as can be kept. */
+  addType(name: string): string | null;
+  renameType(id: string, name: string): void;
+  /** Deletes a type. The stories and script sections that had it become Report. */
+  removeType(id: string): void;
+  /** Reverses the latest change to the shows, scripts and types, and redo puts it back. */
+  undo(): void;
+  redo(): void;
+  dismissIntro(): void;
   setPrefs(patch: Partial<PrompterPrefs>): void;
   /** A recording is starting for the selected story. */
   beginTake(): void;
@@ -77,11 +120,18 @@ export interface NewsroomState {
   finishTake(result: TakeResult): Promise<void>;
   retryTake(id: string): Promise<void>;
   discardTake(id: string): void;
+  /** Makes this take the one its story keeps. */
+  setCurrentTake(id: string): Promise<void>;
+  /** Marks a take as looked over and ready for the show, or not. */
+  setRefined(id: string, refined: boolean): Promise<void>;
+  /** Deletes a take and its video. */
+  deleteTake(id: string): Promise<void>;
 }
 
 let queue: Promise<void> = Promise.resolve();
-/** Shows with changes that are not saved yet. */
+/** Shows and scripts with changes that are not saved yet. */
 const dirty = new Set<string>();
+const dirtyScripts = new Set<string>();
 let binding: Binding | null = null;
 let loading: Promise<void> | null = null;
 let listening = false;
@@ -97,30 +147,47 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-function saveShows(): Promise<void> {
-  return enqueue(async () => {
-    for (const id of [...dirty]) {
-      const show = useNewsroom.getState().shows.find((s) => s.id === id);
-      dirty.delete(id);
-      if (!show) continue;
-      try {
-        await storage.putShow(show);
-        failing = false;
-      } catch (error) {
-        dirty.add(id);
-        if (!failing) toast(`Couldn't save your changes. ${errorMessage(error)}`, 'error');
-        failing = true;
-        return;
-      }
+/** Saves what is waiting in `ids`, as it stands now. It stops at the first failure and keeps that one and the rest waiting. */
+async function drain(ids: Set<string>, save: (id: string) => Promise<void>): Promise<boolean> {
+  for (const id of [...ids]) {
+    ids.delete(id);
+    try {
+      await save(id);
+    } catch (error) {
+      ids.add(id);
+      if (!failing) toast(`Couldn't save your changes. ${errorMessage(error)}`, 'error');
+      failing = true;
+      return false;
     }
+  }
+  return true;
+}
+
+function saveDocs(): Promise<void> {
+  return enqueue(async () => {
+    const now = () => useNewsroom.getState();
+    const shows = await drain(dirty, async (id) => {
+      const show = now().shows.find((s) => s.id === id);
+      if (show) await storage.putShow(show);
+    });
+    const scripts = await drain(dirtyScripts, async (id) => {
+      const script = now().scripts.find((s) => s.id === id);
+      await (script ? storage.putScript(script) : storage.deleteScript(id));
+    });
+    if (shows && scripts) failing = false;
   });
 }
 
-const autosave = debounce(() => void saveShows(), 500);
+const autosave = debounce(() => void saveDocs(), 500);
 
 /** Remembers a choice, such as the show last open. Losing one is not worth telling anyone. */
 function remember(key: string, value: unknown): void {
   enqueue(() => storage.putSetting(key, value)).catch(() => undefined);
+}
+
+/** Saves the custom types straight away: they change rarely, and a story that uses one needs it back. */
+function saveTypes(types: readonly RundownType[]): void {
+  enqueue(() => storage.putSetting('types', types)).catch((error) => toast(`Couldn't save your types. ${errorMessage(error)}`, 'error'));
 }
 
 let prefsChanged = false;
@@ -137,17 +204,126 @@ export function flushSaves(): Promise<void> {
   return queue;
 }
 
-/** Changes one show, and saves it soon. It does nothing if the change comes back the same. */
-function edit(showId: string, change: (show: Show) => Show): boolean {
-  const before = useNewsroom.getState().shows.find((s) => s.id === showId);
-  if (!before) return false;
-  const after = change(before);
-  if (after === before) return false;
-  useNewsroom.setState((s) => ({ shows: s.shows.map((x) => (x.id === showId ? { ...after, touchedAt: Date.now() } : x)) }));
-  dirty.add(showId);
+/** One change that undo can reverse. It keeps how each document the change touched looked before it. */
+interface Step {
+  label: string;
+  /** changes with the same key that come close together are kept as one step, so typing a script is a single undo */
+  key: string | null;
+  at: number;
+  shows: Map<string, Show>;
+  /** a script is null where it didn't exist yet */
+  scripts: Map<string, Script | null>;
+  /** the custom types, when the step changed them */
+  types: readonly RundownType[] | null;
+}
+
+/** The documents a change puts in place of the ones that are there. A script that maps to null is deleted. */
+interface Change {
+  shows?: ReadonlyMap<string, Show>;
+  scripts?: ReadonlyMap<string, Script | null>;
+  types?: readonly RundownType[] | null;
+}
+
+const HISTORY = { steps: 50, mergeMs: 1500 } as const;
+let undoSteps: Step[] = [];
+let redoSteps: Step[] = [];
+
+function publishHistory(): void {
+  useNewsroom.setState({
+    undoLabel: undoSteps[undoSteps.length - 1]?.label ?? null,
+    redoLabel: redoSteps[redoSteps.length - 1]?.label ?? null,
+  });
+}
+
+function clearHistory(): void {
+  undoSteps = [];
+  redoSteps = [];
+  publishHistory();
+}
+
+/**
+ * Puts the changed documents in place and saves them soon. It gives back a step that holds what they replaced, or null
+ * when nothing was different. Each document is replaced whole, so a change to one never touches another.
+ */
+function apply(change: Change, label: string, key: string | null): Step | null {
+  const state = useNewsroom.getState();
+  const now = Date.now();
+  const step: Step = { label, key, at: now, shows: new Map(), scripts: new Map(), types: null };
+  const shows = state.shows.map((show) => {
+    const next = change.shows?.get(show.id);
+    if (!next || next === show) return show;
+    step.shows.set(show.id, show);
+    dirty.add(show.id);
+    return { ...next, touchedAt: now };
+  });
+  let scripts = state.scripts;
+  for (const [id, next] of change.scripts ?? []) {
+    const before = scripts.find((s) => s.id === id) ?? null;
+    if (next === before) continue;
+    step.scripts.set(id, before);
+    dirtyScripts.add(id);
+    const put = next && { ...next, touchedAt: now };
+    scripts = !put ? scripts.filter((s) => s.id !== id) : before ? scripts.map((s) => (s.id === id ? put : s)) : [...scripts, put];
+  }
+  const types = change.types && change.types !== state.types ? change.types : state.types;
+  if (types !== state.types) step.types = state.types;
+  if (!step.shows.size && !step.scripts.size && !step.types) return null;
+  useNewsroom.setState({ shows, scripts, types });
+  if (step.types) saveTypes(types);
   autosave();
+  return step;
+}
+
+/** Changes documents so that undo can take the change back. Changes made close together under one key are a single step. */
+function commit(label: string, key: string | null, change: Change): boolean {
+  const step = apply(change, label, key);
+  if (!step) return false;
+  const top = undoSteps[undoSteps.length - 1];
+  if (key && top?.key === key && step.at - top.at < HISTORY.mergeMs) {
+    for (const [id, doc] of step.shows) if (!top.shows.has(id)) top.shows.set(id, doc);
+    for (const [id, doc] of step.scripts) if (!top.scripts.has(id)) top.scripts.set(id, doc);
+    top.types ??= step.types;
+    top.at = step.at;
+  } else {
+    undoSteps.push(step);
+    if (undoSteps.length > HISTORY.steps) undoSteps.shift();
+  }
+  redoSteps = [];
+  publishHistory();
   return true;
 }
+
+/** Takes the latest step off one stack, puts its documents back, and puts what they replaced on the other stack. */
+function rewind(from: Step[], to: Step[]): void {
+  const step = from.pop();
+  if (!step) return;
+  const inverse = apply({ shows: step.shows, scripts: step.scripts, types: step.types }, step.label, null);
+  if (inverse) to.push(inverse);
+  // a story that came back or went away may have changed which one is open
+  const state = useNewsroom.getState();
+  const show = activeShow(state);
+  if (show && !show.stories.some((s) => s.id === state.storyId)) {
+    const storyId = show.stories[0]?.id ?? null;
+    useNewsroom.setState({ storyId });
+    remember('storyId', storyId);
+  }
+  publishHistory();
+}
+
+const EDIT_LABELS: Partial<Record<string, string>> = { script: 'Edit script', slug: 'Rename story', seconds: 'Change planned time' };
+
+/** What to call a change to a story, and the key that lets a run of such changes become one step. */
+function describeEdit(id: string, patch: StoryPatch): { label: string; key: string | null } {
+  const fields = Object.keys(patch);
+  if (fields.includes('scriptId')) return { label: 'Change script', key: null };
+  if (fields.length !== 1) return { label: 'Edit story', key: null };
+  const [field] = fields;
+  if (field === 'typeId') return { label: 'Change type', key: null };
+  return { label: EDIT_LABELS[field] ?? 'Edit story', key: `story:${id}:${field}` };
+}
+
+/** A map of one show, for a change that touches only it. */
+const onlyShow = (show: Show): Map<string, Show> => new Map([[show.id, show]]);
 
 export const activeShow = (s: Pick<NewsroomState, 'shows' | 'showId'>): Show | null => s.shows.find((x) => x.id === s.showId) ?? null;
 
@@ -158,6 +334,19 @@ const replaceTakes = (all: readonly TakeMeta[], saved: StoryTakes): TakeMeta[] =
 
 function whyNotSaved(error: unknown): string {
   return error instanceof Error && error.name === 'QuotaExceededError' ? 'There is not enough storage left.' : errorMessage(error);
+}
+
+/** Runs a change to one take in storage, then brings the take list up to date with what it left. */
+function changeTake(id: string, job: () => Promise<StoryTakes | null>, failure: string): Promise<void> {
+  return enqueue(job).then(
+    (saved) => {
+      // a take that is gone from storage is gone from the list too
+      useNewsroom.setState((s) => ({ takes: saved ? replaceTakes(s.takes, saved) : s.takes.filter((t) => t.id !== id) }));
+    },
+    (error) => {
+      toast(`${failure} ${whyNotSaved(error)}`, 'error');
+    },
+  );
 }
 
 /** Saves a take that is held in memory, and drops it from memory once it is safe. */
@@ -195,11 +384,15 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
   problem: null,
   shows: [],
   scripts: [],
+  types: [],
   takes: [],
   unsaved: [],
   prefs: DEFAULT_PREFS,
   showId: null,
   storyId: null,
+  seenIntro: false,
+  undoLabel: null,
+  redoLabel: null,
 
   load() {
     if (loading) return loading;
@@ -221,10 +414,12 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
           problem: data.skipped ? `${plural(data.skipped, 'saved item')} couldn't be read and ${data.skipped === 1 ? 'was' : 'were'} left alone.` : null,
           shows,
           scripts: data.scripts,
+          types: sanitizeTypes(data.settings.get('types')),
           takes: data.takes,
           prefs: sanitizePrefs(data.settings.get('prefs')),
           showId: show.id,
           storyId: story?.id ?? null,
+          seenIntro: data.settings.get('seenIntro') === true,
         });
         listen();
       } catch (error) {
@@ -239,6 +434,8 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
   selectShow(id) {
     const show = get().shows.find((s) => s.id === id);
     if (!show) return;
+    // undo is for the show that is open, so it starts over when another one is
+    if (id !== get().showId) clearHistory();
     const storyId = show.stories[0]?.id ?? null;
     set({ showId: id, storyId });
     remember('showId', id);
@@ -259,11 +456,14 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
   },
 
   renameShow(id, name) {
-    edit(id, (show) => renameInShow(show, name));
+    const show = get().shows.find((s) => s.id === id);
+    if (show) commit('Rename show', `show:${id}:name`, { shows: onlyShow(renameInShow(show, name)) });
   },
 
   deleteShow(id) {
     if (!get().shows.some((s) => s.id === id)) return;
+    // a step that points at the deleted show would bring it back
+    clearHistory();
     dirty.delete(id);
     const rest = get().shows.filter((s) => s.id !== id);
     const fresh = rest.length ? null : newShow();
@@ -289,8 +489,8 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
   addStory(typeId, at) {
     const show = activeShow(get());
     if (!show) return null;
-    const story = newStory(typeId);
-    if (!edit(show.id, (s) => addToShow(s, story, at))) {
+    const story = newStory(typeId, {}, get().types);
+    if (!commit('Add story', null, { shows: onlyShow(addToShow(show, story, at)) })) {
       toast(`A show can hold up to ${LIMITS.stories} stories.`);
       return null;
     }
@@ -299,7 +499,9 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
 
   updateStory(id, patch) {
     const show = activeShow(get());
-    if (show) edit(show.id, (s) => updateInShow(s, id, patch));
+    if (!show) return;
+    const { label, key } = describeEdit(id, patch);
+    commit(label, key, { shows: onlyShow(updateInShow(show, id, patch)) });
   },
 
   removeStory(id) {
@@ -307,10 +509,10 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
     const at = show?.stories.findIndex((s) => s.id === id) ?? -1;
     if (!show || at < 0) return;
     const rest = removeFromShow(show, id);
+    if (!commit('Delete story', null, { shows: onlyShow(rest) })) return;
     // the deletion writes the whole show with the story gone, so nothing is left to autosave for it
     dirty.delete(show.id);
     set((s) => ({
-      shows: s.shows.map((x) => (x.id === show.id ? { ...rest, touchedAt: Date.now() } : x)),
       takes: s.takes.filter((t) => t.storyId !== id),
       unsaved: s.unsaved.filter((u) => u.meta.storyId !== id),
       storyId: s.storyId === id ? (rest.stories[at] ?? rest.stories[at - 1])?.id ?? null : s.storyId,
@@ -324,7 +526,110 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
 
   moveStory(id, to) {
     const show = activeShow(get());
-    if (show) edit(show.id, (s) => moveInShow(s, id, to));
+    if (show) commit('Move story', null, { shows: onlyShow(moveInShow(show, id, to)) });
+  },
+
+  createScript() {
+    if (get().scripts.length >= LIMITS.scripts) {
+      toast(`The library can hold up to ${LIMITS.scripts} scripts. Delete one to make another.`);
+      return null;
+    }
+    const script = newScript(freshScriptName(get().scripts));
+    commit('New script', null, { scripts: new Map([[script.id, script]]) });
+    return script.id;
+  },
+
+  renameScript(id, name) {
+    const script = get().scripts.find((s) => s.id === id);
+    if (script) commit('Rename script', `script:${id}:name`, { scripts: new Map([[id, renameInScript(script, name)]]) });
+  },
+
+  deleteScript(id) {
+    if (!get().scripts.some((s) => s.id === id)) return;
+    // stories that read the script go back to their own words, which start empty as they do in StreamStudio
+    const shows = new Map<string, Show>();
+    for (const show of get().shows) {
+      const next = unlinkScript(show, id);
+      if (next !== show) shows.set(show.id, next);
+    }
+    commit('Delete script', null, { scripts: new Map([[id, null]]), shows });
+  },
+
+  addSection(scriptId, typeId) {
+    const script = get().scripts.find((s) => s.id === scriptId);
+    if (!script) return null;
+    if (script.sections.length >= LIMITS.sections) {
+      toast(`A script can hold up to ${LIMITS.sections} sections.`);
+      return null;
+    }
+    const section = newSection(typeId);
+    commit('Add section', null, { scripts: new Map([[scriptId, addToScript(script, section)]]) });
+    return section.id;
+  },
+
+  updateSection(scriptId, id, patch) {
+    const script = get().scripts.find((s) => s.id === scriptId);
+    if (!script) return;
+    const words = Object.keys(patch).length === 1 && 'text' in patch;
+    commit(words ? 'Edit script' : 'Change section type', words ? `section:${id}:text` : null, {
+      scripts: new Map([[scriptId, updateInScript(script, id, patch)]]),
+    });
+  },
+
+  removeSection(scriptId, id) {
+    const script = get().scripts.find((s) => s.id === scriptId);
+    if (script) commit('Delete section', null, { scripts: new Map([[scriptId, removeFromScript(script, id)]]) });
+  },
+
+  moveSection(scriptId, id, to) {
+    const script = get().scripts.find((s) => s.id === scriptId);
+    if (script) commit('Move section', null, { scripts: new Map([[scriptId, moveInScript(script, id, to)]]) });
+  },
+
+  addType(name) {
+    const types = get().types;
+    if (!canAddType(types)) {
+      toast(`You can have up to ${LIMITS.types} types, counting the ones that come built in.`);
+      return null;
+    }
+    const type = newType(name);
+    if (!type) return null;
+    commit('Add type', null, { types: [...types, type] });
+    return type.id;
+  },
+
+  renameType(id, name) {
+    commit('Rename type', `type:${id}:name`, { types: renameInTypes(get().types, id, name) });
+  },
+
+  removeType(id) {
+    const types = get().types;
+    if (!types.some((t) => t.id === id)) return;
+    // what had the type becomes Report, since a story or a section always has a type
+    const shows = new Map<string, Show>();
+    for (const show of get().shows) {
+      const next = retypeStories(show, id);
+      if (next !== show) shows.set(show.id, next);
+    }
+    const scripts = new Map<string, Script>();
+    for (const script of get().scripts) {
+      const next = retypeSections(script, id);
+      if (next !== script) scripts.set(script.id, next);
+    }
+    commit('Delete type', null, { types: withoutType(types, id), shows, scripts });
+  },
+
+  undo() {
+    rewind(undoSteps, redoSteps);
+  },
+
+  redo() {
+    rewind(redoSteps, undoSteps);
+  },
+
+  dismissIntro() {
+    set({ seenIntro: true });
+    remember('seenIntro', true);
   },
 
   setPrefs(patch) {
@@ -379,5 +684,17 @@ export const useNewsroom = create<NewsroomState>()((set, get) => ({
 
   discardTake(id) {
     set((s) => ({ unsaved: s.unsaved.filter((u) => u.meta.id !== id || u.saving) }));
+  },
+
+  setCurrentTake(id) {
+    return changeTake(id, () => storage.setCurrentTake(id), "Couldn't change which take is kept.");
+  },
+
+  setRefined(id, refined) {
+    return changeTake(id, () => storage.setRefined(id, refined), "Couldn't change the take.");
+  },
+
+  deleteTake(id) {
+    return changeTake(id, () => storage.deleteTake(id), "Couldn't delete the take.");
   },
 }));

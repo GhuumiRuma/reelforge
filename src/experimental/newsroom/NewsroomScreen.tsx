@@ -6,41 +6,92 @@ import { Progress } from '../../ui/common';
 import { NewsroomProvider, type NewsroomActions } from './context';
 import { Desk } from './Desk';
 import { newsroomKit } from './newsroomKit';
+import { PrompterSheet } from './PrompterSheet';
+import { ReviewSheet } from './ReviewSheet';
+import { ScriptsSheet } from './ScriptsSheet';
 import { StorySheet } from './StorySheet';
 import { useNewsroom } from './store';
+import { TypesSheet } from './TypesSheet';
 import './newsroom.css';
 
 type Mode = 'desk' | 'camera';
+
+/** A sheet that is open: which one, and the story or script it is about when it is about one. */
+interface Layer {
+  key: number;
+  kind: 'story' | 'scripts' | 'types' | 'review' | 'prompter';
+  id?: string;
+}
+
+interface LayerSheetProps {
+  layer: Layer;
+  under: boolean;
+  compact: boolean;
+  close: (key: number) => void;
+}
+
+function LayerSheet({ layer, under, compact, close }: LayerSheetProps) {
+  const { key, kind, id } = layer;
+  const onClose = useCallback(() => close(key), [close, key]);
+  return (
+    // a sheet under another stays mounted, with its words and its place in the back stack, but is neither seen nor reached
+    <div className="nr-layer" data-under={under || undefined}>
+      {kind === 'story' && id && <StorySheet storyId={id} compact={compact} onClose={onClose} />}
+      {kind === 'review' && id && <ReviewSheet storyId={id} compact={compact} onClose={onClose} />}
+      {kind === 'scripts' && <ScriptsSheet scriptId={id} onClose={onClose} />}
+      {kind === 'types' && <TypesSheet onClose={onClose} />}
+      {kind === 'prompter' && <PrompterSheet onClose={onClose} />}
+    </div>
+  );
+}
 
 /**
  * The Newsroom: a desk to plan the show on, and the camera to record each story on.
  *
  * The camera is the app's own, fitted with the teleprompter and the stories. It takes the whole screen in place of the
- * desk, so the desk can't be scrolled behind it, and it hands the screen back when it closes. A story's sheet is drawn
+ * desk, so the desk can't be scrolled behind it, and it hands the screen back when it closes. The sheets are drawn
  * here, outside the camera, because the camera is a layer of its own and a sheet inside it would be drawn under it.
+ * A sheet can open another (a story its script), so they are kept as a stack, the last on top.
  */
 export function NewsroomScreen() {
   const status = useNewsroom((s) => s.status);
   const problem = useNewsroom((s) => s.problem);
   const [mode, setMode] = useState<Mode>('desk');
-  const [editing, setEditing] = useState<string | null>(null);
+  const [layers, setLayers] = useState<Layer[]>([]);
   const scrolled = useRef(0);
+  const keys = useRef(0);
 
   useEffect(() => {
     void useNewsroom.getState().load();
   }, []);
 
-  const kit = useMemo(() => newsroomKit(() => setMode('desk')), []);
+  // the sheets go with the camera: a compact one, like the teleprompter's, can be left open under its Done button
+  const kit = useMemo(
+    () =>
+      newsroomKit(() => {
+        setLayers([]);
+        setMode('desk');
+      }),
+    [],
+  );
+  const open = useCallback((kind: Layer['kind'], id?: string) => {
+    const key = ++keys.current;
+    setLayers((all) => (all.some((l) => l.kind === kind && l.id === id) ? all : [...all, { key, kind, id }]));
+  }, []);
+  const close = useCallback((key: number) => setLayers((all) => all.filter((l) => l.key !== key)), []);
   const actions = useMemo<NewsroomActions>(
     () => ({
       editStory: (id) => {
         useNewsroom.getState().selectStory(id);
-        setEditing(id);
+        open('story', id);
       },
+      editScript: (id) => open('scripts', id),
+      reviewStory: (id) => open('review', id),
+      openPrompter: () => open('prompter'),
+      manageTypes: () => open('types'),
     }),
-    [],
+    [open],
   );
-  const closeEditor = useCallback(() => setEditing(null), []);
 
   const record = () => {
     scrolled.current = window.scrollY;
@@ -92,7 +143,8 @@ export function NewsroomScreen() {
           {!ready && status !== 'failed' && <Progress value={null} label="Opening the Newsroom" />}
         </main>
       )}
-      {ready && editing && <StorySheet storyId={editing} compact={mode === 'camera'} onClose={closeEditor} />}
+      {ready &&
+        layers.map((layer, i) => <LayerSheet key={layer.key} layer={layer} under={i < layers.length - 1} compact={mode === 'camera'} close={close} />)}
     </NewsroomProvider>
   );
 }

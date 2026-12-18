@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, KeyboardEvent, PointerEvent, WheelEvent } from 'react';
-import { AArrowDown, AArrowUp, ChevronDown, ChevronUp, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { clamp, formatTime } from '../../lib/util';
 import type { CameraKitState } from '../../ui/camera/kit';
+import { useNewsroomActions } from './context';
 import { countWords, scriptTextFor } from './model';
-import { pixelsPerSecond, nudge, progressOf, READ_LINE, secondsLeft, SIZE, stepPage, stepScroll, stepSize, stepWpm, WPM } from './prompter';
+import { pixelsPerSecond, nudge, progressOf, READ_LINE, secondsLeft, stepPage, stepScroll, stepWpm, WPM } from './prompter';
 import { activeStory, useNewsroom } from './store';
 import './newsroom.css';
 
@@ -47,6 +48,7 @@ export function PrompterDock({ recording, counting }: CameraKitState) {
   const storyId = useNewsroom((s) => s.storyId);
   const prefs = useNewsroom((s) => s.prefs);
   const setPrefs = useNewsroom((s) => s.setPrefs);
+  const { openPrompter } = useNewsroomActions();
   const reduced = useReducedMotion();
   const live = recording !== null;
   const busy = live || counting;
@@ -61,8 +63,8 @@ export function PrompterDock({ recording, counting }: CameraKitState) {
   const span = useRef(0);
   const drag = useRef<Drag | null>(null);
   const shown = useRef(-1);
-  const latest = useRef({ wpm: prefs.wpm, words, reduced });
-  latest.current = { wpm: prefs.wpm, words, reduced };
+  const latest = useRef({ wpm: prefs.wpm, words, reduced, autoStart: prefs.autoStart });
+  latest.current = { wpm: prefs.wpm, words, reduced, autoStart: prefs.autoStart };
   const [playing, setPlaying] = useState(false);
   const [left, setLeft] = useState(0);
 
@@ -115,11 +117,13 @@ export function PrompterDock({ recording, counting }: CameraKitState) {
 
   useLayoutEffect(() => refreshLeft(), [prefs.wpm]);
 
-  // A take begins at the top and scrolls until it ends; the countdown before it holds the top in view.
+  // A take begins at the top and, unless the presenter would rather start it themselves, scrolls until it ends. The
+  // countdown before it holds the top in view.
   useEffect(() => {
     if (live) {
       seek(0);
-      if (!latest.current.reduced && latest.current.words > 0) setPlaying(true);
+      const { reduced: calm, autoStart, words: n } = latest.current;
+      if (!calm && autoStart && n > 0) setPlaying(true);
     } else {
       setPlaying(false);
     }
@@ -254,7 +258,7 @@ export function PrompterDock({ recording, counting }: CameraKitState) {
             onWheel={wheel}
             onKeyDown={key}
           >
-            <div className="nr-band" aria-hidden />
+            {prefs.band && <div className="nr-band" aria-hidden />}
             <div className="nr-flip">
               <div ref={block} className="nr-text">
                 {text}
@@ -310,12 +314,9 @@ export function PrompterDock({ recording, counting }: CameraKitState) {
               </button>
             </div>
             {!busy && (
-              <div className="nr-group" role="group" aria-label="Text size">
-                <button type="button" className="nr-btn" aria-label="Smaller text" disabled={prefs.size <= SIZE.min} onClick={() => setPrefs({ size: stepSize(prefs.size, -1) })}>
-                  <AArrowDown size={22} aria-hidden />
-                </button>
-                <button type="button" className="nr-btn" aria-label="Larger text" disabled={prefs.size >= SIZE.max} onClick={() => setPrefs({ size: stepSize(prefs.size, 1) })}>
-                  <AArrowUp size={22} aria-hidden />
+              <div className="nr-group">
+                <button type="button" className="nr-btn" aria-label="Teleprompter settings" aria-haspopup="dialog" onClick={openPrompter}>
+                  <SlidersHorizontal size={20} aria-hidden />
                 </button>
               </div>
             )}

@@ -29,9 +29,20 @@ export interface PrompterPrefs {
   opacity: number;
   /** the text is flipped left to right, for a prompter glass that reflects it */
   mirror: boolean;
+  /** the line the text is read at is drawn across the prompter */
+  band: boolean;
+  /** the text starts to scroll as soon as a recording starts, instead of waiting for play */
+  autoStart: boolean;
 }
 
-export const DEFAULT_PREFS: PrompterPrefs = { wpm: WPM.fallback, size: SIZE.fallback, opacity: OPACITY.fallback, mirror: false };
+export const DEFAULT_PREFS: PrompterPrefs = {
+  wpm: WPM.fallback,
+  size: SIZE.fallback,
+  opacity: OPACITY.fallback,
+  mirror: false,
+  band: true,
+  autoStart: true,
+};
 
 /** Settings read back from storage. Anything missing or out of range is replaced by the usual value or the nearest limit. */
 export function sanitizePrefs(raw: unknown): PrompterPrefs {
@@ -42,6 +53,9 @@ export function sanitizePrefs(raw: unknown): PrompterPrefs {
     size: Math.round(num(r.size, SIZE.min, SIZE.max, SIZE.fallback)),
     opacity: num(r.opacity, OPACITY.min, OPACITY.max, OPACITY.fallback),
     mirror: r.mirror === true,
+    // the two options that are on by default stay on for settings saved before they existed
+    band: r.band !== false,
+    autoStart: r.autoStart !== false,
   };
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Pencil } from 'lucide-react';
+import { Clapperboard, Pencil } from 'lucide-react';
 import type { CameraKitState } from '../../ui/camera/kit';
 import { useNewsroomActions } from './context';
 import { currentTakes, statusOf } from './model';
@@ -16,7 +16,7 @@ export function SegmentStrip({ recording, counting }: CameraKitState) {
   const storyId = useNewsroom((s) => s.storyId);
   const takes = useNewsroom((s) => s.takes);
   const selectStory = useNewsroom((s) => s.selectStory);
-  const { editStory } = useNewsroomActions();
+  const { editStory, reviewStory } = useNewsroomActions();
   const busy = recording !== null || counting;
   const current = useMemo(() => currentTakes(takes), [takes]);
   const chosen = useRef<HTMLButtonElement>(null);
@@ -76,8 +76,13 @@ export function SegmentStrip({ recording, counting }: CameraKitState) {
             );
           })}
         </div>
+        {story && current.has(story.id) && (
+          <button type="button" className="nr-script nr-review" aria-label="Review takes" aria-haspopup="dialog" onClick={() => reviewStory(story.id)}>
+            <Clapperboard size={18} aria-hidden />
+          </button>
+        )}
         {story && (
-          <button type="button" className="nr-script" aria-label="Edit script" onClick={() => editStory(story.id)}>
+          <button type="button" className="nr-script" aria-label="Edit script" aria-haspopup="dialog" onClick={() => editStory(story.id)}>
             <Pencil size={18} aria-hidden />
             <span>Script</span>
           </button>

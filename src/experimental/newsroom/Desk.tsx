@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, Film, Pencil, Plus, Trash2, Video } from 'lucide-react';
+import { ChevronDown, Clapperboard, Film, Info, Pencil, Plus, ScrollText, Tags, Trash2, Video } from 'lucide-react';
 import { errorMessage } from '../../lib/errors';
 import { plural } from '../../lib/format';
 import { formatTime } from '../../lib/util';
@@ -9,10 +9,13 @@ import { confirmDialog, menuDialog, promptDialog } from '../../ui/dialog';
 import type { MenuItem } from '../../ui/dialog';
 import { assemble } from './assemble';
 import { useNewsroomActions } from './context';
-import { BUILTIN_TYPES, currentTakes, plannedSeconds, statusOf, typeOf } from './model';
-import { StatusChip, UnsavedNotice } from './parts';
+import { allTypes, currentTakes, plannedSeconds, statusOf, typeOf } from './model';
+import { StatusChip, UndoRedo, UnsavedNotice, askForType } from './parts';
 import { activeShow, useNewsroom } from './store';
 import './newsroom.css';
+
+/** The menu's way to a kind of story that doesn't exist yet. No type id looks like this. */
+const NEW_TYPE = '+type';
 
 /** The rundown: the stories of the show in the order they are filmed, with a way into the camera for each. */
 export function Desk({ onRecord }: { onRecord: () => void }) {
@@ -20,8 +23,10 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
   const show = useNewsroom(activeShow);
   const storyId = useNewsroom((s) => s.storyId);
   const takes = useNewsroom((s) => s.takes);
+  const custom = useNewsroom((s) => s.types);
+  const seenIntro = useNewsroom((s) => s.seenIntro);
   const saving = useNewsroom((s) => s.unsaved.some((u) => u.saving));
-  const { editStory } = useNewsroomActions();
+  const { editStory, editScript, reviewStory, manageTypes } = useNewsroomActions();
   const [opening, setOpening] = useState(false);
   const current = useMemo(() => currentTakes(takes), [takes]);
   if (!show) return null;
@@ -36,10 +41,15 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
   };
 
   const addStory = async () => {
-    const typeId = await menuDialog({
+    const pick = await menuDialog({
       title: 'Add a story',
-      items: BUILTIN_TYPES.map((t) => ({ id: t.id, label: `${t.name} · ${formatTime(t.seconds)}` })),
+      items: [
+        ...allTypes(custom).map((t) => ({ id: t.id, label: `${t.name} · ${formatTime(t.seconds)}` })),
+        { id: NEW_TYPE, label: 'New type…', icon: <Plus size={20} aria-hidden />, keyboard: true },
+      ],
     });
+    if (!pick) return;
+    const typeId = pick === NEW_TYPE ? await askForType() : pick;
     if (!typeId) return;
     const id = useNewsroom.getState().addStory(typeId);
     if (id) editStory(id);
@@ -93,15 +103,37 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
   return (
     <>
       <section className="nr-deskhead" aria-label="Show">
-        <button type="button" className="nr-show" aria-haspopup="dialog" onClick={() => void manageShows()}>
-          <span>{show.name}</span>
-          <ChevronDown size={18} aria-hidden />
-        </button>
+        <div className="nr-deskrow">
+          <button type="button" className="nr-show" aria-haspopup="dialog" onClick={() => void manageShows()}>
+            <span>{show.name}</span>
+            <ChevronDown size={18} aria-hidden />
+          </button>
+          <div className="nr-undo">
+            <UndoRedo />
+          </div>
+        </div>
         <p className="note tnum">
           {plural(stories.length, 'story', 'stories')} · planned {formatTime(plannedSeconds(show))} · {recorded} of {stories.length} recorded
           {saving ? ' · Saving…' : ''}
         </p>
       </section>
+
+      {!seenIntro && (
+        <div className="notice" role="note">
+          <Info size={20} aria-hidden />
+          <div className="body">
+            <b>The teleprompter is only for you</b>
+            <p>
+              It sits over the camera and is never in the video. Shows, scripts and takes are kept on this device, and are not in backups yet.
+            </p>
+            <div className="notice-actions">
+              <button type="button" className="secondary-btn" onClick={() => useNewsroom.getState().dismissIntro()}>
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <UnsavedNotice />
 
@@ -129,12 +161,17 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
                   <span className="nr-info">
                     <span className="nr-title">{s.slug}</span>
                     <small className="nr-meta tnum">
-                      {typeOf(s.typeId).name} · {formatTime(s.seconds)}
+                      {typeOf(s.typeId, custom).name} · {formatTime(s.seconds)}
                       {take ? ` · took ${formatTime(take.seconds)}` : ''}
                       <StatusChip status={statusOf(take)} />
                     </small>
                   </span>
                 </button>
+                {take && (
+                  <button type="button" className="icon-btn nr-watch" aria-label={`Review takes of ${s.slug}`} aria-haspopup="dialog" onClick={() => reviewStory(s.id)}>
+                    <Clapperboard size={22} aria-hidden />
+                  </button>
+                )}
                 <button type="button" className="icon-btn nr-rec" aria-label={`Record ${s.slug}`} onClick={() => record(s.id)}>
                   <Video size={22} aria-hidden />
                 </button>
@@ -148,6 +185,17 @@ export function Desk({ onRecord }: { onRecord: () => void }) {
         <Plus size={20} aria-hidden />
         Add story
       </button>
+
+      <div className="btn-row">
+        <button type="button" className="secondary-btn" aria-haspopup="dialog" onClick={() => editScript()}>
+          <ScrollText size={20} aria-hidden />
+          Scripts
+        </button>
+        <button type="button" className="secondary-btn" aria-haspopup="dialog" onClick={manageTypes}>
+          <Tags size={20} aria-hidden />
+          Types
+        </button>
+      </div>
 
       {recorded > 0 && (
         <div className="nr-assemble">

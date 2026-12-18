@@ -86,8 +86,15 @@ describe('scrolling', () => {
 describe('settings', () => {
   it('keeps good values, rounds the whole ones, and replaces the rest', () => {
     expect(sanitizePrefs(undefined)).toEqual(DEFAULT_PREFS);
-    expect(sanitizePrefs({ wpm: 149.6, size: 31.2, opacity: 0.7, mirror: true })).toEqual({ wpm: 150, size: 31, opacity: 0.7, mirror: true });
-    expect(sanitizePrefs({ wpm: 5000, size: -3, opacity: 9, mirror: 'yes' })).toEqual({ wpm: WPM.max, size: 20, opacity: 1, mirror: false });
+    expect(sanitizePrefs({ wpm: 149.6, size: 31.2, opacity: 0.7, mirror: true })).toEqual({ ...DEFAULT_PREFS, wpm: 150, size: 31, opacity: 0.7, mirror: true });
+    expect(sanitizePrefs({ wpm: 5000, size: -3, opacity: 9, mirror: 'yes' })).toEqual({ ...DEFAULT_PREFS, wpm: WPM.max, size: 20, opacity: 1, mirror: false });
     expect(sanitizePrefs({ wpm: 'fast', size: NaN })).toEqual(DEFAULT_PREFS);
+  });
+
+  it('keeps the reading line and scrolling on record unless they were turned off', () => {
+    // settings saved before these two existed have neither, and should get the behavior the prompter always had
+    expect(sanitizePrefs({ wpm: 120, size: 30, opacity: 0.8, mirror: false })).toMatchObject({ band: true, autoStart: true });
+    expect(sanitizePrefs({ band: false, autoStart: false })).toMatchObject({ band: false, autoStart: false });
+    expect(sanitizePrefs({ band: 'no', autoStart: 0 })).toMatchObject({ band: true, autoStart: true });
   });
 });

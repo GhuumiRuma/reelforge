@@ -4,9 +4,23 @@ import { createContext, useContext } from 'react';
 export interface NewsroomActions {
   /** Opens the sheet that edits a story and the words it reads. */
   editStory(id: string): void;
+  /** Opens the script library, on one script when it has an id. */
+  editScript(id?: string): void;
+  /** Opens a story's takes, to watch them and choose the one the show keeps. */
+  reviewStory(id: string): void;
+  /** Opens the teleprompter's settings. */
+  openPrompter(): void;
+  /** Opens the story types, to add, rename and delete the ones made here. */
+  manageTypes(): void;
 }
 
-const NewsroomContext = createContext<NewsroomActions>({ editStory: () => undefined });
+const NewsroomContext = createContext<NewsroomActions>({
+  editStory: () => undefined,
+  editScript: () => undefined,
+  reviewStory: () => undefined,
+  openPrompter: () => undefined,
+  manageTypes: () => undefined,
+});
 
 export const NewsroomProvider = NewsroomContext.Provider;
 

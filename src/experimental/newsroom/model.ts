@@ -13,7 +13,10 @@ export const LIMITS = {
   stories: 100,
   scripts: 100,
   sections: 40,
-  customTypes: 32,
+  /** all the types a story can have, the built-in ones included */
+  types: 32,
+  /** characters in a custom type's name */
+  typeName: 60,
   /** characters in one script section, or in one story's own text */
   text: 200_000,
   name: 80,
@@ -31,7 +34,7 @@ export interface RundownType {
   seconds: number;
 }
 
-/** The types every show starts with. Custom types are added to these. */
+/** The types every show starts with. Custom types are added to these and are the same in every show. */
 export const BUILTIN_TYPES: readonly RundownType[] = [
   { id: 'open', name: 'Open', seconds: 15 },
   { id: 'top-story', name: 'Top story', seconds: 60 },
@@ -48,6 +51,49 @@ const FALLBACK_TYPE: RundownType = { id: 'story', name: 'Story', seconds: SECOND
 /** The type with this id, from the built-in and custom types. An id nothing matches (a deleted type) reads as Story. */
 export function typeOf(id: string, custom: readonly RundownType[] = []): RundownType {
   return BUILTIN_TYPES.find((t) => t.id === id) ?? custom.find((t) => t.id === id) ?? FALLBACK_TYPE;
+}
+
+/** The built-in types, then the custom ones. */
+export function allTypes(custom: readonly RundownType[] = []): RundownType[] {
+  return [...BUILTIN_TYPES, ...custom];
+}
+
+/** Whether another custom type fits. The cap counts the built-in types too. */
+export function canAddType(custom: readonly RundownType[]): boolean {
+  return BUILTIN_TYPES.length + custom.length < LIMITS.types;
+}
+
+/** A custom type with this name, cut to length, or null when the name has nothing in it. It runs the usual time. */
+export function newType(name: string): RundownType | null {
+  const next = cut(name.trim(), LIMITS.typeName);
+  return next ? { id: uid('ty_'), name: next, seconds: SECONDS.fallback } : null;
+}
+
+/** The custom types with one renamed. An empty name, a built-in type or an id nothing matches changes nothing. */
+export function renameType(custom: readonly RundownType[], id: string, name: string): readonly RundownType[] {
+  const next = cut(name.trim(), LIMITS.typeName);
+  if (!next || !custom.some((t) => t.id === id && t.name !== next)) return custom;
+  return custom.map((t) => (t.id === id ? { ...t, name: next } : t));
+}
+
+/** The custom types without this one. */
+export function removeType(custom: readonly RundownType[], id: string): readonly RundownType[] {
+  return custom.some((t) => t.id === id) ? custom.filter((t) => t.id !== id) : custom;
+}
+
+/** The type a story or section moves to when its own type is deleted. */
+export const RETYPE_TO = 'report';
+
+/** A copy of the show with every story of type `from` changed to `to`. */
+export function retypeStories(show: Show, from: string, to = RETYPE_TO): Show {
+  if (!show.stories.some((s) => s.typeId === from)) return show;
+  return { ...show, stories: show.stories.map((s) => (s.typeId === from ? { ...s, typeId: to } : s)) };
+}
+
+/** A copy of the script with every section of type `from` changed to `to`. */
+export function retypeSections(script: Script, from: string, to = RETYPE_TO): Script {
+  if (!script.sections.some((s) => s.typeId === from)) return script;
+  return { ...script, sections: script.sections.map((s) => (s.typeId === from ? { ...s, typeId: to } : s)) };
 }
 
 /** One item in a show's running order. */
@@ -230,9 +276,98 @@ export function renameShow(show: Show, name: string): Show {
   return next && next !== show.name ? { ...show, name: next } : show;
 }
 
-/** A script with one empty section. */
+/** A script with one empty section. As in StreamStudio the section is for a report. */
 export function newScript(name = 'New script', now = Date.now()): Script {
-  return { id: uid('sc_'), name, touchedAt: now, sections: [{ id: uid('sec_'), typeId: 'top-story', text: '' }] };
+  return { id: uid('sc_'), name, touchedAt: now, sections: [newSection()] };
+}
+
+/** `base` when no script has that name yet, else "base 2", "base 3" and so on. Names compare without regard to case. */
+export function freshScriptName(scripts: readonly Script[], base = 'New script'): string {
+  const taken = new Set(scripts.map((s) => s.name.trim().toLowerCase()));
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? base : `${base} ${n}`;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+}
+
+/** A copy of the script with a new name, cut to length. A name with nothing in it changes nothing. */
+export function renameScript(script: Script, name: string): Script {
+  const next = cut(name.trim(), LIMITS.name);
+  return next && next !== script.name ? { ...script, name: next } : script;
+}
+
+/** Orders scripts, or anything else with a name, the way a person reads a list: without regard to case, with 2 before 10. */
+export function byName(a: { name: string }, b: { name: string }): number {
+  return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/** A script section of this type, empty unless it is given words. */
+export function newSection(typeId = RETYPE_TO, text = ''): ScriptSection {
+  return { id: uid('sec_'), typeId, text: cut(text, LIMITS.text) };
+}
+
+/** A copy of the script with `section` added at `at`, or at the end. A full script comes back as it was. */
+export function addSection(script: Script, section: ScriptSection, at = script.sections.length): Script {
+  if (script.sections.length >= LIMITS.sections) return script;
+  const sections = script.sections.slice();
+  sections.splice(clamp(at, 0, sections.length), 0, section);
+  return { ...script, sections };
+}
+
+/** A copy of the script with a section's type or words changed. An id that isn't in the script, or a change that leaves the section as it was, changes nothing. */
+export function updateSection(script: Script, id: string, patch: Partial<Omit<ScriptSection, 'id'>>): Script {
+  const section = script.sections.find((s) => s.id === id);
+  if (!section) return script;
+  const next = { ...patch };
+  if (next.text !== undefined) next.text = cut(next.text, LIMITS.text);
+  if (next.typeId !== undefined && !idOf(next.typeId)) delete next.typeId;
+  if ((Object.keys(next) as (keyof typeof next)[]).every((k) => section[k] === next[k])) return script;
+  return { ...script, sections: script.sections.map((s) => (s.id === id ? { ...s, ...next } : s)) };
+}
+
+/** A copy of the script without the section. */
+export function removeSection(script: Script, id: string): Script {
+  return script.sections.some((s) => s.id === id) ? { ...script, sections: script.sections.filter((s) => s.id !== id) } : script;
+}
+
+/** A copy of the script with the section moved to position `to`. */
+export function moveSection(script: Script, id: string, to: number): Script {
+  const from = script.sections.findIndex((s) => s.id === id);
+  const end = clamp(to, 0, script.sections.length - 1);
+  if (from < 0 || from === end) return script;
+  const sections = script.sections.slice();
+  const [section] = sections.splice(from, 1);
+  sections.splice(end, 0, section);
+  return { ...script, sections };
+}
+
+/** All the words in a script, counted section by section. */
+export function scriptWords(script: Script): number {
+  return script.sections.reduce((sum, s) => sum + countWords(s.text), 0);
+}
+
+/**
+ * A copy of the show where the stories that read this script read their own words again. As in StreamStudio those words
+ * start empty, so a script that was deleted never comes back through a story's old text.
+ */
+export function unlinkScript(show: Show, scriptId: string): Show {
+  if (!show.stories.some((s) => s.scriptId === scriptId)) return show;
+  return { ...show, stories: show.stories.map((s) => (s.scriptId === scriptId ? { ...s, scriptId: null, script: '' } : s)) };
+}
+
+/** How many stories, across all the shows, read each script. */
+export function scriptUsage(shows: readonly Show[]): Map<string, number> {
+  const uses = new Map<string, number>();
+  for (const show of shows) {
+    for (const story of show.stories) if (story.scriptId) uses.set(story.scriptId, (uses.get(story.scriptId) ?? 0) + 1);
+  }
+  return uses;
+}
+
+/** The type for a script's next section: the first kind of story in the show that the script has no section for yet. */
+export function nextSectionType(script: Script, show: Show | null): string {
+  const have = new Set(script.sections.map((s) => s.typeId));
+  return show?.stories.find((s) => !have.has(s.typeId))?.typeId ?? RETYPE_TO;
 }
 
 /** A copy of the show with `story` added at `at`, or at the end. A full show comes back as it was. */
@@ -243,11 +378,13 @@ export function addStory(show: Show, story: Story, at = show.stories.length): Sh
   return { ...show, stories };
 }
 
-/** A copy of the show with the story's fields changed. An id that isn't in the show changes nothing. */
+/** A copy of the show with the story's fields changed. An id that isn't in the show, or a change that leaves the story as it was, changes nothing. */
 export function updateStory(show: Show, id: string, patch: StoryPatch): Show {
-  if (!show.stories.some((s) => s.id === id)) return show;
+  const story = show.stories.find((s) => s.id === id);
+  if (!story) return show;
   const next = fit(patch);
   if (next.seconds !== undefined) next.seconds = clampSeconds(next.seconds);
+  if ((Object.keys(next) as (keyof StoryPatch)[]).every((k) => story[k] === next[k])) return show;
   return { ...show, stories: show.stories.map((s) => (s.id === id ? { ...s, ...next } : s)) };
 }
 
@@ -344,9 +481,24 @@ export function sanitizeScript(raw: unknown): Script | null {
     const sectionId = idOf(item.id);
     if (!sectionId || seen.has(sectionId) || sections.length >= LIMITS.sections) continue;
     seen.add(sectionId);
-    sections.push({ id: sectionId, typeId: idOf(item.typeId) ?? 'top-story', text: cut(item.text, LIMITS.text) });
+    sections.push({ id: sectionId, typeId: idOf(item.typeId) ?? RETYPE_TO, text: cut(item.text, LIMITS.text) });
   }
   return { id, name: cut(raw.name, LIMITS.name) || 'Script', touchedAt: finite(raw.touchedAt, 0), sections };
+}
+
+/** The custom types read back from storage or a backup. Ones that are bad, repeated or reuse a built-in id are dropped. */
+export function sanitizeTypes(raw: unknown): RundownType[] {
+  const seen = new Set<string>(BUILTIN_TYPES.map((t) => t.id));
+  const types: RundownType[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!isRecord(item)) continue;
+    const id = idOf(item.id);
+    const name = cut(typeof item.name === 'string' ? item.name.trim() : '', LIMITS.typeName);
+    if (!id || !name || seen.has(id) || BUILTIN_TYPES.length + types.length >= LIMITS.types) continue;
+    seen.add(id);
+    types.push({ id, name, seconds: SECONDS.fallback });
+  }
+  return types;
 }
 
 /** A take's record read back from storage or a backup, or null when it isn't one. */
