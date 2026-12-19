@@ -1,0 +1,89 @@
+:root {
+  --stage: #0b0b0f;
+  --panel: #16161d;
+  --raised: #1d1d26;
+  --raised-2: #262632;
+  --line: #262631;
+  --text: #f4f4f7;
+  --dim: #9a9aa8;
+  --accent: #ff3d6e;
+  --accent-fill: #e0245e;
+  --accent-press: #c81e52;
+  /* Text and icons on --accent-fill: white, or near-black when the chosen accent is light (src/state/appearance/appearance.ts). */
+  --on-accent: #fff;
+  /* The accent where the recording button sits on --inverse. */
+  --accent-on-inverse: var(--accent-fill);
+  /* Errors and destructive actions: pink like the default accent, but it stays put when the user picks another accent. */
+  --danger: #ff3d6e;
+  /* Colors the light theme changes beyond the palette above. Dark values are the former literals. */
+  --scrim: rgba(0, 0, 0, 0.6);
+  --dialog-bg: var(--raised);
+  --toast-bg: #262632;
+  --toast-line: #33333f;
+  --shadow-pop: 0 6px 24px rgba(0, 0, 0, 0.45);
+  --inverse: #fff;
+  --on-inverse: #000;
+  --shadow-chip: 0 2px 10px rgba(0, 0, 0, 0.55);
+  --mark: #5a5a6a;
+  --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  --seg-on: #34343f;
+  --seg-on-shadow: none;
+  --swatch-ring: rgba(255, 255, 255, 0.18);
+  --switch-off: #3a3a48;
+  /* Same in both themes: for things drawn over the video, which is always on black, and the text preset tiles. */
+  --accent-bright: #ff3d6e;
+  --on-media-dim: #9a9aa8;
+  --on-media-text: #f4f4f7;
+  /* Corner scale for the Corners option (src/state/appearance/appearance.ts): every radius from 5px up is multiplied by it. */
+  --rs: 1;
+  --kb: 0px;
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --top-h: 52px;
+  --tr-h: 44px;
+  --tl-h: clamp(150px, 30dvh, 300px);
+  --tb-h: 64px;
+  --sheet-h: calc(var(--tl-h) + var(--tb-h) + var(--sab));
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--stage);
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Light theme (see src/state/appearance/theme.ts). Text and --dim text keep 4.5:1 contrast on every surface. */
+:root[data-theme='light'] {
+  --stage: #f4f4f8;
+  --panel: #fff;
+  --raised: #e8e8ee;
+  --raised-2: #dcdce5;
+  --line: #dcdce4;
+  --text: #14141a;
+  --dim: #5f5f6c;
+  --accent: #ca1250;
+  --danger: #ca1250;
+  --scrim: rgba(16, 16, 24, 0.45);
+  --dialog-bg: #fff;
+  --toast-bg: #fff;
+  --toast-line: #d4d4de;
+  --shadow-pop: 0 6px 24px rgba(20, 20, 40, 0.18);
+  --inverse: #17171d;
+  --on-inverse: #fff;
+  --shadow-chip: 0 2px 10px rgba(20, 20, 40, 0.3);
+  --mark: #9090a2;
+  --thumb-shadow:
+    0 0 0 1px rgba(20, 20, 40, 0.1),
+    0 1px 4px rgba(20, 20, 40, 0.3);
+  --seg-on: #fff;
+  --seg-on-shadow: 0 1px 3px rgba(20, 20, 40, 0.2);
+  --swatch-ring: rgba(0, 0, 0, 0.16);
+  /* At least 3:1 against the sheet and the white thumb, because the switch has no border. */
+  --switch-off: #8a8a9b;
+  color-scheme: light;
+}

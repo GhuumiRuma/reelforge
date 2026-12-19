@@ -74,7 +74,7 @@ class DevTools {
       }
       await sleep(500);
     }
-    throw new Error('The ReelForge WebView DevTools target was not available.');
+    throw new Error('The Reelly? WebView DevTools target was not available.');
   }
 
   constructor(url) {

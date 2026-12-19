@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs';
 
-// Vitest blanks CSS imports, so tests read the stylesheet as plain text.
-export const stylesheet = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+// Vitest blanks CSS imports. Follow the entry's local imports in cascade order.
+const entry = new URL('../styles.css', import.meta.url);
+export const stylesheet = readFileSync(entry, 'utf8').replace(
+  /@import\s+['"](\.\/[^'"]+\.css)['"];/g,
+  (_, path: string) => readFileSync(new URL(path, entry), 'utf8'),
+);
 
 const bare = stylesheet.replace(/\/\*[\s\S]*?\*\//g, '');
 

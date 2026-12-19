@@ -7,7 +7,7 @@
  * makes the persisted schema explicit without embedding migrations into media or
  * track item references.
  */
-import type { Makeup } from './lib/magicMirror';
+import type { Makeup } from './lib/magicMirror/magicMirror';
 
 export type Aspect = '9:16' | '16:9' | '1:1' | '4:5' | '3:4' | '4:3' | '21:9';
 
@@ -114,7 +114,7 @@ export const WATERMARK_POSITIONS = [
 export type WatermarkPosition = (typeof WATERMARK_POSITIONS)[number];
 
 export interface Watermark {
-  /** Persisted image asset, supplied by the creator rather than by ReelForge. */
+  /** Persisted image asset, supplied by the creator rather than by Reelly?. */
   mediaId: string;
   enabled: boolean;
   position: WatermarkPosition;

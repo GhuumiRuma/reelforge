@@ -1,0 +1,128 @@
+/* ------------------------------------------------------------------ dialogs, toasts */
+
+.dialog-wrap {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  padding-bottom: calc(24px + var(--kb));
+  background: var(--scrim);
+  animation: fade-in 160ms ease-out;
+}
+
+.dialog {
+  width: 100%;
+  max-width: 360px;
+  padding: 20px 16px 10px 20px;
+  border-radius: calc(16px * var(--rs));
+  background: var(--dialog-bg);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.dialog p {
+  font-size: 14px;
+  color: var(--dim);
+  margin-right: 4px;
+}
+
+.dialog .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.menu-sheet {
+  max-height: calc(100dvh - var(--sat) - 32px - var(--kb));
+}
+
+.menu-sheet .list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  font-size: 16px;
+  text-align: left;
+}
+
+.menu-item:active {
+  background: var(--raised);
+}
+
+.menu-item.danger {
+  color: var(--danger);
+}
+
+.menu-check {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.toasts {
+  position: fixed;
+  z-index: 70;
+  left: 0;
+  right: 0;
+  top: calc(var(--sat) + var(--top-h) + 8px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  padding: 0 16px;
+}
+
+.toast {
+  max-width: min(440px, 100%);
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--toast-bg);
+  border: 1px solid var(--toast-line);
+  font-size: 14px;
+  box-shadow: var(--shadow-pop);
+  pointer-events: auto;
+  animation: fade-in 160ms ease-out;
+}
+
+.toast.error svg {
+  color: var(--danger);
+}
+
+.task {
+  position: fixed;
+  z-index: 69;
+  left: 50%;
+  top: calc(var(--sat) + var(--top-h) + 8px);
+  transform: translateX(-50%);
+  width: min(320px, calc(100% - 32px));
+  padding: 10px 14px 12px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--toast-bg);
+  border: 1px solid var(--toast-line);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-pop);
+}
+
+.task .progress {
+  height: 4px;
+}

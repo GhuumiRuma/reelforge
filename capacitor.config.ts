@@ -10,7 +10,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
  */
 const config: CapacitorConfig = {
   appId: 'io.github.monicariverawork.reelforge',
-  appName: 'ReelForge',
+  appName: 'Reelly?',
   webDir: 'dist',
   backgroundColor: '#0b0b0f',
   server: {

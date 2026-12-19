@@ -1,1 +1,1 @@
-export { contrast } from '../lib/color';
+export { contrast } from '../lib/effects/color';

@@ -16,6 +16,25 @@ code. For ordinary production builds the `rf-experimental-only` plugin fails if
 any other file from `src/experimental/` reaches Vite's module graph. This prevents
 an indirect import from bypassing the empty adapter.
 
+The YouTube, TikTok and Instagram downloaders are not in this repository. They are
+in the private `ghuumi/reelforge-private` repository and reach the app through
+a second alias, `@experimental-private`. It resolves to
+`src/experimental/private/index.ts` (cloned from that repository and ignored by Git)
+only for `--mode experimental` when the folder exists, and to the all-null stub
+`privateOff.ts` otherwise. `experimental.yml` clones it with the read-only deploy
+key in the `PRIVATE_OVERLAY_KEY` secret of the `experimental` environment and fails
+if the key is missing or the clone has no top-level `index.ts`. Actions logs are
+public here, so the private tests and the web build write their output to a file and
+the log shows only a verdict and Vitest's totals; Vitest's GitHub reporter is off so
+it can't copy failures into the job summary. Reproduce a failure locally with the
+clone in `src/experimental/private`. The clone's commit is recorded as `PRIVATE_SHA`
+before its `.git` folder is removed. `buildId()` in `vite.config.ts` appends it to the
+build ID (`<public commit, 12>+<private commit, 7>`), so an app update that changes
+only the private code still gets the update backup reminder, and the uploaded details
+JSON carries the full hash as `privateCommit` next to `commit`. Pull requests and
+`upgrade-e2e` build Experimental without it, so neither compiles nor tests the
+downloaders.
+
 `rf-legal-files` emits the repository's license and third-party notices into every
 bundle. The PWA's navigation fallback explicitly excludes those files, so they open
 as plain legal documents instead of being rewritten to `index.html`.
@@ -40,7 +59,8 @@ are packaged into the APK and updated with the APK itself.
 both `src` and the Vite configuration. The path mapping for `@experimental` points
 at the full typed API during type-checking; Vite swaps the runtime implementation
 to `off.ts` for stable builds. The compile-time contract therefore stays identical
-for both adapters.
+for both adapters. `@experimental-private` maps to the cloned private folder first
+and to `privateOff.ts` second, so type-checking works with or without the clone.
 
 ## Capacitor and Android
 
@@ -54,7 +74,7 @@ Back to React's history-backed navigation; React remains the only UI implementat
 
 `android/app/build.gradle` creates:
 
-- `release`: the public ReelForge package; and
+- `release`: the public Reelly? package; and
 - `experimental`: the same native shell with an
   `.experimental` application ID suffix, name override and version suffix.
 
@@ -101,7 +121,7 @@ paste `streamstudio-cloud-v1:` followed by base64url UTF-8 JSON with
 sign-in. Padded base64 and the earlier `Directory ID:`, `App ID:` and
 `Library address:` output are also accepted. Use the existing StreamStudio
 library and its existing owner account, not another storage account.
-Before ReelForge requests a Microsoft token for a new exact combination of
+Before Reelly? requests a Microsoft token for a new exact combination of
 directory, application and library address, it asks the user to verify and
 trust that server. The approved public details are kept locally with the other
 connection settings; no token is requested for unapproved setup input, and a
@@ -120,21 +140,21 @@ the broker). No client secret, Azure Storage token
 or Microsoft Graph permission is used for broker access. Do not change the app
 package IDs to work around a missing registration.
 
-**Quicker connect (Experimental).** ReelForge Experimental's connect sheet also takes Stream Studio's **Use this
-library in ReelForge** QR code (it holds the raw setup code text; scanning uses
+**Quicker connect (Experimental).** Reelly? Experimental's connect sheet also takes Stream Studio's **Use this
+library in Reelly?** QR code (it holds the raw setup code text; scanning uses
 the WebView's `BarcodeDetector` and is hidden where that is missing) and the
 library address alone (trimmed, `https://`, nothing after the name). For an
-address, ReelForge sends an anonymous `GET {serviceAddress}/library/connection`
+address, Reelly? sends an anonymous `GET {serviceAddress}/library/connection`
 (no cookies, no Authorization, no redirects), reads at most 4 KB of
 `{"version":1,"tenantId":"<guid>","clientId":"<guid>"}` and ignores unknown
 fields. The connection is the typed address plus those IDs, the same as that
 library's setup code. Only brokers set up or updated with `-Update` have the
 endpoint: a 404 or another version asks for that update or the whole setup
 code, which always works. The path is `LIBRARY_SETUP_PATH` in
-`src/experimental/libraryConnect.ts`.
+`src/experimental/library/libraryConnect.ts`.
 
 The existing broker must include the companion StreamStudio Reels changes.
-ReelForge sends `X-StreamStudio-Library-Capabilities: reels`, lists
+Reelly? sends `X-StreamStudio-Library-Capabilities: reels`, lists
 `GET library/assets`, starts `POST library/uploads` with kind `video` and role
 `reel`, uploads bounded Azure blocks through the returned per-object SAS, then
 calls `POST library/assets/{id}/complete`. Grants are restricted to HTTPS
@@ -151,7 +171,7 @@ shown by the broker as read-only Reels; download grants resolve their original
 paths. No files are moved or migrated. Upload videos in the connection sheet,
 or tap **Upload to Reels** after exporting a video. Saving/exporting alone
 never uploads it. The shared broker accepts MP4 video; other source formats
-must first be imported/exported as MP4 in ReelForge. Files must be non-empty,
+must first be imported/exported as MP4 in Reelly?. Files must be non-empty,
 at most 64 GiB, and have a name no longer than 200 characters.
 A cancelled upload can leave a pending broker reservation;
 retrying the same file uses the broker's existing deduplication/reservation
@@ -181,14 +201,18 @@ must be checked against the deployed broker after operator setup.
 2. run the tests and Android web build;
 3. assemble the release APK;
 4. inspect the finished APK's signer with `apksigner`;
-5. upload the APK as a workflow artifact; and
-6. on `main`, replace the `android-latest` release.
+5. upload the APK as a workflow artifact;
+6. on `main`, replace the `android-latest` release; and
+7. on `main`, upload the APK and its JSON details to the private Azure Blob
+   container used for Experimental (`storage` job, `experimental` environment),
+   as `ReelForge-1.<run>.apk`/`.json` plus the fixed `ReelForge.apk` and
+   `ReelForge.json` latest aliases. Without the Azure secrets it warns and skips.
 
 APK version code/name come from the Actions run number. Public releases require the
 permanent signing key because Android's package updater accepts only the same
 certificate. A fingerprint check reads the final package instead of trusting the
 input keystore. Forks can create a one-off key for testing, but that APK cannot
-update an installed ReelForge copy.
+update an installed Reelly? copy.
 
 Every Android workflow run also runs `upgrade-e2e` on a real emulator. It builds
 the current candidate and the legacy commit
@@ -217,7 +241,7 @@ distribution:
 
 If signing or Azure settings are absent, the workflow deliberately reports a
 warning and skips the corresponding stage. The original `.experimental` package
-prevents experimental APKs from replacing stable ReelForge while allowing each
+prevents experimental APKs from replacing stable Reelly? while allowing each
 Experimental build to update the Experimental install already on the phone.
 
 ## GitHub Pages workflow

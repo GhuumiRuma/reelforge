@@ -1,13 +1,22 @@
 /**
- * `@experimental` in ReelForge Experimental (`--mode experimental`): the Experimental features section. Only that
+ * `@experimental` in Reelly? Experimental (`--mode experimental`): the Experimental features section. Only that
  * build includes anything from this folder (see README.md here); every other build gets ./off.ts instead.
  */
 import { ExperimentalButton } from './ExperimentalSheet';
-import { LibraryScanButton } from './LibraryScanButton';
-import { resolveLibrarySetup } from './libraryConnect';
+import { LibraryScanButton } from './library/LibraryScanButton';
+import { resolveLibrarySetup } from './library/libraryConnect';
+import { newsroomBackup } from './newsroom/storage/backup';
+import { NewsroomButton } from './newsroom/NewsroomButton';
+import { NewsroomScreen } from './newsroom/NewsroomScreen';
+import { privateFeatures } from '@experimental-private';
 import type { Experimental } from './types';
 
+export type { SocialLink, YouTubeDownloadedSection } from './types';
+
 export const experimental: Experimental = {
+  ...privateFeatures,
   HomeButton: ExperimentalButton,
   LibraryConnect: { resolve: resolveLibrarySetup, ScanButton: LibraryScanButton },
+  Newsroom: { Screen: NewsroomScreen, HomeButton: NewsroomButton },
+  BackupExtras: [newsroomBackup],
 };

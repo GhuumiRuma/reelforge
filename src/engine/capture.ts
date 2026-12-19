@@ -4,10 +4,10 @@
  * GIFs are deliberately bounded to keep mobile memory and main-thread work predictable. Each frame
  * has a local palette so changing video colors do not collapse into an early frame's color range.
  */
-import { throwIfAborted } from '../lib/abort';
-import { cropPixels, type CropRect } from '../lib/clip';
+import { throwIfAborted } from '../lib/shared/abort';
+import { cropPixels, type CropRect } from '../lib/editor/clip';
 import { canvasToBlob, loadVideoElement, seekElement } from '../lib/media';
-import { ClipError } from './clip';
+import { ClipError } from './export/clip';
 
 const GIF_MAX_SECONDS = 8;
 const GIF_FPS = 10;

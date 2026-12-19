@@ -369,7 +369,7 @@ describe('the dashboard', () => {
   const text = dashboard(full, 'o/r', now);
 
   it('leads with the total and the recent periods', () => {
-    expect(text).toContain('# ReelForge download stats');
+    expect(text).toContain('# Reelly? download stats');
     expect(text).toContain('**174 downloads** of the Android app so far.');
     expect(text).toContain('| Yesterday | Last 7 days | Last 30 days |\n| ---: | ---: | ---: |\n| 9 | 42 | 74 |');
     expect(text).toContain('Counting since Sun 24 May 2026, so the longer periods only cover the days since then.');

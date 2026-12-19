@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { installBuiltins } from '../../engine/live/builtins';
-import type { CameraOption, CameraOptionKey } from '../../engine/live/cameraOptions';
-import { classifyLiveError } from '../../engine/live/errors';
-import type { LiveProblem } from '../../engine/live/errors';
-import type { LiveQuad } from '../../engine/live/scene';
-import { LiveSession } from '../../engine/live/session';
-import type { CutoutStatus, Facing, RecordingInfo, TakeResult } from '../../engine/live/session';
-import type { LiveState } from '../../engine/live/state';
-import { toast } from '../../state/store';
+import { installBuiltins } from '../../engine/camera/effects/builtins';
+import type { CameraOption, CameraOptionKey } from '../../engine/camera/cameraOptions';
+import { classifyLiveError } from '../../engine/camera/errors';
+import type { LiveProblem } from '../../engine/camera/errors';
+import type { LiveOverlay } from '../../engine/camera/rendering/overlay';
+import type { LiveQuad } from '../../engine/camera/rendering/scene';
+import { LiveSession } from '../../engine/camera/session';
+import type { CutoutStatus, Facing, RecordingInfo, TakeResult } from '../../engine/camera/session';
+import type { LiveState } from '../../engine/camera/state';
+import { toast } from '../../state/editor/store';
 
 /** Where the stickers and text sit, held outside React state so a drag redraws only the selection box. */
 export interface QuadStore {
@@ -21,6 +22,7 @@ interface WritableQuadStore extends QuadStore {
 }
 
 const NO_QUADS: readonly LiveQuad[] = [];
+const NO_OVERLAYS: readonly LiveOverlay[] = [];
 const NO_CUTOUT: CutoutStatus = { phase: 'off', progress: null };
 const NO_OPTIONS: readonly CameraOption[] = [];
 
@@ -63,9 +65,14 @@ export interface LiveCamera {
 
 /**
  * Owns the `LiveSession` for as long as the camera screen is open: it opens the camera inside `hostRef`, passes the
- * latest switches to it, and turns what it reports into state the screen can render.
+ * latest switches and graphics to it, and turns what it reports into state the screen can render.
  */
-export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: LiveState, onTake: (take: TakeResult) => void): LiveCamera {
+export function useLiveSession(
+  hostRef: RefObject<HTMLElement | null>,
+  state: LiveState,
+  onTake: (take: TakeResult) => void,
+  overlays: readonly LiveOverlay[] = NO_OVERLAYS,
+): LiveCamera {
   const [quads] = useState(() => {
     // The trays list whatever is registered, so the built-in effects must be there before the first one renders.
     installBuiltins();
@@ -84,9 +91,9 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
   const [attempt, setAttempt] = useState(0);
 
   // Declared before the effect that opens the camera, so it has the first state and take handler to hand over.
-  const latest = useRef({ state, onTake });
+  const latest = useRef({ state, onTake, overlays });
   useEffect(() => {
-    latest.current = { state, onTake };
+    latest.current = { state, onTake, overlays };
   });
 
   useEffect(() => {
@@ -116,6 +123,7 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
       return;
     }
     live.setState(latest.current.state);
+    live.setOverlays(latest.current.overlays);
     setSession(live);
     live.open('user').then(
       () => {
@@ -150,6 +158,10 @@ export function useLiveSession(hostRef: RefObject<HTMLElement | null>, state: Li
   useEffect(() => {
     session?.setState(state);
   }, [session, state]);
+
+  useEffect(() => {
+    session?.setOverlays(overlays);
+  }, [session, overlays]);
 
   const retry = useCallback(() => {
     setProblem(null);

@@ -1,17 +1,21 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect } from 'react';
-import { androidBack } from './lib/androidBack';
-import { handleEscape } from './lib/overlay';
-import { useRoute, type Route } from './lib/route';
-import { useEditor } from './state/store';
-import { Camera } from './ui/Camera';
-import { CloudExplorer } from './ui/CloudExplorer';
-import { Progress } from './ui/common';
-import { DialogHost } from './ui/dialog';
-import { Editor } from './ui/Editor';
-import { Home } from './ui/Home';
+import { experimental } from '@experimental';
+import { androidBack } from './lib/navigation/androidBack';
+import { handleEscape } from './lib/navigation/overlay';
+import { useRoute, type Route } from './lib/navigation/route';
+import { useEditor } from './state/editor/store';
+import { Camera } from './ui/camera/Camera';
+import { CloudExplorer } from './ui/cloud/explorer/CloudExplorer';
+import { Progress } from './ui/shared/common';
+import { DialogHost } from './ui/shared/dialog';
+import { Editor } from './ui/editor/Editor';
+import { Home } from './ui/home/Home';
 import { Studio } from './ui/Studio';
 import { ScreenRecorder } from './ui/ScreenRecorder';
+
+// Only Reelly? Experimental has one (see src/experimental).
+const { Newsroom } = experimental;
 
 /**
  * Selects the active top-level screen and mounts feedback UI shared by every route.
@@ -50,6 +54,8 @@ function Screen({ route }: { route: Route }) {
       return <Camera />;
     case 'cloud':
       return <CloudExplorer />;
+    case 'newsroom':
+      return Newsroom ? <Newsroom.Screen /> : <Home />;
     default:
       return <Home />;
   }

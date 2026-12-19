@@ -1,8 +1,8 @@
 # Third-party notices
 
-ReelForge uses the third-party software listed here. Each component stays under
-its own license, as section 5 of the [ReelForge License](LICENSE) says. Nothing
-in the ReelForge License limits the rights those licenses give you.
+Reelly? uses the third-party software listed here. Each component stays under
+its own license, as section 5 of the [Reelly? License](LICENSE) says. Nothing
+in the Reelly? License limits the rights those licenses give you.
 
 The website and the Android app both include this file.
 
@@ -18,8 +18,8 @@ The website and the Android app both include this file.
 **License:** GNU Lesser General Public License, version 2.1 or later
 (LGPL-2.1-or-later). The text is under [License texts](#license-texts).
 
-ReelForge uses your browser's own AAC encoder when it has one. When it has none,
-ReelForge loads `@mediabunny/aac-encoder` on demand. That package is a
+Reelly? uses your browser's own AAC encoder when it has one. When it has none,
+Reelly? loads `@mediabunny/aac-encoder` on demand. That package is a
 WebAssembly build of FFmpeg's AAC encoder (libavcodec); the module reports
 itself as libavcodec 62.23.103. FFmpeg is copyright its authors, and each FFmpeg
 source file carries its own notice. Mediabunny's build recipe turns on only the
@@ -47,40 +47,40 @@ Mediabunny READMEs name another commit, `60a2818f76d`, but that is for a later
 rebuild (libavcodec 63.25.101) and does not apply to 1.61.0. Mediabunny does not
 record the Emscripten version used for 1.61.0 either.
 
-**Getting the source.** GhuumiRuma, who distributes ReelForge, offers you the
+**Getting the source.** ghuumi, who distributes Reelly?, offers you the
 materials that section 6(a) of the LGPL names, including the complete
 corresponding source code of the FFmpeg encoder in your copy (the FFmpeg source
 named above, with Mediabunny's glue code and build recipe). This is a written
 offer under section 6(c) of the LGPL. It is valid for at least three years from
-the day you receive your copy of ReelForge, for a charge of no more than the
+the day you receive your copy of Reelly?, for a charge of no more than the
 cost of performing the distribution. To ask, open an issue at
-<https://github.com/GhuumiRuma/reelforge/issues>.
+<https://github.com/ghuumi/reelforge/issues>.
 
 **Replacing it.** You can swap in your own build of this encoder. Build
 `@mediabunny/aac-encoder` from that recipe (with your changes, if you have any),
 install it in place of the published package (for example,
 `npm install ./path/to/your-build`), then run `npm run build`, or
-`npm run build:android` for the Android app. Section 5 of the ReelForge License
-keeps your right to do this, and to reverse engineer ReelForge to debug your
+`npm run build:android` for the Android app. Section 5 of the Reelly? License
+keeps your right to do this, and to reverse engineer Reelly? to debug your
 changes.
 
 ## Mediabunny
 
 **License:** Mozilla Public License 2.0 (MPL-2.0).
 
-ReelForge uses `mediabunny` and `@mediabunny/aac-encoder` (version 1.61.0, by
+Reelly? uses `mediabunny` and `@mediabunny/aac-encoder` (version 1.61.0, by
 Vanilagy) unmodified, as published on npm, to read and write media files.
 
 - Source code: <https://github.com/Vanilagy/mediabunny> (tag `v1.61.0`)
 - License text: <https://www.mozilla.org/MPL/2.0/>, and the `LICENSE` file in
   each package
 
-The MPL covers Mediabunny's own files. ReelForge's source files are separate and
-stay under the ReelForge License, as MPL-2.0 section 3.3 allows.
+The MPL covers Mediabunny's own files. Reelly?'s source files are separate and
+stay under the Reelly? License, as MPL-2.0 section 3.3 allows.
 
 ## Fonts
 
-ReelForge serves these 12 font families itself, from the Fontsource packages
+Reelly? serves these 12 font families itself, from the Fontsource packages
 (`@fontsource/*`, version 5.3.0). The copyright lines come from each package's
 own `LICENSE` file.
 
@@ -126,21 +126,21 @@ ONNX Runtime's WebAssembly binary builds on other third-party code, which ONNX
 Runtime lists in its notices:
 <https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt>
 
-The Whisper models are not part of ReelForge. The first time you make captions,
+The Whisper models are not part of Reelly?. The first time you make captions,
 your device downloads `onnx-community/whisper-tiny_timestamped` ("Fast") or
 `onnx-community/whisper-base_timestamped` ("Accurate") from Hugging Face. They
 are ONNX conversions of OpenAI's `openai/whisper-tiny` and
 `openai/whisper-base`. OpenAI releases Whisper's code and model weights under
 the MIT License, and Hugging Face lists the original models as Apache 2.0.
 
-The MODNet model is also not part of ReelForge. The first time automatic
-background removal is used, the device downloads `Xenova/modnet` from Hugging
-Face. It is an ONNX conversion of MODNet and runs entirely on the device; no
-input image or video is sent to Hugging Face.
+The MODNet model is also not part of Reelly?. The first time automatic
+background removal is used, the device downloads the full-precision
+`Xenova/modnet` ONNX weights (about 26 MB) from Hugging Face. The model runs
+entirely on the device; no input image or video is sent to Hugging Face.
 
 ## Other packages
 
-These npm packages also ship in ReelForge. Each is under the license shown, with
+These npm packages also ship in Reelly?. Each is under the license shown, with
 the copyright line from its own license file. Most packages include that file in
 their npm package, so you can read it in `node_modules/<package>/` after
 `npm ci`. Three do not, so their licenses are under

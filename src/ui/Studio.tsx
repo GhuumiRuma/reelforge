@@ -26,8 +26,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { BackgroundRemoval, ClipFolder, LibraryAssetKind } from '../types';
-import { isAbortError } from '../lib/abort';
-import { DEFAULT_BACKGROUND_REMOVAL, hasBackgroundRemoval } from '../lib/background';
+import { isAbortError } from '../lib/shared/abort';
+import { DEFAULT_BACKGROUND_REMOVAL, hasBackgroundRemoval } from '../lib/effects/background';
 import {
   canBackgroundDownload,
   cancelBackgroundDownload,
@@ -37,8 +37,8 @@ import {
   startBackgroundDownload,
   type BackgroundDownloadJob,
   type BackgroundDownloadPlan,
-} from '../lib/backgroundDownload';
-import { encodeClip, muxStreams, posterFrame } from '../engine/clip';
+} from '../lib/platform/backgroundDownload';
+import { encodeClip, muxStreams, posterFrame } from '../engine/export/clip';
 import { captureGif, captureImage, imagePoster } from '../engine/capture';
 import {
   aspectRatio,
@@ -48,6 +48,7 @@ import {
   FULL_CROP,
   isDirectMediaUrl,
   isFullCrop,
+  looksLikeLink,
   moveCrop,
   parseYouTubeId,
   parseYouTubeStart,
@@ -60,26 +61,27 @@ import {
   youtubeSectionRange,
   type CropAspect,
   type CropRect,
-} from '../lib/clip';
+} from '../lib/editor/clip';
 import { listClips, listFolders, putClip, requestPersistence } from '../lib/db';
-import { acquireWakeLock, pickFiles } from '../lib/device';
-import { haptic } from '../lib/haptics';
-import { hasHostNetwork } from '../lib/hostNetwork';
+import { acquireWakeLock, pickFiles } from '../lib/platform/device';
+import { haptic } from '../lib/platform/haptics';
+import { hasHostNetwork } from '../lib/platform/hostNetwork';
 import { probe } from '../lib/media';
-import { anyFetch, browseNativeAssets, isNative, nativeNet } from '../lib/native';
-import { downloadSocial, parseSocialLink, prepareSocialDownload, SITE_NAMES, SocialError, type SocialLink } from '../lib/social';
-import { goHome, takeStudioSource } from '../lib/route';
-import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/util';
-import { canUseYouTubeApi, downloadYouTube, downloadYouTubeSection, type DownloadedSection, prepareYouTubeDownload, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
-import { toast } from '../state/store';
-import { prettyName } from './actions';
-import { BackgroundRemovalControls } from './BackgroundRemovalControls';
-import { CameraSnippet } from './CameraSnippet';
-import { loadPrefs, Progress, savePrefs, Segmented } from './common';
-import { createLibraryFolder } from './folders';
+import { anyFetch, browseNativeAssets, isNative } from '../lib/platform/native';
+import { goHome, takeStudioSource } from '../lib/navigation/route';
+import { clamp, formatBytes, formatClock, formatDuration, formatFullClock, parseTime, safeFileName, uid } from '../lib/shared/util';
+import { experimental, type SocialLink, type YouTubeDownloadedSection } from '@experimental';
+import { canUseYouTubeApi, searchYouTube, youTubeDetails, type YtVideo } from '../lib/youtube';
+import { toast } from '../state/editor/store';
+import { prettyName } from './editor/actions';
+import { BackgroundRemovalControls } from './shared/BackgroundRemovalControls';
+import { CameraSnippet } from './camera/CameraSnippet';
+import { loadPrefs, Progress, savePrefs, Segmented } from './shared/common';
+import { createLibraryFolder } from './library/folders';
 
 const PREFS_KEY = 'rf-studio';
 const QUALITIES = [360, 720, 1080] as const;
+const recordingOnly = import.meta.env.MODE !== 'experimental';
 /** First guess for the clip length, in seconds. */
 
 interface Prefs {
@@ -108,7 +110,7 @@ type Source =
       quality?: number;
       /** the TikTok or Instagram post it came from */
       sourceUrl?: string;
-      temporary?: boolean;
+      temporaryCloudFile?: boolean;
       /** seconds of the original video that this file's zero corresponds to, for a section download */
       origin?: number;
     };
@@ -150,6 +152,9 @@ export function Studio() {
   const refusedDownloadIds = useRef(new Set<string>());
   const finishingDownloadIds = useRef(new Set<string>());
   const native = canUseYouTubeApi();
+  // Only Reelly? Experimental can download from YouTube; every other build plays the link and marks times.
+  const ytDownload = native ? experimental.YouTubeDownload : null;
+  const socialDownload = experimental.SocialDownload;
 
   useEffect(() => {
     void listFolders().then(setFolders);
@@ -243,7 +248,7 @@ export function Studio() {
   const openFile = async (
     blob: Blob,
     title: string,
-    { recorded, keepTimes, signal, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean }; signal?: AbortSignal; temporary?: boolean } = {},
+    { recorded, keepTimes, signal, ...extra }: { youtubeId?: string; quality?: number; sourceUrl?: string; origin?: number; keepTimes?: boolean; recorded?: { cutout: boolean }; signal?: AbortSignal; temporaryCloudFile?: boolean } = {},
   ) => {
     try {
       const type = fileMime(blob.type, title);
@@ -290,13 +295,22 @@ export function Studio() {
   useEffect(() => {
     let active: AbortController | null = null;
     const receive = () => {
-      const file = takeStudioSource();
-      if (!file) return;
+      const incoming = takeStudioSource();
+      if (!incoming) return;
+      const { file, from } = incoming;
+      if (recordingOnly && from !== 'screen') {
+        toast('AssetAndy accepts screen recordings only. Import a recording from your device.', 'info');
+        return;
+      }
       active?.abort();
       const ctl = new AbortController();
       active = ctl;
       setBusy({ label: 'Opening file', progress: null, ctl });
-      void openFile(file, file.name, { signal: ctl.signal, temporary: true }).then(() => {
+      void openFile(file, file.name, {
+        signal: ctl.signal,
+        temporaryCloudFile: from === 'cloud',
+        recorded: from === 'screen' ? { cutout: false } : undefined,
+      }).then(() => {
         setBusy((current) => (current?.ctl === ctl ? null : current));
       });
     };
@@ -311,7 +325,7 @@ export function Studio() {
   /** Opens a local video/audio picker synchronously from the user gesture. */
   const fromDevice = () => {
     // The picker has to open synchronously inside the tap.
-    void pickFiles('video/*,audio/*,image/*', false).then((files) => {
+    void pickFiles(recordingOnly ? 'video/*' : 'video/*,audio/*,image/*', false).then((files) => {
       const f = files[0];
       if (f) void openFile(f, f.name);
     });
@@ -326,7 +340,7 @@ export function Studio() {
       return;
     }
     setBusy({ label: job.label, progress: job.progress, ctl, nativeJobId: job.id });
-    toast('Downloading in the background. You can leave ReelForge.');
+    toast('Downloading in the background. You can leave Reelly?.');
   };
 
   /** Opens, joins, and consumes a completed system download while retaining it after recoverable errors. */
@@ -511,10 +525,10 @@ export function Studio() {
       openYouTube({ id, title: 'YouTube video', channel: '', duration: 0 }, parseYouTubeStart(q));
       return;
     }
-    const social = parseSocialLink(q);
-    if (social) {
+    const social = socialDownload?.parse(q);
+    if (socialDownload && social) {
       if (!native) {
-        setError(`Downloading from ${SITE_NAMES[social.site]} works in the Android app. Browsers block it.`);
+        setError(`Downloading from ${socialDownload.siteName(social.site)} works in the Android app. Browsers block it.`);
         return;
       }
       await downloadLink(social);
@@ -524,8 +538,12 @@ export function Studio() {
       await fetchLink(q);
       return;
     }
-    if (/^https?:\/\//i.test(q)) {
-      setError('That link isn’t a YouTube, TikTok or Instagram video, or a media file. Paste one of those, or a link ending in .mp4, .mp3 and so on.');
+    if (/^https?:\/\//i.test(q) || looksLikeLink(q)) {
+      setError(
+        socialDownload
+          ? 'That link isn’t a YouTube, TikTok or Instagram video, or a media file. Paste one of those, or a link ending in .mp4, .mp3 and so on.'
+          : 'That link isn’t a YouTube video or a media file. Paste a YouTube link, or a link ending in .mp4, .mp3 and so on.',
+      );
       return;
     }
     if (!native) {
@@ -580,15 +598,16 @@ export function Studio() {
 
   /** Downloads a supported TikTok/Instagram post with progress and cooperative cancel. */
   const downloadLink = async (link: SocialLink) => {
+    if (!socialDownload) return;
     if (busy?.nativeJobId) await cancelBackgroundDownload(busy.nativeJobId);
     else busy?.ctl.abort();
     const ctl = new AbortController();
-    setBusy({ label: `Opening the ${SITE_NAMES[link.site]} post`, progress: null, ctl });
+    setBusy({ label: `Opening the ${socialDownload.siteName(link.site)} post`, progress: null, ctl });
     playerRef.current?.pause();
     const lock = canBackgroundDownload() ? null : await acquireWakeLock();
     try {
       if (!canBackgroundDownload()) {
-        const got = await downloadSocial(link, nativeNet, {
+        const got = await socialDownload.download(link, {
           maxHeight: prefs.quality,
           signal: ctl.signal,
           onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
@@ -600,7 +619,7 @@ export function Studio() {
         haptic('medium');
         return;
       }
-      const got = await prepareSocialDownload(link, nativeNet, {
+      const got = await socialDownload.prepare(link, {
         maxHeight: prefs.quality,
         signal: ctl.signal,
         onProgress: (p, label) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
@@ -608,7 +627,7 @@ export function Studio() {
       await handoffToAndroid(
         {
           title: got.title,
-          label: `Downloading from ${SITE_NAMES[link.site]}`,
+          label: `Downloading from ${socialDownload.siteName(link.site)}`,
           parts: [
             {
               key: 'video',
@@ -625,7 +644,9 @@ export function Studio() {
     } catch (err) {
       if (ctl.signal.aborted) return;
       console.error(err);
-      setError(err instanceof SocialError ? err.message : `Couldn’t download from ${SITE_NAMES[link.site]}. Check your connection and try again.`);
+      setError(
+        socialDownload.isError(err) ? err.message : `Couldn’t download from ${socialDownload.siteName(link.site)}. Check your connection and try again.`,
+      );
     } finally {
       void lock?.release();
       setBusy((b) => (b?.ctl === ctl && !b.nativeJobId ? null : b));
@@ -650,6 +671,7 @@ export function Studio() {
    * necessary, and reopens the result as a local crop-able file while retaining times.
    */
   const download = async () => {
+    if (!ytDownload) return;
     if (source?.type !== 'youtube' && !(source?.type === 'file' && source.youtubeId)) return;
     const id = source.type === 'youtube' ? source.id : source.youtubeId!;
     const title = source.title;
@@ -668,9 +690,9 @@ export function Studio() {
           signal: ctl.signal,
           onProgress: (p: number, label: string) => !ctl.signal.aborted && setBusy({ label, progress: p, ctl }),
         };
-        let got: DownloadedSection | null = null;
+        let got: YouTubeDownloadedSection | null = null;
         try {
-          got = await downloadYouTubeSection(id, opts, section.start, section.end);
+          got = await ytDownload.downloadSection(id, opts, section.start, section.end);
         } catch (err) {
           if (ctl.signal.aborted) return;
           console.warn('Section download unavailable; downloading the whole video', err);
@@ -695,7 +717,7 @@ export function Studio() {
         setBusy({ label: 'Connecting to YouTube', progress: null, ctl });
       }
       if (!canBackgroundDownload()) {
-        const got = await downloadYouTube(id, {
+        const got = await ytDownload.download(id, {
           kind: want,
           maxHeight: prefs.quality,
           signal: ctl.signal,
@@ -716,7 +738,7 @@ export function Studio() {
         }
         return;
       }
-      const got = await prepareYouTubeDownload(id, {
+      const got = await ytDownload.prepare(id, {
         kind: want,
         maxHeight: prefs.quality,
         signal: ctl.signal,
@@ -904,36 +926,45 @@ export function Studio() {
           <ArrowLeft size={22} />
         </button>
         <h1>AssetAndy</h1>
-        <button className="icon-btn" aria-label="Browse for assets" disabled={!!busy} onClick={() => {
-          if (!isNative()) {
-            window.open('https://duckduckgo.com/', '_blank', 'noopener,noreferrer');
-            return;
-          }
-          void browseNativeAssets().then(({ url }) => {
-            if (url) setQuery(url);
-          }).catch((err) => {
-            console.error('Could not open asset browser', err);
-            setError('Could not open the asset browser. Try again.');
-          });
-        }}>
-          <Globe size={22} />
-        </button>
-        <button className="icon-btn" aria-label="Record screen" disabled={!!busy} onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
+        <button className="icon-btn" aria-label={isNative() ? 'Screen recording help' : 'Record screen'} title={isNative() ? 'Screen recording help' : 'Record screen'} disabled={!!busy} onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
           <ScreenShare size={22} />
         </button>
-        <button className="icon-btn" aria-label="Record video snippet" disabled={!!busy} onClick={() => setCamera(true)}>
-          <Video size={22} />
-        </button>
-        <button className="icon-btn" aria-label="Clip a file from this device" onClick={fromDevice}>
-          <FolderOpen size={22} />
-        </button>
+        {recordingOnly && source && (
+          <button className="icon-btn" aria-label="Import a screen recording" disabled={!!busy} onClick={fromDevice}>
+            <FolderOpen size={22} />
+          </button>
+        )}
+        {!recordingOnly && (
+          <>
+            <button className="icon-btn" aria-label="Browse for assets" disabled={!!busy} onClick={() => {
+              if (!isNative()) {
+                window.open('https://duckduckgo.com/', '_blank', 'noopener,noreferrer');
+                return;
+              }
+              void browseNativeAssets().then(({ url }) => {
+                if (url) setQuery(url);
+              }).catch((err) => {
+                console.error('Could not open asset browser', err);
+                setError('Could not open the asset browser. Try again.');
+              });
+            }}>
+              <Globe size={22} />
+            </button>
+            <button className="icon-btn" aria-label="Record video snippet" disabled={!!busy} onClick={() => setCamera(true)}>
+              <Video size={22} />
+            </button>
+            <button className="icon-btn" aria-label="Clip a file from this device" onClick={fromDevice}>
+              <FolderOpen size={22} />
+            </button>
+          </>
+        )}
       </header>
       {camera && <CameraSnippet onClose={() => setCamera(false)} onTake={(blob, cutout) => {
         setCamera(false);
         void openFile(blob, 'Camera snippet', { recorded: { cutout } });
       }} />}
 
-      <form className="studio-search" role="search" onSubmit={(e) => void submit(e)}>
+      {!recordingOnly && <form className="studio-search" role="search" onSubmit={(e) => void submit(e)}>
         <Search size={18} aria-hidden />
         <input
           className="input"
@@ -941,8 +972,10 @@ export function Studio() {
           inputMode="search"
           enterKeyHint="search"
           autoComplete="off"
-          aria-label={native ? 'Search YouTube or paste a YouTube, TikTok or Instagram link' : 'Paste a YouTube or video link'}
-          placeholder={native ? 'Search YouTube or paste a TikTok, Instagram link…' : 'Paste a YouTube or video link'}
+          aria-label={
+            native ? (socialDownload ? 'Search YouTube or paste a YouTube, TikTok or Instagram link' : 'Search YouTube or paste a YouTube link') : 'Paste a YouTube or video link'
+          }
+          placeholder={native ? (socialDownload ? 'Search YouTube or paste a TikTok, Instagram link…' : 'Search YouTube or paste a link…') : 'Paste a YouTube or video link'}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -955,13 +988,19 @@ export function Studio() {
             <ClipboardPaste size={18} />
           </button>
         )}
-      </form>
+      </form>}
 
-      {!native && !source && (
+      {!recordingOnly && !native && !source && (experimental.YouTubeDownload || experimental.SocialDownload) && (
         <div className="notice" role="note">
           <Smartphone size={20} aria-hidden />
           <div className="body">
-            <b>YouTube, TikTok and Instagram downloads need the Android app</b>
+            <b>
+              {experimental.YouTubeDownload && experimental.SocialDownload
+                ? 'YouTube, TikTok and Instagram downloads need the Android app'
+                : experimental.YouTubeDownload
+                  ? 'YouTube downloads need the Android app'
+                  : 'TikTok and Instagram downloads need the Android app'}
+            </b>
             <p>
               Browsers block them. Here you can watch a YouTube link and mark times, or capture a video, sound, still image or GIF from a file on this
               device with the folder button.
@@ -1007,7 +1046,7 @@ export function Studio() {
             </small>
           </div>
 
-          {source.type === 'file' && source.temporary && <p className="note">Temporary cloud source. Only extracts you save are kept.</p>}
+          {source.type === 'file' && source.temporaryCloudFile && <p className="note">Temporary cloud source. Only extracts you save are kept.</p>}
 
           {!staticImage && (
             <>
@@ -1107,7 +1146,7 @@ export function Studio() {
                   />
                   {backgroundRemoval.mode !== 'off' && (
                     <p className="note">
-                      This choice is saved with the clip and applied when you add it to a ReelForge project. The downloaded source file stays untouched.
+                      This choice is saved with the clip and applied when you add it to a Reelly? project. The downloaded source file stays untouched.
                     </p>
                   )}
                 </>
@@ -1138,16 +1177,18 @@ export function Studio() {
                   ))}
                 </div>
               )}
-              <button className="primary-btn block" disabled={!!busy || !native} onClick={() => void download()}>
+              <button className="primary-btn block" disabled={!!busy || !ytDownload} onClick={() => void download()}>
                 <Download size={20} aria-hidden />
                 {effectiveKind === 'audio' ? 'Download the sound to clip it' : `Download to save a ${libraryCaptureLabel(effectiveKind)}`}
               </button>
               <p className="note">
-                {native
+                {ytDownload
                   ? foregroundDownload
                     ? 'Keep AssetAndy open while downloading. If a section is unavailable, the whole video may be downloaded instead. Only download videos you own or have permission to use.'
-                    : 'The download continues if you leave ReelForge or lock the screen. When it is ready, open AssetAndy to make your clip. Only download videos you own or have permission to use.'
-                  : 'Downloading from YouTube works in the Android app. In a browser you can still watch and mark the times.'}
+                    : 'The download continues if you leave Reelly? or lock the screen. When it is ready, open AssetAndy to make your clip. Only download videos you own or have permission to use.'
+                  : native
+                    ? 'This version of Reelly? doesn’t download from YouTube. You can still watch it and mark the times, or open a file from your device.'
+                    : 'Downloading from YouTube works only in Reelly? Experimental on Android. Here you can still watch and mark the times.'}
               </p>
             </>
           ) : (
@@ -1229,12 +1270,12 @@ export function Studio() {
         </div>
       )}
 
-      {searching && (
+      {!recordingOnly && searching && (
         <p className="note" role="status">
           Searching…
         </p>
       )}
-      {results && !searching && (
+      {!recordingOnly && results && !searching && (
         <section aria-label="Search results">
           {results.length === 0 ? (
             <p className="note">No videos found.</p>
@@ -1262,16 +1303,33 @@ export function Studio() {
       {!source && !results && !busy && (
         <div className="empty">
           <Scissors size={32} aria-hidden />
-          <b>Capture a library asset</b>
-          <span>
-            {native
-              ? 'Search or paste a source, record a snippet, or choose a video, sound, image or GIF from this device. Save the result into its matching library tab.'
-              : 'Paste a YouTube link to watch it, or choose a video, sound, image or GIF from this device.'}
-          </span>
-          <button className="secondary-btn" onClick={fromDevice}>
-            <FolderOpen size={18} aria-hidden />
-            Choose a file
-          </button>
+          {recordingOnly ? (
+            <>
+              <b>Collect an asset</b>
+              <span>Record your screen to capture a video, then mark the moments you want to save. Only record material you own or have permission to use.</span>
+              <button className="primary-btn" onClick={() => window.dispatchEvent(new Event('reelforgeRecordScreen'))}>
+                <ScreenShare size={18} aria-hidden />
+                Record screen
+              </button>
+              <button className="secondary-btn" onClick={fromDevice}>
+                <FolderOpen size={18} aria-hidden />
+                Import a screen recording
+              </button>
+            </>
+          ) : (
+            <>
+              <b>Capture a library asset</b>
+              <span>
+                {native
+                  ? 'Search or paste a source, record a snippet, or choose a video, sound, image or GIF from this device. Save the result into its matching library tab.'
+                  : 'Paste a YouTube link to watch it, or choose a video, sound, image or GIF from this device.'}
+              </span>
+              <button className="secondary-btn" onClick={fromDevice}>
+                <FolderOpen size={18} aria-hidden />
+                Choose a file
+              </button>
+            </>
+          )}
         </div>
       )}
     </main>

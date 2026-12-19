@@ -1,0 +1,216 @@
+import { Children, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { CloudActivity } from '../../../lib/cloud/transfers/cloudActivity';
+import { cloudActivityKey, readCloudActivity, recordCloudActivity } from '../../../lib/cloud/transfers/cloudActivity';
+import { listCloudFiles, type CloudConnection } from '../../../lib/cloud/authentication/cloudAccess';
+import type { CloudFile } from '../../../lib/cloud/storage/cloudStorage';
+import { downloadToDevice, fetchAsFiles, type DeviceDownload } from '../../../lib/cloud/transfers/cloudTransfer';
+import { startProject } from '../../editor/actions';
+import { openStudioSource } from '../../../lib/navigation/route';
+import { CloudExplorer } from './CloudExplorer';
+import { CloudFileSheet } from './CloudFileSheet';
+import { StorageAccountSheet } from '../accounts/StorageAccountSheet';
+
+const harness = vi.hoisted(() => ({
+  slots: [] as unknown[], cursor: 0, dirty: false,
+  effects: [] as (() => void)[], connection: null as CloudConnection | null,
+}));
+vi.mock('react', async (original) => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: unknown) => {
+    const index = harness.cursor++;
+    if (!(index in harness.slots)) harness.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [harness.slots[index], (value: unknown) => {
+      harness.slots[index] = typeof value === 'function' ? value(harness.slots[index]) : value;
+      harness.dirty = true;
+    }];
+  },
+  useRef: (current: unknown) => {
+    const index = harness.cursor++;
+    return harness.slots[index] ??= { current };
+  },
+  useEffect: (effect: () => void, deps: unknown[]) => {
+    const index = harness.cursor++;
+    const previous = harness.slots[index] as unknown[] | undefined;
+    if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) {
+      harness.slots[index] = deps;
+      harness.effects.push(effect);
+    }
+  },
+  useMemo: (compute: () => unknown) => compute(),
+  useCallback: (callback: unknown) => callback,
+}));
+vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }));
+vi.mock('../../../lib/navigation/back', () => ({ useBack: vi.fn(), afterClosing: async () => {} }));
+vi.mock('../../../lib/cloud/authentication/cloudAccess', () => ({
+  readBrowseConnection: () => harness.connection,
+  restoreBrowseConnection: async () => null,
+  canBrowse: () => true,
+  connectionLabel: () => 'Storage',
+  listCloudFiles: vi.fn(),
+}));
+vi.mock('../../../lib/cloud/transfers/cloudTransfer', () => ({
+  downloadToDevice: vi.fn(), fetchAsFiles: vi.fn(), downloadSummary: () => 'Downloaded', overallFraction: () => 0,
+}));
+vi.mock('../../../lib/platform/haptics', () => ({ haptic: vi.fn() }));
+vi.mock('../../../state/editor/store', () => ({ toast: vi.fn() }));
+vi.mock('../../editor/actions', () => ({ startProject: vi.fn(async () => true) }));
+vi.mock('../../../lib/navigation/route', () => ({ goHome: vi.fn(), openStudioSource: vi.fn() }));
+vi.mock('../../shared/common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null, Sheet: () => null }));
+vi.mock('../accounts/StorageAccountSheet', () => ({ StorageAccountSheet: () => null }));
+
+const source: CloudConnection = {
+  provider: 'azure-blob', account: 'account', container: 'media', containerUrl: 'https://account.blob.core.windows.net/media',
+  expiresAt: 100, connectedAt: 1, remembered: false,
+};
+const file: CloudFile = {
+  kind: 'file', name: 'clip.mp4', path: 'clip.mp4', size: 10, modified: 100, contentType: 'video/mp4',
+};
+interface Props {
+  children?: ReactNode; entry?: CloudFile; activity?: CloudActivity; 'aria-label'?: string;
+  onClick?: () => void; onClose?: () => void; onToggle?: (path: string) => void; onFile?: (file: CloudFile) => void;
+}
+let nodes: ReactElement<Props>[];
+function render() {
+  harness.cursor = 0;
+  harness.dirty = false;
+  nodes = [];
+  const visit = (node: ReactNode) => Children.forEach(node, (child) => {
+    if (isValidElement<ComponentProps<typeof CloudFileSheet>>(child) && child.type === CloudFileSheet) {
+      return visit(CloudFileSheet(child.props));
+    }
+    if (isValidElement<Props>(child)) { nodes.push(child); visit(child.props.children); }
+  });
+  visit(CloudExplorer());
+  for (const effect of harness.effects.splice(0)) effect();
+}
+async function settle() {
+  for (let i = 0; i < 10; i++) {
+    await Promise.resolve();
+    if (harness.dirty) render();
+  }
+}
+function find(predicate: (node: ReactElement<Props>) => boolean) {
+  const node = nodes.find(predicate);
+  if (!node) throw new Error('Missing explorer element');
+  return node.props;
+}
+const row = () => find((node) => node.props.entry?.path === file.path);
+const button = (label: string) => nodes.find((node) => node.type === 'button' && Children.toArray(node.props.children).includes(label));
+async function switchSource(connection: CloudConnection) {
+  find((node) => node.props['aria-label'] === 'Storage account').onClick!();
+  render();
+  harness.connection = connection;
+  find((node) => node.type === StorageAccountSheet).onClose!();
+  await settle();
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  harness.slots = [];
+  harness.effects = [];
+  harness.connection = source;
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  });
+  vi.stubGlobal('document', { body: {} });
+  vi.mocked(listCloudFiles).mockResolvedValue({ files: [file], folders: [], nextMarker: null, prefix: '' });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+it('keeps late download callbacks isolated by source and file revision in displayed history', async () => {
+  let finish!: (value: DeviceDownload) => void;
+  vi.mocked(downloadToDevice).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  render();
+  await settle();
+  row().onToggle!(file.path);
+  render();
+  find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Download')).onClick!();
+  const [, , options] = vi.mocked(downloadToDevice).mock.calls[0];
+  const otherSource = { ...source, containerUrl: 'https://other.blob.core.windows.net/media' };
+  recordCloudActivity(cloudActivityKey(otherSource, file), 'projectCreatedAt');
+  await switchSource(otherSource);
+  expect(row().activity).toEqual({ projectCreatedAt: expect.any(Number) });
+  options?.onSaved?.(file);
+  await settle();
+  expect(row().activity).toEqual({ projectCreatedAt: expect.any(Number) });
+  expect(readCloudActivity(cloudActivityKey(source, file))).toEqual({ downloadedAt: expect.any(Number) });
+
+  await switchSource(source);
+  expect(row().activity?.downloadedAt).toEqual(expect.any(Number));
+  vi.mocked(listCloudFiles).mockResolvedValue({ files: [{ ...file, modified: 200 }], folders: [], nextMarker: null, prefix: '' });
+  find((node) => node.props['aria-label'] === 'Refresh').onClick!();
+  await settle();
+  options?.onSaved?.(file);
+  await settle();
+  expect(row().activity).toEqual({});
+  finish({ saved: 1, missing: [], folder: null });
+  await settle();
+});
+
+it('hands only fetched file identities to the editor without marking project creation', async () => {
+  const missing = { ...file, path: 'gone.mp4', name: 'gone.mp4' };
+  vi.mocked(listCloudFiles).mockResolvedValue({ files: [missing, file], folders: [], nextMarker: null, prefix: '' });
+  const fetched = [new File(['video'], file.name)];
+  vi.mocked(fetchAsFiles).mockResolvedValue({ files: fetched, missing: [missing] });
+  render();
+  await settle();
+  for (const entry of [missing, file]) row().onToggle!(entry.path);
+  render();
+  find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Start project')).onClick!();
+  await settle();
+  expect(startProject).toHaveBeenCalledWith(fetched, {
+    replace: true, cloudActivityKeys: [cloudActivityKey(source, file)],
+  });
+  expect(readCloudActivity(cloudActivityKey(source, file))).toEqual({});
+});
+
+const extractionViews = [
+  { label: 'Extract clip', open: () => row().onToggle!(file.path) },
+  { label: 'Extract in Clip studio (no project)', open: () => row().onFile!(file) },
+];
+
+it.each(extractionViews)('keeps project and download actions but hides "$label" in public builds', async ({ label, open }) => {
+  vi.stubEnv('MODE', 'production');
+  render();
+  await settle();
+  open();
+  render();
+  expect(button('Download')).toBeDefined();
+  expect(button('Start project')).toBeDefined();
+  expect(button(label)).toBeUndefined();
+});
+
+it('rechecks extraction eligibility before fetching or replacing the cloud route', async () => {
+  vi.stubEnv('MODE', 'experimental');
+  render();
+  await settle();
+  row().onToggle!(file.path);
+  render();
+  const extract = button('Extract clip')!;
+  vi.stubEnv('MODE', 'production');
+  extract.props.onClick!();
+  await settle();
+  expect(fetchAsFiles).not.toHaveBeenCalled();
+  expect(openStudioSource).not.toHaveBeenCalled();
+});
+
+it.each(extractionViews)('opens a cloud file via "$label" in Experimental', async ({ label, open }) => {
+  vi.stubEnv('MODE', 'experimental');
+  const fetched = [new File(['video'], file.name, { type: 'video/mp4' })];
+  vi.mocked(fetchAsFiles).mockResolvedValue({ files: fetched, missing: [] });
+  render();
+  await settle();
+  open();
+  render();
+  button(label)!.props.onClick!();
+  await settle();
+  expect(openStudioSource).toHaveBeenCalledWith(fetched[0], 'cloud');
+  expect(startProject).not.toHaveBeenCalled();
+  expect(downloadToDevice).not.toHaveBeenCalled();
+  expect(readCloudActivity(cloudActivityKey(source, file))).toEqual({});
+});

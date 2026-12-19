@@ -1,10 +1,10 @@
-# ReelForge engine
+# Reelly? engine
 
 The engine is the browser-side runtime that turns a project timeline into live
 preview, encoded video, still images, captions, and standalone audio/video
-clips. It also runs the in-app camera (`live/`), which composes and records
+clips. It also runs the in-app camera (`camera/`), which composes and records
 through the same compositor. It deliberately keeps timeline semantics in
-`scene.ts`, GPU behavior in `gl.ts`, and decode/mix/encode ownership in
+`rendering/scene.ts`, GPU behavior in `rendering/gl.ts`, and decode/mix/encode ownership in
 specialized modules so preview and export share composition rules without
 sharing mutable timing state.
 
@@ -12,29 +12,30 @@ sharing mutable timing state.
 
 | File | Responsibility |
 | --- | --- |
-| [`scene.ts`](../../src/engine/scene.ts) | Resolve timeline/project state at one time into compositor layers and editor hit quads. |
-| [`gl.ts`](../../src/engine/gl.ts) | Upload textures and execute the WebGL layer, blur, and transition shaders. |
-| [`preview.ts`](../../src/engine/preview.ts) | Drive the editor at animation-frame cadence, coordinate video slots, and attach previews/cutouts. |
-| [`audio.ts`](../../src/engine/audio.ts) | Decode source audio, mix timeline windows, schedule live playback, and encode AAC/WAV support data. |
-| [`export.ts`](../../src/engine/export.ts) | Render a stable project snapshot sequentially into MP4 or a single image. |
-| [`captions.ts`](../../src/engine/captions.ts) | Prepare speech audio, coordinate ASR, normalize/group words, style captions, and export SRT. |
-| [`captions.worker.ts`](../../src/engine/captions.worker.ts) | Own the Whisper pipeline, segment PCM, and post timed words. |
-| [`background.ts`](../../src/engine/background.ts) | Main-thread matte cache/status/cancellation coordinator and RGBA source sampler. |
-| [`background.worker.ts`](../../src/engine/background.worker.ts) | Own the quantized segmentation model and serialize image inference. |
-| [`clip.ts`](../../src/engine/clip.ts) | Transcode trimmed/cropped clips, packet-mux separate downloads, and create poster frames. |
-| [`soundbite.ts`](../../src/engine/soundbite.ts) | Validate suggested ranges and encode extracted audio as M4A or WAV. |
-| [`sfx.ts`](../../src/engine/sfx.ts) | Procedurally build effects, render offline audio, and import them through the media library. |
-| [`live/session.ts`](../../src/engine/live/session.ts) | Own the camera and microphone, draw each live frame through `Compositor`, and record that canvas as takes. |
-| [`live/scene.ts`](../../src/engine/live/scene.ts) | Pure: turn a `LiveState` and its textures into one compositor `FrameSpec` plus hit-test quads. |
-| [`live/state.ts`](../../src/engine/live/state.ts) | Everything switched on in the camera as plain data and a reducer, plus the drag/pinch pose math. |
-| [`live/effects.ts`](../../src/engine/live/effects.ts), [`live/builtins.ts`](../../src/engine/live/builtins.ts) | The effect registry (`registerEffect`) and the looks, backdrops, stickers and frames registered through it. |
-| [`live/painted.ts`](../../src/engine/live/painted.ts) | Keep one canvas per painted effect and repaint it only when it must. |
-| [`live/takes.ts`](../../src/engine/live/takes.ts) | Take arithmetic (speed, length limit, countdown), recorder format choice and take file naming. |
-| [`live/errors.ts`](../../src/engine/live/errors.ts) | Classify why the camera cannot open into a problem the screen can show. |
+| [`rendering/scene.ts`](../../src/engine/rendering/scene.ts) | Resolve timeline/project state at one time into compositor layers and editor hit quads. |
+| [`rendering/gl.ts`](../../src/engine/rendering/gl.ts) | Upload textures and execute the WebGL layer, blur, and transition shaders. |
+| [`rendering/preview.ts`](../../src/engine/rendering/preview.ts) | Drive the editor at animation-frame cadence, coordinate video slots, and attach previews/cutouts. |
+| [`audio/audio.ts`](../../src/engine/audio/audio.ts) | Decode source audio, mix timeline windows, schedule live playback, and encode AAC/WAV support data. |
+| [`export/export.ts`](../../src/engine/export/export.ts) | Render a stable project snapshot sequentially into MP4 or a single image. |
+| [`captions/captions.ts`](../../src/engine/captions/captions.ts) | Prepare speech audio, coordinate ASR, normalize/group words, style captions, and export SRT. |
+| [`captions/captions.worker.ts`](../../src/engine/captions/captions.worker.ts) | Own the Whisper pipeline, segment PCM, and post timed words. |
+| [`background/background.ts`](../../src/engine/background/background.ts) | Main-thread matte cache/status/cancellation coordinator and RGBA source sampler. |
+| [`background/background.worker.ts`](../../src/engine/background/background.worker.ts) | Own the quantized segmentation model and serialize image inference. |
+| [`export/clip.ts`](../../src/engine/export/clip.ts) | Transcode trimmed/cropped clips, packet-mux separate downloads, and create poster frames. |
+| [`audio/soundbite.ts`](../../src/engine/audio/soundbite.ts) | Validate suggested ranges and encode extracted audio as M4A or WAV. |
+| [`audio/sfx.ts`](../../src/engine/audio/sfx.ts) | Procedurally build effects, render offline audio, and import them through the media library. |
+| [`camera/session.ts`](../../src/engine/camera/session.ts) | Own the camera and microphone, draw each live frame through `Compositor`, and record that canvas as takes. |
+| [`camera/rendering/scene.ts`](../../src/engine/camera/rendering/scene.ts) | Pure: turn a `LiveState` and its textures into one compositor `FrameSpec` plus hit-test quads. |
+| [`camera/state.ts`](../../src/engine/camera/state.ts) | Everything switched on in the camera as plain data and a reducer, plus the drag/pinch pose math, and a `LivePicture` a screen can keep and take on again. |
+| [`camera/rendering/overlay.ts`](../../src/engine/camera/rendering/overlay.ts) | Pure: the `LiveOverlay` graphics a screen draws over the live picture, and where each one lands in the frame. |
+| [`camera/effects/effects.ts`](../../src/engine/camera/effects/effects.ts), [`camera/effects/builtins.ts`](../../src/engine/camera/effects/builtins.ts) | The effect registry (`registerEffect`) and the looks, backdrops, stickers and frames registered through it. |
+| [`camera/rendering/painted.ts`](../../src/engine/camera/rendering/painted.ts) | Keep one canvas per painted effect and repaint it only when it must. |
+| [`camera/takes.ts`](../../src/engine/camera/takes.ts) | Playback durations, countdown and timer preferences, recorder format choice and take file naming. |
+| [`camera/errors.ts`](../../src/engine/camera/errors.ts) | Classify why the camera cannot open into a problem the screen can show. |
 
 ## One frame: scene model to pixels
 
-`scene.ts` does not issue WebGL work or read a clock, although its provider and
+`rendering/scene.ts` does not issue WebGL work or read a clock, although its provider and
 text cache may perform owned decoding/cache side effects. `buildFrame(project,
 t, context)`:
 
@@ -153,7 +154,7 @@ The caption worker is cached for two idle minutes after a successful call.
 Cancellation terminates it because the model invocation itself is not
 interruptible. Download messages map to `CaptionProgress.phase = "download"`;
 weighted non-silent segment progress maps to `"transcribe"`. Recognized network
-and memory errors receive user-facing messages in `captions.ts`.
+and memory errors receive user-facing messages in `captions/captions.ts`.
 
 `cleanWords` discards bracketed non-speech chunks, attaches punctuation to the
 previous token, divides multi-word chunks into token intervals, and repairs
@@ -169,12 +170,12 @@ When `readBackgroundRemoval(item).mode` is `"subject"`:
    a six-samples-per-second video-time bucket (stills use `null`);
 2. preview may reuse a nearby cached matte; export requests the exact frame key;
 3. `subjectMatte` downscales the browser source to at most 512 px, normalizes it
-   to RGBA, and transfers its pixel buffer to `background.worker.ts`;
-4. the worker lazily loads `Xenova/modnet`, runs requests serially in WASM, and
+   to RGBA, and transfers its pixel buffer to `background/background.worker.ts`;
+4. the worker lazily loads full-precision `Xenova/modnet`, runs requests serially in WASM, and
    returns channel 3 as a compact `Uint8Array`;
-5. `background.ts` expands that alpha plane into an RGBA canvas, remembers it
+5. `background/background.ts` expands that alpha plane into an RGBA canvas, remembers it
    in a 12-entry LRU cache, and resolves the pending promise; and
-6. `scene.ts` supplies the matte as `DrawLayer.cutout`, and the fragment shader
+6. `rendering/scene.ts` supplies the matte as `DrawLayer.cutout`, and the fragment shader
    smoothsteps alpha at the configured feather width.
 
 The worker protocol distinguishes global model `load` messages from
@@ -187,8 +188,8 @@ model memory is released when the worker is no longer useful.
 
 ## Live camera path
 
-`LiveSession` (`live/session.ts`) is the whole engine of the in-app camera. The
-React screen (`ui/Camera.tsx`, through the `ui/camera/useLiveSession.ts` hook)
+`LiveSession` (`camera/session.ts`) is the whole engine of the in-app camera. The
+React screen (`ui/camera/Camera.tsx`, through the `ui/camera/useLiveSession.ts` hook)
 calls a few methods and receives callbacks; it never touches a stream or a
 recorder. The session draws the picture and everything placed on it through the
 same `Compositor` the editor uses, onto a 720 × 1280 canvas, and records that
@@ -207,11 +208,18 @@ Per animation frame (capped near 30 fps):
 1. The screen keeps its `LiveState` (look and strength, green-screen settings,
    backdrop, frame, mirror, stickers and text) in `useReducer(liveReducer)` and
    hands the latest value to the session through `setState`. `liveReducer` in
-   `live/state.ts` is the only thing that changes it, and it clamps every pose.
+   `camera/state.ts` is the only thing that changes it, and it clamps every pose.
 2. `draw` gathers `LiveAssets`: the camera `<video>`, the cutout matte (Auto
-   cutout only), the look's grade values, the backdrop, the frame overlay and a
-   per-item texture lookup.
-3. `buildLiveFrame` (`live/scene.ts`, pure) turns them into a `FrameSpec`. The
+   cutout only), the look's grade values, the backdrop, the frame overlay, the
+   textures of any overlay graphics and a per-item texture lookup. With
+   MagicMirror on, `MakeupFrames` captures the
+   video once, detects faces on a downsized copy of that snapshot and paints
+   the same snapshot before mirroring or cropping. The makeup is drawn through
+   soft per-face masks (`magicMirror/makeupMasks.ts`, a port of StreamStudio's `FaceMasks`)
+   and blended with canvas composite modes that follow StreamStudio's makeup
+   shader. Camera, editor preview and
+   export share this renderer. Landmarks are never reused across frame versions.
+3. `buildLiveFrame` (`camera/rendering/scene.ts`, pure) turns them into a `FrameSpec`. The
    camera defaults to **Full view** (`cameraSize`), keeping the whole feed visible
    with blurred fill behind any open edges. **Fill frame** deliberately crops it;
    digital zoom applies to either framing mode. The picture is mirrored through
@@ -219,8 +227,9 @@ Per animation frame (capped near 30 fps):
    in **Auto cutout** mode it carries a `cutout` matte with a feather. A color
    or painted backdrop is a layer under the picture; "Blur my room" (Auto
    cutout only) is instead the compositor's blurred page background, made from a
-   copy of the camera picture. The frame overlay, then stickers and text in list
-   order, go over the page. It also returns each item's frame-pixel quad for hit
+   copy of the camera picture. The frame overlay, then any overlay graphics (see
+   below), then stickers and text in list order, go over the page. It also
+   returns each item's frame-pixel quad for hit
    testing (`hitTopmost` reuses the editor's `hitTest`) and the selection
    outline.
 4. `Compositor.render` draws the spec. `PaintedCache` and `TextCache` are swept
@@ -250,12 +259,12 @@ picture, so a recording does not go dark, and the microphone track keeps
 running. If the microphone cannot open, the camera alone still works and
 `hasAudio` is false.
 
-A take ends when the person stops it, when the `maxSeconds` it was started with
-runs out, when the page is hidden, when the GL context is lost, or when the
-camera track ends. The screen works `maxSeconds` out with `takeAllowance` from
-the length limit, what is left of it and the timer's "stop after", all counted
-in seconds of finished video, so a faster take is allowed to run longer in real
-time. The take is kept in every case; only one under `MIN_TAKE` (0.5 s) or with
+A take ends when the person stops it, when an optional timer expires, when the
+page is hidden, when the GL context is lost, or when the camera track ends.
+`startTake(speed, stopAfter)` schedules no timer by default. A positive
+`stopAfter` is in seconds of finished video, so the timer runs for
+`stopAfter * speed` real seconds, independently of previous takes.
+The take is kept in every case; only one under `MIN_TAKE` (0.5 s) or with
 no data is dropped, with a notice. `dispose` abandons a take still in progress.
 Speed is not recorded into the picture: filming always runs in real time, and
 the speed travels beside the file so the project can apply it.
@@ -267,7 +276,7 @@ cutout therefore trails the picture by a beat. A failure is reported through
 `onCutout` and stops cutting out without stopping the camera; leaving the mode
 aborts the loop and releases the matte texture.
 
-Effects live in the registry in `live/effects.ts`. `registerEffect(def)` accepts
+Effects live in the registry in `camera/effects/effects.ts`. `registerEffect(def)` accepts
 a `LookEffect`, `BackdropEffect`, `StickerEffect` or `FrameEffect`, replaces an
 entry with the same kind and id in the same place in the list, and returns a
 function that removes it again. The trays list whatever is registered (they
@@ -276,7 +285,7 @@ draws it, so a new effect needs no change to either. A backdrop gives a `paint`
 function, a `color` or `blurred`; stickers and frames give a `paint` function
 and may be `animated`. A `Painter` is `(ctx, w, h, t)`: it draws with the plain
 2D canvas API at whatever size it is given, and `t` is seconds, for animation.
-`live/builtins.ts` registers the shipped effects through that same call, and
+`camera/effects/builtins.ts` registers the shipped effects through that same call, and
 `installBuiltins` is idempotent. `PaintedCache` keeps one canvas per effect,
 paints a still effect once and an animated one once per frame, and so uploads
 nothing for an unchanged canvas, because the compositor re-uploads a texture
@@ -286,6 +295,36 @@ backdrops are painted at 0.75 scale and scaled up to the frame; stickers are
 painted 512 px on their longer side. Canvases unused for a while are released by
 `sweep`. Text uses the editor's `textItem`, `TEXT_PRESETS` and `TextCache`, so
 camera text looks like editor text.
+
+A screen can also draw graphics of its own over the picture; the Newsroom uses
+this for its news bug, lower third and ticker. `LiveSession.setOverlays(list)`
+takes `LiveOverlay`s (`camera/rendering/overlay.ts`): an `id`, a `box` in fractions of the
+output frame, a `Painter`, and whether it is `animated`. `draw` paints each into
+its own `PaintedCache` texture, only as big as its box lands in the frame
+(`overlayPlace` rounds to whole pixels and trims to the frame, and gives null
+when nothing is left), so a thin ticker strip costs a strip of canvas rather than
+a second full frame. `buildLiveFrame` adds them after the frame overlay and under
+stickers and text, so they are never selectable, and since they are drawn into
+the canvas that is recorded they are in the preview and in every take, like
+everything else. `uniqueOverlays` keeps the first of a repeated `id`. The cache
+keys a texture by its painter function, so a new function means a new canvas and
+restarts an animated overlay's clock: a caller keeps the same list, and the same
+painters in it, for as long as what they draw is the same. The camera screen
+hands the session no overlays while a color is picked, as it hands it
+`pictureOnly(state)`. The module is pure and touches neither the DOM nor the GPU.
+
+`LivePicture` (`camera/state.ts`) is the part of a `LiveState` that is how the
+picture looks: look and strength, makeup, green screen, backdrop, frame, and
+camera zoom and framing. It leaves out the stickers, the text and the mirror,
+which follows the camera in use. `pictureOf(state)` takes one and the reducer's
+`preset` action puts a whole one back in a single step, so a look can be kept and
+taken on again. Both go through the same validation: anything missing or
+unusable falls back to where the camera starts, so a look names the whole
+picture and never inherits what was on before it, a cutout always has a backdrop
+and a backdrop always has a cutout, and a photo or video backdrop, which exists
+only in the session, reads as no backdrop. `readPicture(raw)` applies it to a
+value read from storage or a backup, and gives null for anything that isn't an
+object.
 
 The constructor throws a `LiveError` (`unsupported`, `insecure` or `webgl`) when
 the device cannot run the camera at all. `open` rejects with the browser's own
@@ -345,7 +384,7 @@ by procedural effects and soundbite fallback paths.
 | Painted effect canvases and text textures | `PaintedCache`, `TextCache` | `sweep` once unused for a while, `clear` on `dispose` |
 | Live matte texture, backdrop photo/video and its object URL | `LiveSession` | `stopMatte`, `dropMedia`, `dispose` |
 | Mediabunny encoders/outputs | clip/soundbite/export function | Finalization; input/listener cleanup; output cancellation where the API owns a partial stream |
-| Temporary poster URL/video/canvas | `posterFrame` in `clip.ts` | function `finally` / element unload |
+| Temporary poster URL/video/canvas | `posterFrame` in `export/clip.ts` | function `finally` / element unload |
 
 Failures in a single source read are generally logged and skipped so the rest
 of a mix/preview continues. The live camera follows the same rule for a frame
@@ -361,79 +400,82 @@ state or a rejected promise.
 
 ### Scene and compositor
 
-- [`scene.ts`](../../src/engine/scene.ts): `FrameSource`, `FrameProvider`,
+- [`rendering/scene.ts`](../../src/engine/rendering/scene.ts): `FrameSource`, `FrameProvider`,
   `SceneContext`, `HitQuad`, `Pose`, `restPose`, `itemPose`, `TextCache`,
   `buildFrame`, `hitTest`
-- [`gl.ts`](../../src/engine/gl.ts): `TexRef`, `DrawLayer`, `Page`,
+- [`rendering/gl.ts`](../../src/engine/rendering/gl.ts): `TexRef`, `DrawLayer`, `Page`,
   `FrameSpec`, `TRANSITION_CODES`, `Compositor` (`render`,
   `releaseTexture`, `dispose`)
 
 ### Timeline media and export
 
-- [`preview.ts`](../../src/engine/preview.ts): `PreviewOptions`,
+- [`rendering/preview.ts`](../../src/engine/rendering/preview.ts): `PreviewOptions`,
   `PreviewEngine` (`setViewport`, `projectChanged`, `seek`, `setPeek`, `play`,
   `pause`, `toggle`, `requestRender`, `renderNow`, `dispose`)
-- [`audio.ts`](../../src/engine/audio.ts): `MixOptions`, `AudioMixer`
+- [`audio/audio.ts`](../../src/engine/audio/audio.ts): `MixOptions`, `AudioMixer`
   (`mix`, `dispose`), `renderMix`, `AudioPlayback` (`setMuted`, `now`, `start`,
   `stop`, `invalidate`, `preview`, `stopPreview`, `dispose`), `canEncodeAac`,
   `encodeWav`
-- [`export.ts`](../../src/engine/export.ts): `ExportResolution`,
+- [`export/export.ts`](../../src/engine/export/export.ts): `ExportResolution`,
   `ExportQuality`, `ExportSettings`, `ExportProgress`, `ExportResult`,
   `exportDims`, `videoBitrate`, `estimateSize`, `canExport`, `exportVideo`,
   `renderStill`
 
 ### Captions and background
 
-- [`captions.ts`](../../src/engine/captions.ts): `CAPTION_MODELS`,
+- [`captions/captions.ts`](../../src/engine/captions/captions.ts): `CAPTION_MODELS`,
   `CAPTION_LANGUAGES`, `CaptionOptions`, `DEFAULT_CAPTION_OPTIONS`,
   `CaptionProgress`, `TimedWord`, `transcribe`, `cleanWords`, `groupWords`,
   `captionStyle`, `buildCaptions`, `applyCaptionStyle`, `toSrt`
-- [`captions.worker.ts`](../../src/engine/captions.worker.ts): `CaptionModel`,
+- [`captions/captions.worker.ts`](../../src/engine/captions/captions.worker.ts): `CaptionModel`,
   `RawWord`, `CaptionRequest`, `CaptionWorkerMessage`
-- [`background.ts`](../../src/engine/background.ts): `BACKGROUND_MODEL`,
+- [`background/background.ts`](../../src/engine/background/background.ts): `BACKGROUND_MODEL`,
   `BACKGROUND_MODEL_VERSION`, `SUBJECT_SAMPLE_RATE`, `SubjectMatte`,
   `BackgroundStatus`, `getBackgroundStatus`, `subscribeBackgroundStatus`,
   `subjectMatteKey`, `peekSubjectMatte`, `peekRecentSubjectMatte`,
   `subjectMatteBusy`, `subjectMatte`
-- [`background.worker.ts`](../../src/engine/background.worker.ts):
+- [`background/background.worker.ts`](../../src/engine/background/background.worker.ts):
   `BackgroundRequest`, `BackgroundWorkerMessage`
 
 ### Live camera
 
-- [`live/session.ts`](../../src/engine/live/session.ts): `OUTPUT_W`,
+- [`camera/session.ts`](../../src/engine/camera/session.ts): `OUTPUT_W`,
   `OUTPUT_H`, `Facing`, `CutoutStatus`, `RecordingInfo`, `TakeResult`,
-  `LiveCallbacks`, `LiveSession` (`open`, `setState`, `flip`, `setTorch`,
-  `sampleColor`, `setBackdropMedia`, `startTake`, `stopTake`, `dispose`)
-- [`live/scene.ts`](../../src/engine/live/scene.ts): `LiveBackdrop`, `LiveTex`,
-  `LiveAssets`, `LiveQuad`, `CLEAR`, `STICKER_SIZE`, `coverSize`, `itemSize`,
-  `buildLiveFrame`, `hitTopmost`, `frameToSource`
-- [`live/state.ts`](../../src/engine/live/state.ts): `GreenMode`, `GreenState`,
-  `DEFAULT_GREEN`, `chromaReach`, `keyTolerance`, `pictureOnly`, `StickerLive`,
-  `TextLive`, `LiveItem`, `LiveState`, `MAX_ITEMS`, `MIN_SCALE`, `MAX_SCALE`,
-  `initialLiveState`, `ItemPatch`, `LiveAction`, `liveReducer`, `spawnPosition`,
-  `newSticker`, `newText`, `wrapDegrees`, `Gesture`, `Point`, `applyGesture`,
-  `pinchDelta`
-- [`live/effects.ts`](../../src/engine/live/effects.ts): `Painter`, `LookEffect`,
+  `LiveCallbacks`, `LiveSession` (`open`, `setState`, `setOverlays`, `flip`,
+  `setTorch`, `sampleColor`, `setBackdropMedia`, `startTake`, `stopTake`,
+  `dispose`)
+- [`camera/rendering/scene.ts`](../../src/engine/camera/rendering/scene.ts): `LiveBackdrop`, `LiveTex`,
+  `LiveOverlayTex`, `LiveAssets`, `LiveQuad`, `CLEAR`, `STICKER_SIZE`,
+  `coverSize`, `itemSize`, `buildLiveFrame`, `hitTopmost`, `frameToSource`
+- [`camera/state.ts`](../../src/engine/camera/state.ts): `GreenMode`, `GreenState`,
+  `DEFAULT_GREEN`, `chromaReach`, `keyTolerance`, `pictureOnly`, `LivePicture`,
+  `pictureOf`, `readPicture`, `StickerLive`, `TextLive`, `LiveItem`,
+  `LiveState`, `MAX_ITEMS`, `MIN_SCALE`, `MAX_SCALE`, `initialLiveState`,
+  `ItemPatch`, `LiveAction`, `liveReducer`, `spawnPosition`, `newSticker`,
+  `newText`, `wrapDegrees`, `Gesture`, `Point`, `applyGesture`, `pinchDelta`
+- [`camera/rendering/overlay.ts`](../../src/engine/camera/rendering/overlay.ts): `OverlayBox`,
+  `LiveOverlay`, `OverlayPlace`, `overlayPlace`, `uniqueOverlays`
+- [`camera/effects/effects.ts`](../../src/engine/camera/effects/effects.ts): `Painter`, `LookEffect`,
   `BackdropEffect`, `StickerEffect`, `FrameEffect`, `EffectDef`, `EffectKind`,
   `EffectOf`, `registerEffect`, `effectsOf`, `getEffect`, `onEffectsChanged`,
   `effectsVersion`
-- [`live/builtins.ts`](../../src/engine/live/builtins.ts): `installBuiltins`
-- [`live/painted.ts`](../../src/engine/live/painted.ts): `PaintedCache` (`get`,
+- [`camera/effects/builtins.ts`](../../src/engine/camera/effects/builtins.ts): `installBuiltins`
+- [`camera/rendering/painted.ts`](../../src/engine/camera/rendering/painted.ts): `PaintedCache` (`get`,
   `sweep`, `clear`)
-- [`live/takes.ts`](../../src/engine/live/takes.ts): `SPEEDS`, `LIMITS`,
+- [`camera/takes.ts`](../../src/engine/camera/takes.ts): `SPEEDS`,
   `MIN_TAKE`, `COUNTDOWNS`, `STOP_AFTERS`, `CameraPrefs`, `DEFAULT_PREFS`,
-  `cleanPrefs`, `Take`, `outputSeconds`, `totalDuration`, `remainingBudget`,
-  `takeSpeeds`, `takeAllowance`, `formatSpeed`, `pickRecorderMime`, `baseMime`,
+  `cleanPrefs`, `Take`, `outputSeconds`, `totalDuration`,
+  `takeSpeeds`, `formatSpeed`, `pickRecorderMime`, `baseMime`,
   `extensionFor`, `takeFile`
-- [`live/errors.ts`](../../src/engine/live/errors.ts): `LiveErrorCode`,
+- [`camera/errors.ts`](../../src/engine/camera/errors.ts): `LiveErrorCode`,
   `LiveProblem`, `LiveError`, `LiveEnvironment`, `unsupportedReason`,
   `classifyLiveError`
 
 ### Standalone media utilities
 
-- [`clip.ts`](../../src/engine/clip.ts): `ClipJob`, `ClipResult`, `ClipError`,
+- [`export/clip.ts`](../../src/engine/export/clip.ts): `ClipJob`, `ClipResult`, `ClipError`,
   `encodeClip`, `muxStreams`, `posterFrame`
-- [`soundbite.ts`](../../src/engine/soundbite.ts): `SoundbiteCheck`,
+- [`audio/soundbite.ts`](../../src/engine/audio/soundbite.ts): `SoundbiteCheck`,
   `checkSoundbite`, `tidyTime`, `suggestSoundbite`, `NoSoundError`,
   `encodeSoundbite`
-- [`sfx.ts`](../../src/engine/sfx.ts): `SFX`, `renderSfx`, `importSfx`
+- [`audio/sfx.ts`](../../src/engine/audio/sfx.ts): `SFX`, `renderSfx`, `importSfx`

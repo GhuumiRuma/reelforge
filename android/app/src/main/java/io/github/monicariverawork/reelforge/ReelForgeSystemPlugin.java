@@ -44,6 +44,6 @@ public final class ReelForgeSystemPlugin extends Plugin {
     @PluginMethod
     public void background(PluginCall call) {
         if (getActivity().moveTaskToBack(true)) call.resolve();
-        else call.reject("Could not move ReelForge to the background.");
+        else call.reject("Could not move Reelly? to the background.");
     }
 }

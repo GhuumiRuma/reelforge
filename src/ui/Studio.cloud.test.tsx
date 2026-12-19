@@ -1,10 +1,11 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { pickFiles } from '../lib/platform/device';
 import { probe } from '../lib/media';
-import { anyFetch } from '../lib/native';
+import { takeStudioSource } from '../lib/navigation/route';
 import { Studio } from './Studio';
 
-const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[] }));
+const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[], native: false }));
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useState: (initial: unknown) => {
@@ -28,16 +29,22 @@ vi.mock('react', async (original) => ({
   },
 }));
 vi.mock('../lib/media', async (original) => ({ ...await original<typeof import('../lib/media')>(), probe: vi.fn() }));
-vi.mock('../lib/native', async (original) => ({ ...await original<typeof import('../lib/native')>(), anyFetch: vi.fn() }));
+vi.mock('../lib/platform/native', async (original) => ({ ...await original<typeof import('../lib/platform/native')>(), isNative: () => harness.native }));
+vi.mock('../lib/platform/device', async (original) => ({ ...await original<typeof import('../lib/platform/device')>(), pickFiles: vi.fn(async () => []) }));
 vi.mock('../lib/db', () => ({ listFolders: vi.fn(async () => []) }));
-vi.mock('../lib/route', () => ({ goHome: vi.fn(), takeStudioSource: () => new File(['video'], 'cloud.mp4') }));
-vi.mock('../lib/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
-vi.mock('../lib/hostNetwork', () => ({ hasHostNetwork: () => false }));
-vi.mock('../lib/youtube', async (original) => ({ ...await original<typeof import('../lib/youtube')>(), canUseYouTubeApi: () => false }));
-vi.mock('./common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null }));
+vi.mock('../lib/navigation/route', () => ({ goHome: vi.fn(), takeStudioSource: vi.fn() }));
+vi.mock('../lib/platform/backgroundDownload', () => ({ canBackgroundDownload: () => false }));
+vi.mock('../lib/platform/hostNetwork', () => ({ hasHostNetwork: () => false }));
+vi.mock('../lib/youtube', async (original) => ({
+  ...await original<typeof import('../lib/youtube')>(),
+  canUseYouTubeApi: () => false,
+}));
+vi.mock('../state/editor/store', () => ({ toast: vi.fn() }));
+vi.mock('./shared/common', () => ({ loadPrefs: (_key: string, fallback: unknown) => fallback, savePrefs: vi.fn(), Progress: () => null, Segmented: () => null }));
 
 interface Props {
   children?: ReactNode;
+  className?: string;
   'aria-label'?: string;
   disabled?: boolean;
   onClick?: () => void;
@@ -59,36 +66,74 @@ function find(predicate: (node: ReactElement<Props>) => boolean) {
   if (!node) throw new Error('Missing Studio element');
   return node.props;
 }
-const recordButton = () => find((node) => node.props['aria-label'] === 'Record video snippet');
-const cancel = () => find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Cancel')).onClick!();
 
 beforeEach(() => {
   harness.slots = [];
   harness.effects = [];
+  harness.native = false;
   vi.clearAllMocks();
+  vi.mocked(takeStudioSource).mockReset().mockReturnValue(null);
   vi.stubGlobal('document', { activeElement: null });
-  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { scrollTo: vi.fn() }));
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it.each([false, true])('clears only the completed cloud probe after cancellation (new task: %s)', async (newTask) => {
-  let rejectProbe!: (error: Error) => void;
-  vi.mocked(probe).mockReturnValueOnce(new Promise((_resolve, reject) => { rejectProbe = reject; }));
-  vi.mocked(anyFetch).mockReturnValueOnce(new Promise(() => {}));
+it.each([false, true])('offers the screen recording action on native: %s', (native) => {
+  harness.native = native;
+  const start = vi.fn();
+  window.addEventListener('reelforgeRecordScreen', start);
   render();
+  const button = find((node) => node.props['aria-label'] === (native ? 'Screen recording help' : 'Record screen'));
+  expect(button.disabled).toBe(false);
+  button.onClick!();
+  expect(start).toHaveBeenCalledOnce();
+});
+
+it('offers only screen-recording collection in public AssetAndy', () => {
   render();
-  expect(recordButton().disabled).toBe(true);
-  cancel();
-  if (newTask) {
-    find((node) => node.type === 'input').onChange!({ target: { value: 'https://example.com/video.mp4' } });
+  expect(nodes.some((node) => node.type === 'form')).toBe(false);
+  expect(nodes.some((node) => node.props['aria-label'] === 'Browse for assets')).toBe(false);
+  expect(nodes.some((node) => node.props['aria-label'] === 'Record video snippet')).toBe(false);
+  expect(nodes.some((node) => node.props['aria-label'] === 'Clip a file from this device')).toBe(false);
+  expect(nodes.some((node) => node.props['aria-label'] === 'Record screen')).toBe(true);
+  expect(nodes.some((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Import a screen recording'))).toBe(true);
+  expect(JSON.stringify(nodes.map((node) => [node.props.children, node.props['aria-label']]))).not.toMatch(/YouTube|TikTok|Instagram/i);
+});
+
+it('limits the device fallback to video recordings', () => {
+  render();
+  find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Import a screen recording')).onClick!();
+  expect(pickFiles).toHaveBeenCalledWith('video/*', false);
+});
+
+it('rejects cloud sources in public AssetAndy', () => {
+  vi.mocked(takeStudioSource).mockReturnValueOnce({ file: new File(['video'], 'cloud.mp4'), from: 'cloud' });
+  render();
+  expect(probe).not.toHaveBeenCalled();
+});
+
+it('opens a screen recording as a video clip and lets the user import another', async () => {
+  const asset = {
+    id: 'm1', name: 'Screen recording.webm', mime: 'video/webm', size: 10, duration: 2, width: 300, height: 150,
+    hasAudio: false, canDecodeVideo: true, canDecodeAudio: false, createdAt: 0, kind: 'video' as const,
+  };
+  vi.mocked(takeStudioSource).mockReturnValueOnce({ file: new File(['video'], asset.name), from: 'screen' });
+  vi.mocked(probe).mockResolvedValueOnce(asset);
+  render();
+  await vi.waitFor(() => {
     render();
-    find((node) => node.type === 'form').onSubmit!({ preventDefault: () => {} });
+    find((node) => node.type === 'button' && Children.toArray(node.props.children).includes('Save video clip'));
+  });
+
+  const next = new File(['video'], 'Second recording.webm', { type: asset.mime });
+  vi.mocked(pickFiles).mockResolvedValueOnce([next]);
+  vi.mocked(probe).mockResolvedValueOnce({ ...asset, name: next.name });
+  const picker = find((node) => node.type === 'button' && node.props['aria-label'] === 'Import a screen recording');
+  expect(picker.disabled).toBeFalsy();
+  picker.onClick!();
+  expect(pickFiles).toHaveBeenCalledWith('video/*', false);
+  await vi.waitFor(() => {
     render();
-  }
-  rejectProbe(new Error('Probe cancelled'));
-  await Promise.resolve();
-  await Promise.resolve();
-  render();
-  expect(recordButton().disabled).toBe(newTask);
-  if (newTask) expect(nodes.some((node) => node.props.children === 'Downloading')).toBe(true);
+    find((node) => node.type === 'b' && node.props.children === 'Second recording');
+  });
 });

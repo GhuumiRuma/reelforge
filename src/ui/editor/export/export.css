@@ -1,0 +1,60 @@
+.run-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 0;
+  text-align: center;
+}
+
+.run-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.export-done {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.still-preview {
+  display: block;
+  width: 100%;
+  max-height: 40dvh;
+  object-fit: contain;
+  border-radius: calc(12px * var(--rs));
+  background: #000;
+}
+
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised);
+}
+
+.export-done video {
+  width: 100%;
+  max-height: 40dvh;
+  border-radius: calc(12px * var(--rs));
+  background: #000;
+}
+
+.stat-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-row > :last-child {
+  color: var(--text);
+}
+
+.export-done audio {
+  width: 100%;
+}

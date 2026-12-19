@@ -1,8 +1,8 @@
-# ReelForge architecture
+# Reelly? architecture
 
 ## Purpose and boundaries
 
-ReelForge is a local-first React video editor packaged in two delivery modes:
+Reelly? is a local-first React video editor packaged in two delivery modes:
 
 - a PWA on GitHub Pages; and
 - the same web application in an Android WebView through Capacitor.
@@ -77,6 +77,9 @@ keyboard tracking, registers the PWA update bridge only for browser builds and m
 - `Camera`: full-screen in-app recording that starts a project; and
 - `Cloud`: the file explorer for the connected Azure container.
 
+A sixth view, the `Newsroom`, belongs to Reelly? Experimental alone (see
+"Newsroom" below): in every other build its route shows `Home`.
+
 `Camera` and `Cloud` can end by starting a project. When they do they replace their
 own history entry instead of pushing a new one, so leaving the editor goes Home
 rather than back to a recording or a list that has been used up. A sheet's history
@@ -116,7 +119,10 @@ editor flushes any pending save before clearing the active project.
 IndexedDB owns durable blobs and metadata. Projects, assets and saved clips are
 therefore local browser data, including in the Capacitor origin
 `https://localhost`. A backup converts that state to one portable `.rfbackup`
-document; restore merges it instead of replacing unrelated current data.
+document; restore merges it instead of replacing unrelated current data. A
+feature that keeps data of its own, as the Newsroom does in Reelly? Experimental,
+adds a section to the same document through a `BackupExtra`, so the backup code
+has nothing in it that is specific to a feature.
 
 ## Coordinate and timing model
 
@@ -209,7 +215,7 @@ terminal errors back to task/toast state.
 Import and Studio both produce ordinary media assets; the remainder of the editor
 does not depend on where footage came from. The flow is:
 
-1. accept a device file, direct URL, YouTube result or social-platform download;
+1. accept a device file, direct URL, YouTube result (or, in Reelly? Experimental, a social-platform download);
 2. inspect container/track metadata and codec capability;
 3. persist the original blob and a `MediaAsset` record;
 4. construct a timed item referencing the asset, or save a clip range to the
@@ -225,7 +231,7 @@ user-cancelable or platform-specific failures at the UI boundary.
 ## Live camera path
 
 The camera screen is a recorder assembled from the editor's own parts rather than a
-second pipeline. A `LiveSession` in `src/engine/live/` opens the camera and
+second pipeline. A `LiveSession` in `src/engine/camera/` opens the camera and
 microphone, draws every frame through the editor's WebGL compositor onto a
 720 x 1280 canvas and records that canvas, with the microphone track, in a
 `MediaRecorder`. What the creator sees is what is recorded: the grade, green
@@ -252,12 +258,12 @@ flowchart LR
 
 Three boundaries keep it extensible and safe:
 
-- The React screen (`src/ui/Camera.tsx` and `src/ui/camera/`) holds the controls and
+- The React screen (`src/ui/camera/Camera.tsx` and `src/ui/camera/`) holds the controls and
   a `LiveState` that only a pure reducer changes, and hands the latest state to the
   session. It never touches a stream or a recorder, and a pure scene builder turns
   any state into the frame to draw.
 - Looks, backdrops, stickers and frames live in a registry
-  (`src/engine/live/effects.ts`). The trays list whatever is registered and the
+  (`src/engine/camera/effects/effects.ts`). The trays list whatever is registered and the
   compositor draws it, so a new effect is one `registerEffect` call, and the shipped
   set is registered through that same call. Effects paint with the 2D canvas API into
   canvases that are uploaded as textures only when they change.
@@ -265,28 +271,94 @@ Three boundaries keep it extensible and safe:
   background-removal model, so filming gives the result the editor would. The cutout
   is sampled a few times a second and trails the picture by a beat.
 
-A take ends when the creator stops it, when its length or timer limit runs out, when
-the page is hidden or the GL context is lost, or when the camera ends. It is kept in
-every case, except one shorter than half a second or without data, which is dropped
-with a notice. Finishing hands the takes to `startProject`, which saves an empty
+There is no overall recording limit. A take ends when the creator stops it, an
+optional per-take timer expires, the page is hidden, the GL context is lost or
+the camera ends. Only takes shorter than half a second or without data are
+dropped, with a notice. Finishing hands the takes to `startProject`, which saves an empty
 project and queues the files as its pending import together with each take's playback
 speed (kept beside the file and applied by the project, never recorded into the
 picture). The editor imports them like any other footage, so takes need no storage of
 their own and nothing downstream knows a camera was involved.
 
+## Newsroom (Reelly? Experimental)
+
+The Newsroom (`src/experimental/newsroom/`) is a presenter's desk built on the camera
+rather than beside it. A presenter plans a show as a rundown of stories, each with a
+type (Open, Top story, Weather, Close and so on) and a script, films it story by
+story, and opens the result in the editor. It is reached only through the
+`@experimental` alias, so the public build holds the route and a few empty slots
+but none of its screens or text.
+
+```mermaid
+flowchart LR
+    Desk["Desk: shows, rundown, scripts"]
+    Kit["CameraKit: teleprompter, segment strip, graphics"]
+    Live["LiveSession (the camera's own)"]
+    Own[("reelforge-newsroom IndexedDB")]
+    Assemble["assemble: current takes in rundown order"]
+    Editor["New project in the editor"]
+    Backup["BackupExtra"]
+
+    Desk -->|"Record"| Kit
+    Kit -->|"overlays and look"| Live
+    Live -->|"baked take"| Kit
+    Kit -->|"take filed under its story"| Own
+    Desk <--> Own
+    Own --> Assemble
+    Assemble -->|"startProject"| Editor
+    Own <--> Backup
+```
+
+The rest of the app knows the Newsroom only through three generic seams, each of
+which does nothing when it is not used:
+
+- **The camera kit.** `Camera` accepts an optional `CameraKit`
+  (`src/ui/camera/kit.ts`): a component for the top of the screen, one for the strip
+  above the record button, graphics to draw over the picture, a look to film in, and
+  what starting a take, finishing one and leaving do. Without a kit the camera is
+  the one every build ships. With one, the camera hands each take to the kit instead
+  of gathering them into a project, hides the take bar, the speed control and
+  "Delete the last take", and makes its Next button the kit's Done. Leaving waits
+  for a running take to stop and reach the kit first, so none is lost.
+- **Graphics over the picture.** `LiveSession.setOverlays` draws a list of
+  `LiveOverlay`s (a box and a painter, `src/engine/camera/rendering/overlay.ts`) onto the same
+  canvas that is recorded, so the Newsroom's bug, lower third and ticker are baked
+  into each take like any other effect. The engine knows nothing about news. A look
+  is a `LivePicture`: the part of the camera's state that is how the picture looks,
+  which the Newsroom saves by name and the camera takes on again.
+- **Data of its own.** Shows, scripts, takes and their videos live in the Newsroom's
+  own IndexedDB database, `reelforge-newsroom`, so the editor's schema and migrations
+  never change. A backup carries them as a `BackupExtra` and a restore only adds what
+  is missing.
+
+The teleprompter is deliberately not part of the picture. It is a DOM overlay at the
+top of the camera, under the lens, drawn by the kit and never given to the
+compositor, so it is on the presenter's screen and absent from the recording. Its
+scroll is pure arithmetic (`prompter.ts`): a speed in words a minute becomes pixels a
+second from the script's height and word count. It rewinds when a take starts and
+can play by itself, and with reduced motion it pages by hand instead of scrolling.
+
+A take is bound to a story when it begins, not when it ends, so changing the open
+story cannot misfile a take that is running. A take that can't be saved stays in
+memory with a way to try again or let it go. Recording a story again keeps the
+earlier takes, and Review chooses the current one. "Open show in editor" assembles
+each story's current take, in rundown order, into the files and playback speeds that
+`startProject` already imports, so the editor cannot tell a news show from any other
+footage.
+
 ## Cloud file explorer
 
 The Azure container that backs optional uploads can also be browsed. The explorer
-(`src/ui/CloudExplorer.tsx`, with `CloudFileSheet.tsx` for one file's details) is a
-read-only screen over three modules in `src/lib/`:
+(`src/ui/cloud/explorer/CloudExplorer.tsx`, with `CloudFileSheet.tsx` for one file's details) is a
+read-only screen over three modules in `src/lib/cloud/`:
 
-- `cloudStorage.ts` talks to Azure. It lists one virtual folder, or everything below
+- `storage/cloudStorage.ts` talks to Azure. It lists one virtual folder, or everything below
   it, a page at a time with Azure's continuation marker, and downloads a blob with
   progress and cancellation. A Microsoft connection authorizes with a bearer token and
   a SAS connection carries its token in the URL.
-- `cloudBrowse.ts` is pure logic with no I/O: file kinds, breadcrumbs, filtering,
+- `transfers/cloudBrowse.ts` is pure logic with no I/O: file kinds, breadcrumbs, filtering,
   sorting, selection and the explanation shown for each kind of failure.
-- `cloudTransfer.ts` moves a selection. It saves the files to the device, or fetches
+- `transfers/cloudTransfer.ts` moves a selection. It saves the files to the device, or fetches
   them as `File`s that `startProject` opens as an ordinary import, so the editor does
   not know they came from the cloud. Only video and photos can start a project.
 
@@ -346,10 +418,10 @@ Media remains local. Network access is limited to app/model resources and explic
 link/social search/download flows chosen by the user. Captions and automatic subject
 cutouts download model files but process the creator's frames locally. On the camera
 screen the camera and microphone are in use only while it is open, and frames, sound
-and takes stay on the device. Listing and downloading from the connected container
-happen only while the creator is using the file explorer, which never writes to it.
-The backup format is not encrypted, so privacy moves to the physical security of any
-shared backup file.
+and takes stay on the device, as do the Newsroom's scripts and takes. Listing and
+downloading from the connected container happen only while the creator is using the
+file explorer, which never writes to it. The backup format is not encrypted, so
+privacy moves to the physical security of any shared backup file.
 
 Fallible boundaries are:
 
@@ -358,7 +430,8 @@ Fallible boundaries are:
 - camera and microphone permission, `captureStream`/`MediaRecorder` support and
   GL context loss;
 - native permissions and filesystem/share operations;
-- quota exhaustion in IndexedDB or backup creation;
+- quota exhaustion in IndexedDB or backup creation, including a Newsroom take that
+  cannot be saved, which stays in memory until it is retried or let go;
 - remote site/container changes, including a SAS without List permission and files
   that have left the container;
 - Azure refusals, which carry a reason (`x-ms-error-code` or the XML `<Code>`) that
@@ -370,6 +443,17 @@ closing camera screen disposes its session, which stops the recorder, the camera
 microphone tracks, the cutout loop and the screen wake lock.
 
 ## Extension guide
+
+Organize `src/` by layer, then feature, then subfeature where useful. For example,
+camera effect trays live in `ui/camera/effects/` and the effect registry lives in
+`engine/camera/effects/`. Keep tests next to the code they exercise. A feature
+does not need a matching folder in every layer. Reserve `ui/shared/` and
+`lib/shared/` for code used across features.
+
+Keep feature CSS beside its UI and global tokens, resets and media rules in
+`src/styles/`. List public styles as direct imports in `src/styles.css` in cascade
+order so the app and CSS tests see the same rules. Experimental styles stay in
+`src/experimental/` and load only through the experimental entry point.
 
 When adding a feature:
 
@@ -383,8 +467,14 @@ When adding a feature:
 8. document the module and every non-trivial public/mutating method.
 
 To add a camera look, backdrop, sticker or frame, call `registerEffect` from
-`src/engine/live/effects.ts` with a definition (a painter draws with the 2D canvas API
+`src/engine/camera/effects/effects.ts` with a definition (a painter draws with the 2D canvas API
 at the size it is given); the trays and the compositor pick it up with no other change.
-Shipped effects belong in `src/engine/live/builtins.ts`, which registers them through
+Shipped effects belong in `src/engine/camera/effects/builtins.ts`, which registers them through
 the same call.
+
+A feature that is not ready for everyone goes in `src/experimental/` and is reached
+only through the `@experimental` alias, which is empty in the public build. The core
+gets a narrow, generic seam for what the feature needs (the camera kit, an overlay
+list, a `BackupExtra`) and never the feature's own code, text or data, so the
+feature can be tried, changed or removed without touching the editor.
 

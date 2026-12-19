@@ -8,8 +8,8 @@ const read = (path) => readFileSync(new URL(path, root), 'utf8').replace(/\r\n/g
 const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
 // These phrases are what the license is for. Reword the rest freely, but a change that drops one of them
-// changes what people may do with ReelForge, so it should fail here and be a decision.
-describe('ReelForge License', () => {
+// changes what people may do with Reelly?, so it should fail here and be a decision.
+describe('Reelly? License', () => {
   const license = flat(read('LICENSE'));
 
   it('keeps the Commons Clause, so nobody can sell the software', () => {
@@ -19,7 +19,7 @@ describe('ReelForge License', () => {
     expect(license).toContain(
       '"Sell" means practicing any or all of the rights granted to you under the License to provide to third parties, for a fee or other consideration',
     );
-    expect(license).toContain('Software: ReelForge License: ReelForge License, version 1.0 (this document) Licensor: GhuumiRuma');
+    expect(license).toContain('Software: Reelly? License: Reelly? License, version 1.0 (this document) Licensor: ghuumi');
   });
 
   it('lets people make and publish videos, even for money', () => {

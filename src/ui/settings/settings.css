@@ -1,0 +1,105 @@
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.settings-storage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border-radius: calc(14px * var(--rs));
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+
+.settings-storage-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-storage-icon,
+.settings-row-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: calc(12px * var(--rs));
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.settings-storage-copy,
+.settings-row-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-storage-copy b,
+.settings-storage-copy small,
+.settings-row-copy b,
+.settings-row-copy small {
+  display: block;
+}
+
+.settings-storage-copy b,
+.settings-row-copy b {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.settings-storage-copy small,
+.settings-row-copy small {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.settings-storage-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.settings-storage-state svg {
+  color: var(--accent);
+}
+
+.settings-storage-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dim);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-storage .progress {
+  height: 4px;
+}
+
+.settings-storage .secondary-btn {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.settings-list {
+  overflow: hidden;
+  border-radius: calc(14px * var(--rs));
+  border: 1px solid var(--line);
+}
