@@ -162,7 +162,14 @@ export function subscribeAutoBackupSettings(listener: () => void): () => void {
     return () => {};
   }
   const changed = (event: StorageEvent) => {
-    if (event.key !== AUTO_BACKUP_SETTINGS_KEY) return;
+    if (event.key !== AUTO_BACKUP_SETTINGS_KEY && event.key !== null) return;
+    if (event.storageArea) {
+      try {
+        if (event.storageArea !== window.localStorage) return;
+      } catch {
+        // If local storage became inaccessible, revalidation will safely disable the schedule.
+      }
+    }
     revision++;
     listener();
   };

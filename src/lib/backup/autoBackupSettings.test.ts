@@ -9,6 +9,7 @@ import {
   parseAutoBackupSettings,
   readAutoBackupSettings,
   saveAutoBackupSettings,
+  subscribeAutoBackupSettings,
 } from './autoBackupSettings';
 import { parseAzureContainerUrl, type AzureSasConnection } from '../cloud/storage/cloudStorage';
 
@@ -72,6 +73,30 @@ describe('automatic backup settings', () => {
     } finally {
       if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
       else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  });
+
+  it('notifies on a local storage clear but ignores session storage events', () => {
+    const target = new EventTarget();
+    const localStorage = { clear: vi.fn() };
+    const sessionStorage = { clear: vi.fn() };
+    Object.assign(target, { localStorage, sessionStorage });
+    vi.stubGlobal('window', target);
+    const listener = vi.fn();
+    const unsubscribe = subscribeAutoBackupSettings(listener);
+    try {
+      target.dispatchEvent(Object.assign(new Event('storage'), {
+        key: null,
+        storageArea: sessionStorage,
+      }));
+      expect(listener).not.toHaveBeenCalled();
+      target.dispatchEvent(Object.assign(new Event('storage'), {
+        key: null,
+        storageArea: localStorage,
+      }));
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
     }
   });
 
