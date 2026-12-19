@@ -17,7 +17,7 @@ any other file from `src/experimental/` reaches Vite's module graph. This preven
 an indirect import from bypassing the empty adapter.
 
 The YouTube, TikTok and Instagram downloaders are not in this repository. They are
-in the private `GhuumiRuma/reelforge-private` repository and reach the app through
+in the private `ghuumi/reelforge-private` repository and reach the app through
 a second alias, `@experimental-private`. It resolves to
 `src/experimental/private/index.ts` (cloned from that repository and ignored by Git)
 only for `--mode experimental` when the folder exists, and to the all-null stub

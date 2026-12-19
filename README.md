@@ -2,11 +2,11 @@
 
 A full video editor for content creators that runs on your phone. Edit, caption and export without an account, automatic uploads, an app-added watermark or subscription. Creators can optionally add their own image watermark to a project. Everything, including speech-to-text and video encoding, happens on the device.
 
-**Open it:** https://ghuumiruma.github.io/reelforge/
+**Open it:** https://ghuumi.github.io/reelforge/
 
 ## Install it on your phone
 
-- **Android app (Samsung and other Android phones):** on the phone, open the [Latest Android app release](https://github.com/GhuumiRuma/reelforge/releases/tag/android-latest) and tap **ReelForge.apk**. Open the downloaded file and tap **Install**. The first time, Android asks you to allow installs from your browser (on Samsung: **Settings → Apps → Special access → Install unknown apps**). New versions install right over the old one and keep your projects and clips, so don't uninstall first (see [Updating the Android app](#updating-the-android-app)). Only the Android app, and a desktop app that hosts Reelly? with its own networking (see [Hosting Reelly? in another app](#hosting-reelly-in-another-app)), can search YouTube. Downloading from YouTube, TikTok and Instagram is only in [Reelly? Experimental](#experimental-features).
+- **Android app (Samsung and other Android phones):** on the phone, open the [Latest Android app release](https://github.com/ghuumi/reelforge/releases/tag/android-latest) and tap **ReelForge.apk**. Open the downloaded file and tap **Install**. The first time, Android asks you to allow installs from your browser (on Samsung: **Settings → Apps → Special access → Install unknown apps**). New versions install right over the old one and keep your projects and clips, so don't uninstall first (see [Updating the Android app](#updating-the-android-app)). Only the Android app, and a desktop app that hosts Reelly? with its own networking (see [Hosting Reelly? in another app](#hosting-reelly-in-another-app)), can search YouTube. Downloading from YouTube, TikTok and Instagram is only in [Reelly? Experimental](#experimental-features).
 - **iPhone:** open the link in Safari, tap **Share**, then **Add to Home Screen**.
 - **Android, desktop or any browser:** open the link in Chrome, tap the **⋮** menu, then **Install app** (or **Add to Home screen**).
 
@@ -151,9 +151,9 @@ Reelly? needs WebCodecs and WebGL2: iOS 17 or later (Safari), or a recent Chrome
 
 ## Download stats
 
-Reelly? counts how often the Android app is downloaded from the [Latest Android app release](https://github.com/GhuumiRuma/reelforge/releases/tag/android-latest).
+Reelly? counts how often the Android app is downloaded from the [Latest Android app release](https://github.com/ghuumi/reelforge/releases/tag/android-latest).
 
-- **Total and daily:** the **Download stats** workflow (`.github/workflows/download-stats.yml`) runs every day just after midnight UTC, or whenever you start it from the Actions tab. It saves the running numbers on the [`download-stats` branch](https://github.com/GhuumiRuma/reelforge/tree/download-stats), whose README shows the total, yesterday, the last 7 and 30 days, a table of each day and a week-by-week history.
+- **Total and daily:** the **Download stats** workflow (`.github/workflows/download-stats.yml`) runs every day just after midnight UTC, or whenever you start it from the Actions tab. It saves the running numbers on the [`download-stats` branch](https://github.com/ghuumi/reelforge/tree/download-stats), whose README shows the total, yesterday, the last 7 and 30 days, a table of each day and a week-by-week history.
 - **Weekly report:** every Monday it opens a **Weekly downloads** issue for the week that just ended (Monday to Sunday): the week's total, each day's downloads, the best day, the average, the all-time total, and how the week compares with the one before. The issue is labeled `download-report` and assigned to the repository owner. Close it once you've read it, because deleting it makes the workflow post it again.
 - **On your computer:** `npm run downloads` prints the same numbers in the terminal and ends with the last finished week. Add `-- --days 30` for a longer daily list (1 to 90 days).
 

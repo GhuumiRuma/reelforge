@@ -47,14 +47,14 @@ Mediabunny READMEs name another commit, `60a2818f76d`, but that is for a later
 rebuild (libavcodec 63.25.101) and does not apply to 1.61.0. Mediabunny does not
 record the Emscripten version used for 1.61.0 either.
 
-**Getting the source.** GhuumiRuma, who distributes Reelly?, offers you the
+**Getting the source.** ghuumi, who distributes Reelly?, offers you the
 materials that section 6(a) of the LGPL names, including the complete
 corresponding source code of the FFmpeg encoder in your copy (the FFmpeg source
 named above, with Mediabunny's glue code and build recipe). This is a written
 offer under section 6(c) of the LGPL. It is valid for at least three years from
 the day you receive your copy of Reelly?, for a charge of no more than the
 cost of performing the distribution. To ask, open an issue at
-<https://github.com/GhuumiRuma/reelforge/issues>.
+<https://github.com/ghuumi/reelforge/issues>.
 
 **Replacing it.** You can swap in your own build of this encoder. Build
 `@mediabunny/aac-encoder` from that recipe (with your changes, if you have any),

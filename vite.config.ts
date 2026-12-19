@@ -42,7 +42,7 @@ function privateFeaturesNotice(): Plugin {
     configResolved(config) {
       if (config.mode === EXPERIMENTAL_MODE && privateFeaturesPath(config.mode) === PRIVATE_STUB) {
         config.logger.warn(
-          'Reelly? Experimental has no downloaders here: src/experimental/private is missing. Clone GhuumiRuma/reelforge-private there to include them.',
+          'Reelly? Experimental has no downloaders here: src/experimental/private is missing. Clone ghuumi/reelforge-private there to include them.',
         );
       }
     },
