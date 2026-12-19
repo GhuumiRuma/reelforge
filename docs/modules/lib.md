@@ -339,15 +339,18 @@ chunk in place can update its modification time, so timestamps cannot reliably
 identify chunks that an unreadable file may still reference. Chunks are written
 before any manifest that refers to them. A denied chunk alone does not prevent
 cleanup of unrelated chunks when its record is carried forward. Legacy
-manifests and heads are retried even when a current snapshot exists. A
+manifests and heads are retried even when a current snapshot exists. Once one
+exists, a damaged or vanished legacy manifest or head is reported and retried
+on the next sync rather than stopping the mirror from publishing. A
 single-file backup is retried until migrated, then its size and modification
 time are cached to avoid repeated migration; clearing the cache retries it.
 When a legacy source is denied and there are no active local records, no empty
 current snapshot is published. If every canonical name is
 denied, the heads alone carry the copy. Home explains denied
 files only while the local library is empty: they then probably hold the only
-copy, typically after a reinstall. A damaged or vanished file still keeps the
-mirror from publishing. A recovery record that can't be restored, for example
+copy, typically after a reinstall. Apart from that legacy case, a damaged or
+vanished file still keeps the mirror from publishing. A recovery record that
+can't be restored, for example
 because its chunk is denied, is reported and carried into the next published
 copy, with any available same-digest chunk paths repaired. The mirror keeps
 updating, and that record's chunks stay referenced.

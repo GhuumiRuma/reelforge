@@ -318,12 +318,12 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<Recov
   if ((current && (current.token !== '' || current.records.length > 0)) || alias?.complete || alias?.records.length) {
     const primary = current ? (alias ? withAlias(current, alias) : current) : alias!;
     if (!legacy) return aliasWarning ? { ...primary, aliasWarning } : primary;
+    // Legacy files are read only and read again on every sync, so a damaged or vanished one is retried then and only
+    // warns instead of stopping the current copy from updating.
+    const warning = aliasWarning ?? (legacy.complete ? undefined : legacy.failure);
     return {
-      ...withAlias(primary, legacy),
-      complete: primary.complete && legacy.complete,
-      ...(primary.failure || legacy.failure ? { failure: primary.failure ?? legacy.failure } : {}),
-      ...(primary.denied || legacy.denied ? { denied: primary.denied ?? legacy.denied } : {}),
-      ...(aliasWarning ? { aliasWarning } : {}),
+      ...withAlias(primary, { ...legacy, complete: true, failure: undefined }),
+      ...(warning ? { aliasWarning: warning } : {}),
     };
   }
   if (!current) return legacy ?? (alias?.failure ? alias : aliasWarning ? { records: [], settings: {}, token: '', complete: false, failure: aliasWarning } : null);

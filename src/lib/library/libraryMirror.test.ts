@@ -1622,6 +1622,25 @@ describe('the chunked native recovery mirror', () => {
     },
   );
 
+  it.each(['damaged', 'vanished'])('keeps publishing beside a %s legacy head and retries it', async (state) => {
+    fake.local = [localProject('current')];
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true });
+    const head = `${NATIVE_LIBRARY_LEGACY_HEADS}/old.json`;
+    fake.texts.set(head, state === 'damaged' ? '{not json' : '{}');
+    if (state === 'vanished') fake.nullReads.add(head);
+    fake.local.push(localProject('later'));
+    fake.revision = '2';
+    const result = await syncNativeLibrary();
+    expect(result).toMatchObject({ mirrored: true, records: 2 });
+    expect(result.warning).toMatch(state === 'damaged' ? /damaged/ : /could not be read/);
+    expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records.map((record: { id: string }) => record.id))
+      .toEqual(['current', 'later']);
+
+    fake.nullReads.delete(head);
+    fake.texts.set(head, JSON.stringify(await createLibraryManifest([localProject('older')], {}, { build: 'old', writer: 'old' })));
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true, records: 3 });
+  });
+
   it('retries a denied single-file backup after publication and caches its successful migration', async () => {
     const path = 'ReelForge/Library/ReelForge-library.rfbackup';
     const index = new TextEncoder().encode(JSON.stringify({
