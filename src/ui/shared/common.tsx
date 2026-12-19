@@ -4,7 +4,7 @@
  * roles and keyboard paths provide the same operations without pointer events.
  */
 import { Check, X } from 'lucide-react';
-import { useId, useRef, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useId, useRef, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Draft } from 'immer';
 import type { Item, Project } from '../../types';
@@ -54,6 +54,10 @@ export const gesture = {
 // ---------------------------------------------------------------------------
 // Sheet
 
+// An owner can cover a sheet without unmounting its portal or dropping its Back entry.
+const SheetUnder = createContext(false);
+export const SheetUnderProvider = SheetUnder.Provider;
+
 interface SheetProps {
   title: ReactNode;
   /** Return (or resolve to) false if the sheet stays open. */
@@ -76,6 +80,7 @@ interface SheetProps {
  */
 export function Sheet({ title, onClose, children, tall, busy, actions, closeIcon = 'check', bodyClassName, initialFocus }: SheetProps) {
   const titleId = useId();
+  const under = useContext(SheetUnder);
   const tryClose = () => {
     if (busy) {
       toast(busy);
@@ -85,7 +90,7 @@ export function Sheet({ title, onClose, children, tall, busy, actions, closeIcon
   };
 
   return (
-    <Modal kind="sheet" titleId={titleId} compact={!tall && !busy} onClose={tryClose} initialFocus={initialFocus}>
+    <Modal kind="sheet" titleId={titleId} compact={!tall} busy={!!busy} under={under} onClose={tryClose} initialFocus={initialFocus}>
       <div className={`sheet${tall ? ' tall' : ''}`}>
         <div className="sheet-head">
           <h2 id={titleId}>{title}</h2>

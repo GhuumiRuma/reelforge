@@ -3,13 +3,21 @@
 .modal-layer {
   position: fixed;
   inset: 0;
-  z-index: 60;
 }
 
+/* Unlike visibility, display switches immediately even with the reduced-motion transition. */
+.modal-layer[data-under][inert] {
+  display: none;
+}
+
+.sheet-blocker,
 .scrim {
   position: fixed;
   inset: 0;
   z-index: 30;
+}
+
+.scrim {
   background: var(--scrim);
   animation: fade-in 200ms ease-out;
 }

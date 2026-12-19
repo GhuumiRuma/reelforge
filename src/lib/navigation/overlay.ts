@@ -12,9 +12,11 @@ export interface Overlay {
 
 interface Entry extends Overlay {
   closing: boolean;
+  order: number;
 }
 
 const stack: Entry[] = [];
+let nextOrder = 0;
 const waitingForClear = new Set<() => void>();
 let markers = 0;
 let rewind: Promise<void> | undefined;
@@ -76,18 +78,30 @@ function release(entry: Entry) {
 }
 
 // Screen effects can register late, and a compact sheet can become busy under a dialog.
-function priority({ kind, modal }: Overlay) {
+export function overlayPriority({ kind, modal }: Pick<Overlay, 'kind' | 'modal'>) {
   if (kind === 'guard') return 0;
   if (kind === 'surface') return 1;
   if (kind === 'sheet') return modal ? 3 : 2;
   return 4;
 }
 
+function sortStack() {
+  stack.sort((a, b) => overlayPriority(a) - overlayPriority(b) || a.order - b.order);
+}
+
+/** A change in blocking state must not consume a Back level or reset a pending close. */
+export function setOverlayModal(element: HTMLElement, modal: boolean) {
+  const entry = stack.find((item) => item.element === element);
+  if (!entry || entry.modal === modal) return false;
+  entry.modal = modal;
+  sortStack();
+  return true;
+}
+
 export function openOverlay(overlay: Overlay) {
-  const entry = { ...overlay, closing: false };
-  const above = stack.findIndex((item) => priority(item) > priority(entry));
-  if (above >= 0) stack.splice(above, 0, entry);
-  else stack.push(entry);
+  const entry = { ...overlay, closing: false, order: nextOrder++ };
+  stack.push(entry);
+  sortStack();
   syncHistory();
   return () => release(entry);
 }

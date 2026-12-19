@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { focusOpener, restoreFocus } from '../../lib/platform/device';
-import { closeTop, openOverlay, top, type CloseHandler } from '../../lib/navigation/overlay';
+import { closeTop, openOverlay, overlayPriority, setOverlayModal, top, type CloseHandler } from '../../lib/navigation/overlay';
 
 interface ModalProps {
   kind: 'sheet' | 'confirm' | 'prompt' | 'menu';
@@ -11,6 +11,8 @@ interface ModalProps {
   onClose: CloseHandler;
   children: ReactNode;
   compact?: boolean;
+  busy?: boolean;
+  under?: boolean;
 }
 
 function tabStops(layer: HTMLElement) {
@@ -22,7 +24,9 @@ function tabStops(layer: HTMLElement) {
 
 function trapTab(event: KeyboardEvent) {
   if (event.key !== 'Tab' || event.defaultPrevented) return;
-  const layer = event.currentTarget as HTMLElement;
+  const overlay = top();
+  if (!overlay?.modal || !overlay.element) return;
+  const layer = overlay.element;
   const stops = tabStops(layer);
   const first = stops[0] ?? layer;
   const last = stops.at(-1) ?? layer;
@@ -40,6 +44,18 @@ function placeFeedback(host = document.getElementById('app-feedback')) {
   if (host && host.parentElement !== parent) parent.append(host);
 }
 
+function activateTop(background?: HTMLElement) {
+  const active = top();
+  if (background && background !== active?.element) background.inert = true;
+  if (active?.element) active.element.inert = false;
+  document.getElementById('root')!.inert = !!active?.modal;
+  // A replaced control can leave focus on body, outside the layer and its feedback portal.
+  if (active?.modal) document.addEventListener('keydown', trapTab);
+  else document.removeEventListener('keydown', trapTab);
+  placeFeedback();
+  return active;
+}
+
 export function FeedbackPortal({ children }: { children: ReactNode }) {
   const [host] = useState(() => document.createElement('div'));
   useLayoutEffect(() => {
@@ -54,45 +70,46 @@ export function FeedbackPortal({ children }: { children: ReactNode }) {
 const openers = new WeakMap<HTMLElement, (HTMLElement | null)[]>();
 
 /** Sibling portals keep a nested confirmation outside the inert sheet beneath it. */
-export function Modal({ kind, titleId, descriptionId, initialFocus, onClose, compact, children }: ModalProps) {
+export function Modal({ kind, titleId, descriptionId, initialFocus, onClose, compact, busy = false, under, children }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  const modal = !compact;
+  const modal = !compact || busy;
+  const latest = useRef({ onClose, initialFocus, modal });
+  latest.current = { onClose, initialFocus, modal };
   useLayoutEffect(() => {
     const layer = ref.current!;
-    const root = document.getElementById('root')!;
     const background = top()?.element;
-    // A busy-state change reuses the same layer, not a new launcher.
-    const path = openers.get(layer) ?? [focusOpener(), ...(background ? openers.get(background) ?? [] : [])];
+    const path = [focusOpener(), ...(background ? openers.get(background) ?? [] : [])];
     openers.set(layer, path);
-    const release = openOverlay({ kind, modal, element: layer, onClose: () => close.current() });
+    const release = openOverlay({ kind, modal: latest.current.modal, element: layer, onClose: () => latest.current.onClose() });
     layer.inert = top()?.element !== layer;
     if (!layer.inert) {
-      if (background) background.inert = true;
-      root.inert = modal;
-      const initial = initialFocus?.current ?? tabStops(layer)[0] ?? layer;
+      activateTop(background);
+      const initial = latest.current.initialFocus?.current ?? tabStops(layer)[0] ?? layer;
       initial.focus({ preventScroll: true });
       if (kind === 'prompt' && initial instanceof HTMLInputElement) initial.select();
-      placeFeedback();
     }
-    // A native listener also receives keys from the separate feedback portal.
-    if (modal) layer.addEventListener('keydown', trapTab);
     return () => {
-      if (modal) layer.removeEventListener('keydown', trapTab);
       release();
       if (layer.inert) return;
-      const previous = top();
-      root.inert = !!previous?.modal;
-      if (previous?.element) previous.element.inert = false;
-      placeFeedback();
-      if (!modal && !layer.contains(focusOpener())) return;
+      const previous = activateTop();
+      if (!latest.current.modal && !layer.contains(focusOpener())) return;
       const opener = path.find((el) => el?.isConnected && el !== document.body &&
         (!previous?.modal || previous.element?.contains(el)));
       if (opener) restoreFocus(opener);
-      else if (previous?.element) restoreFocus(previous.element);
+      else if (previous?.element) restoreFocus(tabStops(previous.element)[0] ?? previous.element);
     };
-  }, [kind, initialFocus, modal]);
+  }, [kind]);
+
+  useLayoutEffect(() => {
+    const layer = ref.current!;
+    const background = top()?.element;
+    if (!setOverlayModal(layer, modal)) return;
+    if (background !== layer && top()?.element !== layer) return;
+    const active = activateTop(background);
+    if (active?.element && (active.modal || active.element !== background) && !active.element.contains(focusOpener())) {
+      restoreFocus(tabStops(active.element)[0] ?? active.element);
+    }
+  }, [modal]);
 
   const centered = kind === 'prompt' || kind === 'confirm';
   const content = (
@@ -103,13 +120,15 @@ export function Modal({ kind, titleId, descriptionId, initialFocus, onClose, com
       aria-labelledby={titleId}
       aria-label={titleId ? undefined : 'Options'}
       aria-describedby={descriptionId}
+      data-under={under || undefined}
+      style={{ zIndex: 60 + overlayPriority({ kind, modal }) }}
       tabIndex={-1}
-      className={centered ? 'modal-layer dialog-wrap' : compact ? 'modal-layer compact' : 'modal-layer'}
+      className={centered ? 'modal-layer dialog-wrap' : modal ? 'modal-layer' : 'modal-layer compact'}
       onClick={centered ? (event) => {
         if (event.target === event.currentTarget) void closeTop();
       } : undefined}
     >
-      {!centered && modal && <div className="scrim" aria-hidden onClick={() => void closeTop()} />}
+      {!centered && modal && <div className={compact ? 'sheet-blocker' : 'scrim'} aria-hidden onClick={() => void closeTop()} />}
       {children}
     </div>
   );

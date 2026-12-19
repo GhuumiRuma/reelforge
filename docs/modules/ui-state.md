@@ -171,12 +171,14 @@ Home mounts and clear it after installation.
    preferences when the export sheet closes, and Save opens the export sheet with
    an auto-started run.
 
-The editor's global keyboard hook ignores text fields and suppresses editor
-commands while `top()?.modal` is true. It maps Space to play/pause, Ctrl/Cmd-Z/Y
-to history, Ctrl/Cmd-D to duplicate, S to split, arrows to frame/second seeking,
-Home/End to duration
-bounds, Delete/Backspace to delete, and Escape to clear selection only when
-`depth()` is zero (native-only guards do not count).
+The editor's global keyboard hook ignores form fields and feedback controls,
+and suppresses editor commands while `top()?.modal` is true. Buttons in an
+idle compact panel keep plain keys such as Space and the arrows, but still
+allow Ctrl/Cmd-Z to undo, Ctrl/Cmd-Shift-Z or Ctrl/Cmd-Y to redo, and Ctrl/Cmd-D
+to duplicate. Elsewhere Space toggles playback, S splits, arrows seek by frame
+or second, Home/End seek to duration bounds, and Delete/Backspace delete.
+Escape clears selection only when `depth()` is zero (native-only guards do not
+count).
 
 ## Selection, sheets, and action flow
 
@@ -279,11 +281,16 @@ performed on unmount.
 ## Sheets and heavy operations
 
 `Sheet` uses the same `Modal` as confirmations, prompts and menus. Each layer
-renders in a portal beside the app. Compact editing panels have no scrim or
-Tab trap, so the preview and transport remain interactive. Tall sheets,
-busy sheets and dialogs make the screen and lower layers inert and wrap Tab
-and Shift+Tab. A stable feedback portal moves into the active modal so live
-announcements, toast dismissal and recording controls stay accessible.
+renders in a portal beside the app. Dialogs paint above sheets even if a sheet
+mounts later. Idle compact panels leave the preview and transport interactive.
+When busy, they block interaction without dimming the preview, so a presenter
+can still see the video while recording a voiceover.
+
+Tall sheets, busy sheets and dialogs make the screen and lower layers inert.
+The top modal wraps Tab and Shift+Tab and recovers focus if the focused control
+disappears. Changing busy state keeps focus on a surviving control. A stable
+feedback portal moves into the active modal so live announcements, toast
+dismissal and recording controls stay accessible.
 
 The first enabled control receives focus unless the sheet specifies
 `initialFocus`, as the text editor does to keep the iOS keyboard open.
@@ -536,10 +543,10 @@ its folder.
 - **Sheets.** The story, scripts, types, review, teleprompter and graphics sheets
   are the app's own `Sheet`, kept as a stack of `Layer`s that `NewsroomScreen`
   draws itself, outside the camera: the camera is a layer of its own, and a sheet
-  inside it would be drawn under it. A sheet can open another (a story sheet its
-  script's), so the last is on top and the one beneath stays mounted but unseen
-  (`data-under`). Over the camera a sheet is `compact`, so a small one like the
-  teleprompter's can stay open under the Done button. The graphics sheet closes
+  inside it would be drawn under it. When a story opens its script, the portal
+  hides the story sheet and its scrim without unmounting the sheet or dropping
+  its Back entry. Over the camera, compact tools like the teleprompter can stay
+  open under the Done button. The graphics sheet closes
   when a take starts, because a take is filed under the graphics it began with.
 - **State.** `useNewsroom` (Zustand) holds the shows, scripts, take details,
   rundown types, prompter and graphics preferences, saved looks and the open show
