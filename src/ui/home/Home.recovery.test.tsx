@@ -2,7 +2,8 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { syncNativeLibrary } from '../../lib/library/libraryMirror';
 import { requestNativeDocumentsPermission } from '../../lib/platform/native';
-import { toast } from '../../state/editor/store';
+import { listProjects } from '../../lib/db';
+import { drainEditorSaveQueue, toast } from '../../state/editor/store';
 import { Home } from './Home';
 
 const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => void)[] }));
@@ -43,7 +44,11 @@ vi.mock('../../lib/backup/backupReminder', () => ({
   reminderForThisLaunch: vi.fn(async () => false),
   subscribeBackupChanges: vi.fn(() => () => {}),
 }));
-vi.mock('../../state/editor/store', async (original) => ({ ...await original<typeof import('../../state/editor/store')>(), toast: vi.fn() }));
+vi.mock('../../state/editor/store', async (original) => ({
+  ...await original<typeof import('../../state/editor/store')>(),
+  drainEditorSaveQueue: vi.fn(async () => {}),
+  toast: vi.fn(),
+}));
 
 interface Props {
   children?: ReactNode;
@@ -70,6 +75,18 @@ beforeEach(() => {
   vi.stubGlobal('window', new EventTarget());
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('waits for queued editor saves before reading the project list', async () => {
+  let finish!: () => void;
+  vi.mocked(drainEditorSaveQueue).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  vi.mocked(syncNativeLibrary).mockResolvedValueOnce({
+    recoveryComplete: true, mirrorPublication: 'unchanged', restored: 0, mirrored: false, records: 0,
+  });
+  render();
+  expect(listProjects).not.toHaveBeenCalled();
+  finish();
+  await vi.waitFor(() => expect(listProjects).toHaveBeenCalledOnce());
+});
 
 it('shows a startup warning and persistent guidance for inaccessible recovery files', async () => {
   vi.mocked(syncNativeLibrary).mockResolvedValueOnce({
