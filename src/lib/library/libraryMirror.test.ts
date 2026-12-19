@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => ({
   permissionDenied: new Set<string>(),
   deniedOnce: new Set<string>(),
   nullReads: new Set<string>(),
+  rangeErrors: new Map<string, Error>(),
   mtimes: new Map<string, number>(),
   nextMtime: 1,
   writes: [] as string[],
@@ -95,6 +96,8 @@ vi.mock('../platform/native', () => ({
     return fake.texts.get(path) ?? null;
   },
   nativeReadRange: async (path: string, offset: number, length: number) => {
+    const error = fake.rangeErrors.get(path);
+    if (error) throw error;
     if (fake.permissionDenied.has(path)) throw new Error(`open failed: EACCES (Permission denied): ${path}`);
     const text = fake.texts.get(path);
     if (text !== undefined) return new TextEncoder().encode(text).slice(offset, offset + length);
@@ -156,7 +159,7 @@ vi.mock('../build', () => ({ BUILD_ID: 'test' }));
 
 import { createLibraryManifest, LIBRARY_CHANGED_EVENT, sha256Hex } from './librarySnapshot';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
-import { NATIVE_LIBRARY_ALIAS_MANIFEST, NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from '../platform/native';
+import { NATIVE_LIBRARY_ALIAS_HEADS, NATIVE_LIBRARY_ALIAS_MANIFEST, NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from '../platform/native';
 
 describe('the chunked native recovery mirror', () => {
   const values = new Map<string, string>();
@@ -175,6 +178,7 @@ describe('the chunked native recovery mirror', () => {
     fake.permissionDenied.clear();
     fake.deniedOnce.clear();
     fake.nullReads.clear();
+    fake.rangeErrors.clear();
     fake.mtimes.clear();
     fake.nextMtime = 1;
     fake.writes.length = 0;
@@ -1578,5 +1582,142 @@ describe('the chunked native recovery mirror', () => {
 
     await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, records: 1 });
     expect(fake.binary.has(repairedChunk)).toBe(true);
+  });
+
+  it('prefers newer settings copies within a writer while preserving writer precedence', async () => {
+    const old = await createLibraryManifest([], { 'rf-theme': 'old', 'rf-look': 'old-look' }, { build: 'old', writer: 'a', createdAt: 1 });
+    const recent = await createLibraryManifest([], { 'rf-theme': 'new' }, { build: 'new', writer: 'a', createdAt: 2 });
+    const other = await createLibraryManifest([], { 'rf-theme': 'other', 'rf-studio': 'other-studio' }, { build: 'new', writer: 'b', createdAt: 3 });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(old));
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/new.json`, JSON.stringify(recent));
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/other.json`, JSON.stringify(other));
+
+    await syncNativeLibrary();
+    expect(Object.fromEntries(fake.settings)).toMatchObject({ 'rf-theme': 'new', 'rf-look': 'old-look', 'rf-studio': 'other-studio' });
+  });
+
+  it('uses the newest timestamp when identical writer snapshots occur on both sides of another copy', async () => {
+    const first = await createLibraryManifest([], { 'rf-theme': 'reverted' }, { build: 'old', writer: 'a', createdAt: 1 });
+    const middle = await createLibraryManifest([], { 'rf-theme': 'middle' }, { build: 'old', writer: 'a', createdAt: 2 });
+    const last = await createLibraryManifest([], { 'rf-theme': 'reverted' }, { build: 'old', writer: 'a', createdAt: 3 });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(first));
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/middle.json`, JSON.stringify(middle));
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/last.json`, JSON.stringify(last));
+    await syncNativeLibrary();
+    expect(fake.settings.get('rf-theme')).toBe('reverted');
+  });
+
+  it.each([NATIVE_LIBRARY_LEGACY_MANIFEST, `${NATIVE_LIBRARY_LEGACY_HEADS}/old.json`])(
+    'retries denied legacy source %s beside a published current snapshot',
+    async (path) => {
+      fake.local = [localProject('current')];
+      fake.texts.set(path, JSON.stringify(await createLibraryManifest([localProject('older')], {}, { build: 'old', writer: 'old' })));
+      fake.permissionDenied.add(path);
+      await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, records: 1 });
+      fake.permissionDenied.delete(path);
+      await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1 });
+      expect(fake.local.map((record) => record.id)).toEqual(expect.arrayContaining(['current', 'older']));
+      expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records.map((record: { id: string }) => record.id))
+        .toEqual(expect.arrayContaining(['current', 'older']));
+    },
+  );
+
+  it('retries a denied single-file backup after publication and caches its successful migration', async () => {
+    const path = 'ReelForge/Library/ReelForge-library.rfbackup';
+    const index = new TextEncoder().encode(JSON.stringify({
+      app: 'Reelly?', projects: [localProject('backup').value], folders: [], media: [], clips: [], settings: {},
+    }));
+    const magic = new TextEncoder().encode('RFBACKUP');
+    const bytes = new Uint8Array(12 + index.length + 12);
+    bytes.set(magic);
+    new DataView(bytes.buffer).setUint32(8, 1, true);
+    bytes.set(index, 12);
+    new DataView(bytes.buffer).setUint32(12 + index.length, index.length, true);
+    bytes.set(magic, 16 + index.length);
+    fake.binary.set(path, bytes);
+    fake.local = [localProject('current')];
+    fake.permissionDenied.add(path);
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, records: 1 });
+    fake.permissionDenied.delete(path);
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true, records: 2 });
+    expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records.map((record: { id: string }) => record.id))
+      .toEqual(expect.arrayContaining(['current', 'backup']));
+    fake.rangeReads = 0;
+    await syncNativeLibrary();
+    expect(fake.rangeReads).toBe(0);
+  });
+
+  it('continues past failed cached and unreadable candidates to restore a later chunk spare', async () => {
+    const bytes = new Uint8Array([51, 52, 53, 54]);
+    const digest = await sha256Hex(bytes);
+    const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    const canonical = `${chunks}/${digest}.bin`;
+    const first = `${chunks}/${digest}-1.bin`;
+    const second = `${chunks}/${digest}-2.bin`;
+    const third = `${chunks}/${digest}-3.bin`;
+    const value = { id: 'cached', name: 'clip.mp4', kind: 'video' as const, mime: 'video/mp4', size: 4, duration: 1, width: 720, height: 1280, hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1 };
+    fake.binary.set(first, bytes);
+    fake.permissionDenied.add(canonical);
+    fake.local = [{ kind: 'media', id: 'cached', deleted: false, version: { clock: 10, actor: 'old' }, value, blob: new Blob([bytes], { type: 'video/mp4' }) }];
+    await syncNativeLibrary();
+    fake.local = [];
+    fake.texts.clear();
+    fake.permissionDenied.delete(canonical);
+    fake.binary.set(canonical, bytes);
+    fake.binary.set(second, bytes);
+    fake.binary.set(third, bytes);
+    fake.rangeErrors.set(canonical, new Error('read failed'));
+    fake.rangeErrors.set(first, new Error('cached read failed'));
+    fake.rangeErrors.set(second, new Error('candidate read failed'));
+    const record = { kind: 'media' as const, id: 'cached', deleted: false as const, version: { clock: 10, actor: 'old' }, value, file: { size: 4, type: 'video/mp4', chunks: [{ path: canonical, size: 4, sha256: digest }] } };
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(await createLibraryManifest([record], {}, { build: 'old', writer: 'old' })));
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1 });
+    expect(fake.merged.some((item) => item.id === 'cached')).toBe(true);
+  });
+
+  it('does not request permission for an incomplete alias when active records exist', async () => {
+    fake.local = [localProject()];
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(await createLibraryManifest([localProject('current-copy')], {}, { build: 'current', writer: fake.actor })));
+    const alias = await createLibraryManifest([localProject('alias')], {}, { build: 'old', writer: 'alias' });
+    const deniedHead = `${NATIVE_LIBRARY_ALIAS_HEADS}/denied.json`;
+    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, JSON.stringify(alias));
+    fake.texts.set(deniedHead, '{}');
+    fake.permissionDenied.add(deniedHead);
+    const result = await syncNativeLibrary();
+    expect(result.mirrored).toBe(false);
+    expect(result.permissionRequired).toBeUndefined();
+    expect(fake.merged.map((record) => record.id)).toContain('alias');
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('cleans unrelated old chunks when a denied chunk is carried forward', async () => {
+    const bytes = new Uint8Array([41, 42, 43, 44]);
+    const digest = await sha256Hex(bytes);
+    const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    const path = `${chunks}/${digest}.bin`;
+    const unused = `${chunks}/unused.bin`;
+    fake.binary.set(path, bytes);
+    fake.binary.set(unused, bytes);
+    fake.permissionDenied.add(path);
+    const record = { kind: 'media' as const, id: 'denied', deleted: false as const, version: { clock: 1, actor: 'old' }, value: { id: 'denied', name: 'clip.mp4', kind: 'video' as const, mime: 'video/mp4', size: 4, duration: 1, width: 720, height: 1280, hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1 }, file: { size: 4, type: 'video/mp4', chunks: [{ path, size: 4, sha256: digest }] } };
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(await createLibraryManifest([record], {}, { build: 'old', writer: 'old' })));
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, skipped: 1 });
+    expect(fake.binary.has(path)).toBe(true);
+    expect(fake.binary.has(unused)).toBe(false);
+  });
+
+  it.each(['', '{"incomplete"'])('ignores an unpromotable writing-only head: %s', async (text) => {
+    fake.local = [localProject()];
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/unfinished.json.writing`, text);
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, records: 1 });
+  });
+
+  it.each(['', '.previous'])('still blocks publication if an enumerated head%s vanishes', async (suffix) => {
+    fake.local = [localProject()];
+    const head = `${NATIVE_LIBRARY_HEADS}/vanished.json`;
+    fake.texts.set(`${head}${suffix}`, '{}');
+    fake.nullReads.add(head);
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: false });
+    expect(fake.writes).toEqual([]);
   });
 });

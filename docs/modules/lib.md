@@ -311,7 +311,9 @@ replacement deletes either fallback. Reads use Capacitor Filesystem's native
 available so a complete multi-gigabyte library is not held in JavaScript at
 once. Chunks are written in place rather than renamed into place: a torn write
 fails its size or hash check and is written again. A stopped manifest rename is
-recovered from `.previous` or a complete initial `.writing` file.
+recovered from `.previous` or a complete initial `.writing` file. An
+unpromotable writing-only head is ignored; a vanished enumerated canonical or
+`.previous` head still makes the read incomplete.
 
 Capacitor starts a media scan after every Documents write and doesn't wait for
 it. On Android 11+, renaming a file while that scan still runs can point
@@ -331,12 +333,16 @@ make a stale path win over a repaired copy.
 
 Denied files, including an older build's shared-location manifest, heads or
 single-file backup, don't stop the mirror, and reads don't wait on them. While
-any recovery file is denied, all unused chunks stay: repairing a content-addressed
+any manifest, head or legacy source is denied, all unused chunks stay: repairing a content-addressed
 chunk in place can update its modification time, so timestamps cannot reliably
 identify chunks that an unreadable file may still reference. Chunks are written
-before any manifest that refers to them. When a legacy source is denied and
-there are no active local records, no empty current snapshot is published: its
-token would hide the legacy source on later reads. If every canonical name is
+before any manifest that refers to them. A denied chunk alone does not prevent
+cleanup of unrelated chunks when its record is carried forward. Legacy
+manifests and heads are retried even when a current snapshot exists. A
+single-file backup is retried until migrated, then its size and modification
+time are cached to avoid repeated migration; clearing the cache retries it.
+When a legacy source is denied and there are no active local records, no empty
+current snapshot is published. If every canonical name is
 denied, the heads alone carry the copy. Home explains denied
 files only while the local library is empty: they then probably hold the only
 copy, typically after a reinstall. A damaged or vanished file still keeps the
@@ -349,6 +355,8 @@ Each project, folder, media record and clip has a logical `(clock, actor)`
 version. Deletions have tombstones, including media collected after project
 deletion. The mirror reads every actor head in its package directory, ignores
 tombstones for restore, and adds only records whose key is absent locally. A
+writer's newest manifest supplies its settings first, while writer order still
+determines precedence across writers. A
 shared recovery file can therefore never update or delete an existing local
 record, even when its hash is recomputed and its logical version is newer.
 Stable and Experimental intentionally

@@ -62,6 +62,7 @@ import {
 
 const MIRRORED_REVISION_KEY = 'rf-library-mirror-revision-v2';
 const IMPORTED_SNAPSHOT_KEY = 'rf-library-imported-snapshot-v2';
+const IMPORTED_LEGACY_FILE_KEY = 'rf-library-imported-legacy-file-v2';
 const LEGACY_INDEX_MAX_BYTES = 64 * 1024 * 1024;
 const LEGACY_HEAD = 12;
 const LEGACY_TAIL = 12;
@@ -103,6 +104,7 @@ let mirrorTimer: ReturnType<typeof setTimeout> | undefined;
 let mirrorSyncing = false;
 let mirrorRequested = false;
 const verifiedChunks = new Map<string, string>();
+let lastImportedLegacyFile: string | null = null;
 
 function stored(key: string): string | null {
   try {
@@ -117,6 +119,15 @@ function remember(key: string, value: string): void {
     localStorage.setItem(key, value);
   } catch {
     // The recovery files still work; this marker only avoids repeating an identical merge.
+  }
+}
+
+function rememberImportedLegacyFile(signature: string): void {
+  try {
+    localStorage.setItem(IMPORTED_LEGACY_FILE_KEY, signature);
+    lastImportedLegacyFile = null;
+  } catch {
+    lastImportedLegacyFile = signature;
   }
 }
 
@@ -161,7 +172,7 @@ function mergeSnapshotRecords(manifests: LibrarySnapshotManifest[]): { records: 
   const records = new Map<string, LibrarySnapshotRecord>();
   const settings: Record<string, string> = {};
   const tokens: string[] = [];
-  for (const manifest of [...manifests].sort((a, b) => a.writer.localeCompare(b.writer))) {
+  for (const manifest of [...manifests].sort((a, b) => a.writer.localeCompare(b.writer) || b.createdAt - a.createdAt)) {
     tokens.push(`${manifest.writer}:${manifest.recordsHash}`);
     for (const [key, value] of Object.entries(manifest.settings)) if (!(key in settings)) settings[key] = value;
     for (const record of manifest.records) {
@@ -206,19 +217,17 @@ async function readManifestGroup(
   options: LibrarySyncOptions,
   tolerateDenied: boolean,
 ): Promise<RecoveryRead | null> {
-  const headNames = new Set(
-    (await nativeDirectory(headsPath))
-      // Include replacement fallbacks: a stopped atomic replacement can leave only these files,
-      // and a fallback head is otherwise invisible because it no longer ends in `.json`.
-      .filter((entry) => entry.type === 'file' && /\.json(?:\.(?:previous|writing))?$/.test(entry.name))
-      .map((entry) => entry.name.replace(/\.(?:previous|writing)$/, '')),
-  );
+  // Include replacement fallbacks, which otherwise do not end in `.json`.
+  const headEntries = (await nativeDirectory(headsPath))
+    .filter((entry) => entry.type === 'file' && /\.json(?:\.(?:previous|writing))?$/.test(entry.name));
+  const headNames = new Set(headEntries.map((entry) => entry.name.replace(/\.(?:previous|writing)$/, '')));
+  const headFiles = new Set(headEntries.map((entry) => entry.name));
   const heads = [...headNames].map((name) => `${headsPath}/${name}`).sort();
   if (heads.length > MAX_HEADS) throw new Error('Too many recovery heads are present for this Reelly? installation.');
   const paths = [...manifestPaths, ...heads];
 
   const manifests: LibrarySnapshotManifest[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   let failure: unknown = null;
   let denied: unknown = null;
   let deniedAt = Number.NEGATIVE_INFINITY;
@@ -234,14 +243,20 @@ async function readManifestGroup(
         (error) => !(tolerateDenied && isDocumentsPermissionError(error)),
       );
       if (text === null) {
-        if (index >= manifestPaths.length) failure ??= new Error(`An enumerated recovery head could not be read: ${path}`);
+        const name = path.slice(headsPath.length + 1);
+        if (index >= manifestPaths.length && (headFiles.has(name) || headFiles.has(`${name}.previous`))) {
+          failure ??= new Error(`An enumerated recovery head could not be read: ${path}`);
+        }
         continue;
       }
       const manifest = await parseLibraryManifest(text);
       const duplicate = `${manifest.writer}:${manifest.recordsHash}`;
-      if (!seen.has(duplicate)) {
-        seen.add(duplicate);
+      const previous = seen.get(duplicate);
+      if (previous === undefined) {
+        seen.set(duplicate, manifests.length);
         manifests.push(manifest);
+      } else if (manifest.createdAt > manifests[previous]!.createdAt) {
+        manifests[previous] = manifest;
       }
     } catch (error) {
       if (isAbortError(error)) throw error;
@@ -273,9 +288,12 @@ function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
     records: sortedRecords([...records.values()]),
     settings: { ...alias.settings, ...primary.settings },
     token: [primary.token, alias.token].filter(Boolean).join('|'),
-    complete: primary.complete,
-    ...(primary.failure ? { failure: primary.failure } : {}),
-    ...(primary.denied ? { denied: primary.denied, deniedAt: primary.deniedAt } : {}),
+    complete: primary.complete && alias.complete,
+    ...((primary.failure ?? alias.failure) ? { failure: primary.failure ?? alias.failure } : {}),
+    ...((primary.denied ?? alias.denied) ? {
+      denied: primary.denied ?? alias.denied,
+      deniedAt: Math.max(primary.deniedAt ?? Number.NEGATIVE_INFINITY, alias.deniedAt ?? Number.NEGATIVE_INFINITY),
+    } : {}),
     ...(primary.deniedPaths?.length || alias.deniedPaths?.length
       ? { deniedPaths: [...new Set([...(primary.deniedPaths ?? []), ...(alias.deniedPaths ?? [])])] }
       : {}),
@@ -296,14 +314,19 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<Recov
     if (isAbortError(error)) throw error;
     aliasWarning = error;
   }
-  if (current && (current.token !== '' || current.records.length > 0)) {
-    if (alias?.complete) return withAlias(current, alias);
-    if (alias?.records.length) return withAlias(current, alias);
-    return aliasWarning ? { ...current, aliasWarning } : current;
-  }
-  if (alias?.complete || alias?.records.length) return current ? withAlias(current, alias) : alias;
   const legacy = await readManifestGroup([NATIVE_LIBRARY_LEGACY_MANIFEST], NATIVE_LIBRARY_LEGACY_HEADS, options, true);
-  if (!current) return legacy ?? (aliasWarning ? { records: [], settings: {}, token: '', complete: false, failure: aliasWarning } : null);
+  if ((current && (current.token !== '' || current.records.length > 0)) || alias?.complete || alias?.records.length) {
+    const primary = current ? (alias ? withAlias(current, alias) : current) : alias!;
+    if (!legacy) return aliasWarning ? { ...primary, aliasWarning } : primary;
+    return {
+      ...withAlias(primary, legacy),
+      complete: primary.complete && legacy.complete,
+      ...(primary.failure || legacy.failure ? { failure: primary.failure ?? legacy.failure } : {}),
+      ...(primary.denied || legacy.denied ? { denied: primary.denied ?? legacy.denied } : {}),
+      ...(aliasWarning ? { aliasWarning } : {}),
+    };
+  }
+  if (!current) return legacy ?? (alias?.failure ? alias : aliasWarning ? { records: [], settings: {}, token: '', complete: false, failure: aliasWarning } : null);
   if (!legacy) return current;
   const failure = current.failure ?? legacy.failure;
   const denied = legacy.denied ?? current.denied;
@@ -345,18 +368,23 @@ async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOption
     for (const chunk of ref.chunks) {
       throwIfAborted(options.signal);
       let bytes: Uint8Array<ArrayBuffer>;
-      try {
-        bytes = await retried(() => nativeReadRange(chunk.path, 0, chunk.size), options.signal);
-        if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
-          throw new Error(`The recovery chunk ${chunk.path} failed its integrity check.`);
-        }
-      } catch (error) {
-        if (isAbortError(error)) throw error;
-        const spare = await findChunk(chunk.sha256, chunk.size);
-        if (!spare || spare === chunk.path) throw error;
-        bytes = await retried(() => nativeReadRange(spare, 0, chunk.size), options.signal);
-        if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
-          throw new Error(`The recovery chunk ${spare} failed its integrity check.`);
+      let path: string | null = chunk.path;
+      const excluded = new Set<string>();
+      let firstError: unknown;
+      for (;;) {
+        try {
+          bytes = await retried(() => nativeReadRange(path!, 0, chunk.size), options.signal);
+          if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
+            throw new Error(`The recovery chunk ${path} failed its integrity check.`);
+          }
+          break;
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          firstError ??= error;
+          verifiedChunks.delete(path!);
+          excluded.add(path!);
+          path = await findChunk(chunk.sha256, chunk.size, excluded);
+          if (!path) throw firstError;
         }
       }
       if (writable) await writable.write(bytes);
@@ -452,11 +480,17 @@ async function verifyExistingChunk(path: string, size: number, expectedHash: str
 }
 
 /** Finds a verified copy of a chunk, under its canonical name or a spare taken because the canonical file is blocked. */
-async function findChunk(sha256: string, size: number): Promise<string | null> {
+async function findChunk(sha256: string, size: number, excludedPaths: ReadonlySet<string> = new Set()): Promise<string | null> {
   for (let spare = 0; spare <= LIBRARY_CHUNK_SPARES; spare++) {
     const path = libraryChunkPath(sha256, spare);
-    const state = await chunkState(path, size, sha256);
-    if (state === 'valid') return path;
+    if (excludedPaths.has(path)) continue;
+    try {
+      const state = await chunkState(path, size, sha256);
+      if (state === 'valid') return path;
+    } catch (error) {
+      verifiedChunks.delete(path);
+      if (isAbortError(error)) throw error;
+    }
   }
   return null;
 }
@@ -755,7 +789,7 @@ async function planLegacyBlob(
   return { size: ref.size, type: ref.type, chunks };
 }
 
-async function migrateLegacyRecovery(options: LibrarySyncOptions, deniedPaths: ReadonlySet<string> = new Set()): Promise<LibrarySnapshotManifest | null> {
+async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<LibrarySnapshotManifest | null> {
   const info = await nativeFileInfo(NATIVE_LIBRARY_LEGACY_FILE);
   if (!info) return null;
   if (info.size < LEGACY_HEAD + LEGACY_TAIL) throw new Error('The previous recovery file is incomplete.');
@@ -774,7 +808,8 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions, deniedPaths: R
   let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(await readRangeText(NATIVE_LIBRARY_LEGACY_FILE, dataEnd, indexLength)) as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    if (isAbortError(error) || isDocumentsPermissionError(error)) throw error;
     throw new Error('The previous recovery index cannot be read.');
   }
   if (!raw || typeof raw.app !== 'string' || !['reelforge', 'reelly', 'reelly?'].includes(raw.app.toLowerCase()) || !Array.isArray(raw.projects) || !Array.isArray(raw.folders)) {
@@ -861,8 +896,6 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions, deniedPaths: R
   sortedRecords(records);
   const actor = currentLibraryActor();
   const manifest = await createLibraryManifest(records, settings, { build: BUILD_ID, writer: actor });
-  const text = JSON.stringify(manifest);
-  await publishCanonical(text, deniedPaths);
   return manifest;
 }
 
@@ -966,15 +999,30 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const incomplete = recoveryRead?.complete === false;
   let denied = recoveryRead?.denied;
   const deniedPaths = new Set(recoveryRead?.deniedPaths ?? []);
-  if (!incomplete && (!recovery || (!recovery.records.length && !recovery.token))) {
+  let importedLegacyFile: string | null = null;
+  if (!incomplete) {
     try {
-      const legacy = await migrateLegacyRecovery(options, deniedPaths);
-      if (legacy) recovery = { ...mergeSnapshotRecords([legacy]), complete: true, ...(denied ? { denied } : {}) };
+      const info = await nativeFileInfo(NATIVE_LIBRARY_LEGACY_FILE);
+      const signature = info ? `${info.size}:${info.mtime}` : null;
+      if (signature && signature !== (stored(IMPORTED_LEGACY_FILE_KEY) ?? lastImportedLegacyFile)) {
+        const legacy = await migrateLegacyRecovery(options);
+        const after = await nativeFileInfo(NATIVE_LIBRARY_LEGACY_FILE);
+        if (legacy && after && `${after.size}:${after.mtime}` === signature) {
+          const legacyRead = { ...mergeSnapshotRecords([legacy]), complete: true };
+          recovery = recovery ? withAlias(recovery, legacyRead) : legacyRead;
+          importedLegacyFile = signature;
+        } else if (legacy) {
+          throw new Error('The previous recovery file changed during migration.');
+        }
+      }
     } catch (error) {
       // An older build's single-file copy that Android denies this app is left where it is, like other denied files.
-      if (isAbortError(error) || !isDocumentsPermissionError(error)) throw error;
-      denied ??= error;
-      deniedPaths.add(NATIVE_LIBRARY_LEGACY_FILE);
+      if (isAbortError(error)) throw error;
+      if (isDocumentsPermissionError(error)) {
+        denied ??= error;
+        deniedPaths.add(NATIVE_LIBRARY_LEGACY_FILE);
+      } else if (!recovery?.token) throw error;
+      else console.warn('Could not migrate the previous recovery file.', error);
     }
   }
 
@@ -1013,7 +1061,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     // the readable subset may be missing records even when one inaccessible file is tolerated.
     const hasActiveRecords = localRecords.some((record) => !record.deleted);
     const refused = hasActiveRecords ? recoveryRead?.failure ?? denied : denied ?? recoveryRead?.failure;
-    if (isDocumentsPermissionError(refused)) {
+    if (!hasActiveRecords && isDocumentsPermissionError(refused)) {
       return {
         restored,
         mirrored: false,
@@ -1052,7 +1100,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     return { restored, mirrored: false, records: records.length, ...aliasWarning, ...skippedResult, ...deniedResult };
   }
   const unchanged =
-    stored(IMPORTED_SNAPSHOT_KEY) === token && stored(MIRRORED_REVISION_KEY) === (revision ?? 'untracked') && token !== '';
+    !importedLegacyFile && stored(IMPORTED_SNAPSHOT_KEY) === token && stored(MIRRORED_REVISION_KEY) === (revision ?? 'untracked') && token !== '';
   if (records.length > 0 && unchanged) {
     return { restored, mirrored: false, records: records.length, ...aliasWarning, ...skippedResult, ...deniedResult };
   }
@@ -1068,12 +1116,13 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     return { restored, mirrored: false, records: records.length, ...(skipped > 0 ? { skipped } : {}), warning: friendlyError(error) };
   }
   remember(MIRRORED_REVISION_KEY, revision ?? 'untracked');
+  if (importedLegacyFile) rememberImportedLegacyFile(importedLegacyFile);
   const latest = await readRecoveryManifests(options);
   if (latest?.complete !== false) {
     remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);
     // A denied recovery file may still refer to chunks written before it, so those stay.
     if (latest) {
-      const keepDeniedChunks = denied || latest.denied;
+      const keepDeniedChunks = deniedPaths.size > 0 || (latest.deniedPaths?.length ?? 0) > 0;
       await cleanupOldChunks(
         latest.records,
         keepDeniedChunks ? Number.POSITIVE_INFINITY : latest.deniedAt,
