@@ -143,7 +143,7 @@ describe('running an automatic backup', () => {
     });
     expect(harness.claim).toHaveBeenCalledWith('automatic');
     expect(onStart).toHaveBeenCalledOnce();
-    expect(harness.flush).toHaveBeenCalledOnce();
+    expect(harness.flush).toHaveBeenCalledTimes(2);
     expect(harness.sync).toHaveBeenCalledWith();
     expect(harness.writeBackup).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ files: true }));
     expect(harness.save).toHaveBeenCalledWith(expect.any(Blob), expect.stringMatching(/^Backups\/ReelForge-automatic-backup-.+\.rfbackup$/), expect.objectContaining({ signal: undefined }));
@@ -212,6 +212,26 @@ describe('running an automatic backup', () => {
     await expect(runAutomaticBackupIfDue({ now: NOW })).rejects.toThrow('Recovery could not be read');
     expect(harness.writeBackup).not.toHaveBeenCalled();
     expect(harness.mark).not.toHaveBeenCalled();
+  });
+
+  it('flushes edits again after the recovery sync before assembling the archive', async () => {
+    let editPending = false;
+    harness.flush.mockImplementation(async () => { editPending = false; });
+    harness.sync.mockImplementation(async () => {
+      editPending = true;
+      return {
+        recoveryComplete: true, mirrorPublication: 'unchanged',
+        restored: 0, mirrored: false, records: 1,
+      };
+    });
+    harness.writeBackup.mockImplementation(async () => {
+      expect(editPending).toBe(false);
+      return summary;
+    });
+
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({ kind: 'saved' });
+    expect(harness.flush).toHaveBeenCalledTimes(2);
+    expect(harness.flush.mock.invocationCallOrder[1]).toBeLessThan(harness.writeBackup.mock.invocationCallOrder[0]);
   });
 
   it('lets cancellation release the backup without cancelling the shared recovery', async () => {
