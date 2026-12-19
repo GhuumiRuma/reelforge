@@ -7,6 +7,7 @@ import {
   nativeLegacyRecoveryPackage,
   nativeLegacyAppAvailable,
   openNativeLegacyApp,
+  nativeDirectory,
   nativeFetch,
   nativeFetchLimited,
   nativeFileInfo,
@@ -16,6 +17,7 @@ import {
   nativeReadRange,
   nativeReadText,
   nativeMove,
+  nativeRemoveFile,
   nativeReplaceText,
   nativeSavedFileExists,
   nativeShare,
@@ -93,6 +95,7 @@ vi.mock('@capacitor/filesystem', () => ({
     deleteFile: async ({ path }: { path: string }) => {
       fake.log.push(`delete ${path}`);
       if (fake.deleteFails) throw new Error('Could not delete');
+      if (!fake.saved.includes(path)) throw new Error('File does not exist');
       fake.saved = fake.saved.filter((item) => item !== path);
       delete fake.contents[path];
     },
@@ -319,6 +322,34 @@ describe('checking for a file already saved on the phone', () => {
     await expect(nativeSavedFileExists('Cloud/clip.mp4')).resolves.toBe(true);
     await expect(nativeSavedFileExists('Cloud/clip (2).mp4')).resolves.toBe(false);
     await expect(nativeSavedFileExists('clip.mp4')).resolves.toBe(false);
+  });
+});
+
+describe('cleaning up known Documents files', () => {
+  beforeEach(() => {
+    fake.log.length = 0;
+    fake.saved = [];
+    fake.contents = {};
+    fake.files = [];
+    fake.listFails = false;
+    fake.deleteFails = false;
+  });
+
+  it('stays inside the requested directory and treats an absent file as already removed', async () => {
+    fake.files = [{ name: 'automatic.rfbackup', type: 'file', mtime: 1 }];
+    await expect(nativeDirectory('ReelForge/Backups')).resolves.toEqual([
+      { name: 'automatic.rfbackup', type: 'file', mtime: 1 },
+    ]);
+    await expect(nativeRemoveFile('ReelForge/Backups/gone.rfbackup')).resolves.toBeUndefined();
+    expect(fake.log).toEqual([
+      'list ReelForge/Backups',
+      'delete ReelForge/Backups/gone.rfbackup',
+    ]);
+  });
+
+  it('reports a real deletion failure instead of disguising it as absence', async () => {
+    fake.deleteFails = true;
+    await expect(nativeRemoveFile('ReelForge/Backups/locked.rfbackup')).rejects.toThrow('Could not delete');
   });
 });
 

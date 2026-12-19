@@ -310,9 +310,11 @@ can advance the queue and resolve its promise. Cancel returns
   prevents a new job during cleanup. A backup upload shows "Reconnecting" while
   a dropped block waits to be retried. Its automatic-backup card persists a
   cadence and a currently available Android/Azure destination; the user is told
-  that due jobs run only while Reelly? is open. A shared activity claim keeps
-  these manual jobs from overlapping automatic writes. Partial restores are
-  retained and Home is refreshed from `finally`.
+  that due jobs run only while Reelly? is open. A shared page/Web Lock claim
+  keeps manual jobs from overlapping automatic writes in this tab or another
+  same-origin tab. Android retains three marked automatic archives; Azure uses
+  three fixed overwrite slots so manual backups are untouched. Partial restores
+  are retained and Home is refreshed from `finally`.
 - **CaptionsSheet** derives source eligibility from audible video/voice/music,
   generates locally with progress/cancel, and atomically adds or replaces
   caption text. Existing placement/style survives regeneration.

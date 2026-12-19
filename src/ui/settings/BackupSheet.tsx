@@ -176,7 +176,8 @@ function AutomaticBackupSettings({ cloudAvailable }: { cloudAvailable: boolean }
         <p className="note">
           Automatic backups include all projects, portable settings, media and library assets. Reelly? checks
           while it is open and keeps the screen awake when a due backup starts. The schedule itself stays on
-          this device and is not transferred by a backup.
+          this device and is not transferred by a backup. Up to three automatic copies are kept; manual
+          backups are never removed by this cleanup.
         </p>
       )}
       {waitingForDestination && (
@@ -361,11 +362,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
    */
   const run = (job: Job, label: string, work: (ctx: JobContext) => Promise<View>) => {
     if (ctl.current) return;
-    const releaseActivity = claimBackupActivity('manual');
-    if (!releaseActivity) {
-      toast('Another backup or restore is already running. Keep Reelly? open until it finishes.', 'info');
-      return;
-    }
+    const activity = claimBackupActivity('manual');
     const ac = new AbortController();
     ctl.current = ac;
     let text = label;
@@ -376,6 +373,15 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
     };
     show(null);
     void (async () => {
+      const releaseActivity = await activity;
+      if (!releaseActivity) {
+        if (ctl.current === ac) ctl.current = null;
+        if (mounted.current) {
+          toast('Another backup or restore is already running. Keep Reelly? open until it finishes.', 'info');
+          setView({ kind: 'home' });
+        }
+        return;
+      }
       const release = holdWakeLock();
       let next: View;
       try {
@@ -386,7 +392,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
       } finally {
         release();
         releaseActivity();
-        ctl.current = null;
+        if (ctl.current === ac) ctl.current = null;
       }
       if (mounted.current) setView(next);
     })();

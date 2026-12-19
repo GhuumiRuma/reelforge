@@ -20,7 +20,7 @@ describes how those contracts cooperate.
 | Subsystem | Files | Primary responsibility |
 | --- | --- | --- |
 | Timeline domain helpers | `editor/defaults.ts`, `editor/layout.ts`, `editor/clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
-| Persistence | `db.ts`, `backup/backup.ts`, `backup/backupStore.ts`, `backup/backupReminder.ts`, `backup/autoBackupSettings.ts`, `backup/backupActivity.ts`, `backup/autoBackup.ts`, `build.ts` | IndexedDB schema, portable backup container and merge restore, live preference adapter, update reminders, and foreground scheduled backups |
+| Persistence | `db.ts`, `backup/backup.ts`, `backup/backupStore.ts`, `backup/backupReminder.ts`, `backup/autoBackupSettings.ts`, `backup/autoBackupRetention.ts`, `backup/backupActivity.ts`, `backup/autoBackup.ts`, `build.ts` | IndexedDB schema, portable backup container and merge restore, live preference adapter, update reminders, and foreground scheduled backups with bounded retention |
 | Cloud storage | `cloud/storage/cloudStorage.ts`, `cloud/transfers/cloudBrowse.ts`, `cloud/transfers/cloudTransfer.ts`, `cloud/authentication/azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
 | Media | `media.ts`, `library/library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `editor/text.ts`, `effects/filters.ts`, `effects/color.ts`, `effects/background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
@@ -131,10 +131,13 @@ describes how those contracts cooperate.
 - **`backup/autoBackup.ts`** — validates a due schedule before building a full
   `BlobSink` backup, first awaiting pending editor and Android recovery-library
   writes, saves to `Documents/ReelForge/Backups` on Android or uploads to direct
-  Azure, records success through `markBackedUp`, and starts one foreground
-  scheduler. Startup, resume, connectivity, cloud-connection and setting
-  changes can trigger a check; hidden pages and unavailable destinations wait,
-  and failures back off without silently retrying in a loop.
+  Azure, records success through the schedule-specific timestamp, and starts
+  one foreground scheduler. Cross-tab Web Locks serialize work, active runs
+  abort when settings or destinations change, and startup/resume/connectivity
+  events respect failure backoff. `autoBackupRetention.ts` keeps three marked
+  Android archives and uses three fixed atomic Azure overwrite slots, without
+  requiring List or Delete permission. Recovery merge completion is checked
+  separately from mirror-publication maintenance.
 - **`build.ts`** — build-time `BUILD_ID`, falling back to `dev` for local and
   unbuilt environments. The Experimental release appends `+` and the first
   seven characters of the private downloaders' commit to the public commit.

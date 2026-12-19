@@ -2,10 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   LAST_BACKUP_KEY,
   LAST_BUILD_KEY,
+  LAST_SCHEDULED_BACKUP_KEY,
   RECENT_BACKUP_MS,
   checkReminder,
   markBackedUp,
+  markScheduledBackedUp,
   readLastBackup,
+  readLastScheduledBackup,
   shouldRemind,
   type ReminderEnv,
   type ReminderInput,
@@ -134,5 +137,48 @@ describe('the last backup', () => {
   it.each(['', '0', '-5', 'yesterday', 'NaN', 'Infinity'])('ignores a stored value of %j', (v) => {
     const { env } = fakeEnv({}, { [LAST_BACKUP_KEY]: v });
     expect(readLastBackup(env)).toBeNull();
+  });
+
+  it('tracks scheduled full backups separately from manual backups', () => {
+    const { env, store } = fakeEnv();
+    markBackedUp(env);
+    expect(readLastBackup(env)).toBe(NOW);
+    expect(readLastScheduledBackup(env)).toBeNull();
+
+    markScheduledBackedUp(env);
+    expect(store[LAST_SCHEDULED_BACKUP_KEY]).toBe(String(NOW));
+    expect(readLastScheduledBackup(env)).toBe(NOW);
+  });
+
+  it('remembers a scheduled success in memory when preference storage is blocked', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('blocked'); },
+      setItem: () => { throw new Error('blocked'); },
+    });
+    try {
+      markScheduledBackedUp();
+      expect(readLastScheduledBackup()).toBe(NOW);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps a blocked-store success from being replaced by an older future timestamp', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === LAST_SCHEDULED_BACKUP_KEY ? String(NOW + 365 * DAY) : null,
+      setItem: () => { throw new Error('quota exceeded'); },
+    });
+    try {
+      markScheduledBackedUp();
+      expect(readLastScheduledBackup()).toBe(NOW);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

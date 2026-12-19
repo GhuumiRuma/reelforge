@@ -131,7 +131,8 @@ function saveNow() {
   saving = write;
   void write.then(
     () => { if (saving === write) saving = null; },
-    () => { if (saving === write) saving = null; },
+    // Retain the current rejection so checked flushes cannot miss a failed latest save.
+    () => {},
   );
 }
 

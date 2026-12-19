@@ -14,6 +14,8 @@ import { isNativeApp } from '../shared/util';
 export const LAST_BUILD_KEY = 'rf-last-build';
 /** Local-storage key containing the timestamp of the last successful backup. */
 export const LAST_BACKUP_KEY = 'rf-last-backup';
+/** Local-storage key containing the last successful automatic full backup. */
+export const LAST_SCHEDULED_BACKUP_KEY = 'rf-last-scheduled-backup';
 /** Same-page event fired after a successful backup updates the shared timestamp. */
 export const BACKUP_CHANGED_EVENT = 'reelforge:backup-changed';
 /** A backup this recent is good enough: no need to ask again after an update. */
@@ -86,6 +88,7 @@ const liveEnv = (): ReminderEnv => ({
 });
 
 let volatileLastBackupAt: number | null = null;
+let volatileLastScheduledBackupAt: number | null = null;
 
 /** When the last backup was made on this phone, or null if there hasn't been one. */
 export function readLastBackup(env?: Pick<ReminderEnv, 'read'>): number | null {
@@ -99,11 +102,39 @@ export function readLastBackup(env?: Pick<ReminderEnv, 'read'>): number | null {
   return stored;
 }
 
+/** When the last scheduled full backup completed, independently of manual backups. */
+export function readLastScheduledBackup(env?: Pick<ReminderEnv, 'read'>): number | null {
+  const n = Number((env ?? liveEnv()).read(LAST_SCHEDULED_BACKUP_KEY));
+  const stored = Number.isFinite(n) && n > 0 ? n : null;
+  if (env === undefined && volatileLastScheduledBackupAt !== null) {
+    if (stored === null || stored > Date.now()) return volatileLastScheduledBackupAt;
+    return Math.max(stored, volatileLastScheduledBackupAt);
+  }
+  return stored;
+}
+
 /** Records the current time as the most recent successful backup, on a best-effort basis. */
 export function markBackedUp(env?: Pick<ReminderEnv, 'write' | 'now'>): void {
   const target = env ?? liveEnv();
   target.write(LAST_BACKUP_KEY, String(target.now));
   if (env === undefined) volatileLastBackupAt = target.now;
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
+  }
+}
+
+/**
+ * Records a completed automatic full backup for both the shared backup reminder and
+ * the schedule-specific cadence.
+ */
+export function markScheduledBackedUp(env?: Pick<ReminderEnv, 'write' | 'now'>): void {
+  const target = env ?? liveEnv();
+  target.write(LAST_BACKUP_KEY, String(target.now));
+  target.write(LAST_SCHEDULED_BACKUP_KEY, String(target.now));
+  if (env === undefined) {
+    volatileLastBackupAt = target.now;
+    volatileLastScheduledBackupAt = target.now;
+  }
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
   }
@@ -125,7 +156,7 @@ export function subscribeBackupChanges(listener: () => void): () => void {
     listener();
   };
   const stored = (event: StorageEvent) => {
-    if (event.key !== LAST_BACKUP_KEY) return;
+    if (event.key !== LAST_BACKUP_KEY && event.key !== LAST_SCHEDULED_BACKUP_KEY) return;
     changed();
   };
   window.addEventListener(BACKUP_CHANGED_EVENT, changed);

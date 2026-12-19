@@ -112,7 +112,9 @@ export function autoBackupDue(
   now: number,
 ): boolean {
   if (!settings.enabled) return false;
-  return lastBackupAt === null || now - lastBackupAt >= settings.intervalDays * AUTO_BACKUP_DAY_MS;
+  return lastBackupAt === null
+    || lastBackupAt > now
+    || now - lastBackupAt >= settings.intervalDays * AUTO_BACKUP_DAY_MS;
 }
 
 /** User-facing cadence text shared by settings summaries and controls. */
