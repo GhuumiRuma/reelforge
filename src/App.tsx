@@ -2,13 +2,14 @@ import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect } from 'react';
 import { experimental } from '@experimental';
 import { androidBack } from './lib/navigation/androidBack';
-import { backDepth } from './lib/navigation/back';
+import { handleEscape } from './lib/navigation/overlay';
 import { useRoute, type Route } from './lib/navigation/route';
 import { useEditor } from './state/editor/store';
 import { Camera } from './ui/camera/Camera';
 import { CloudExplorer } from './ui/cloud/explorer/CloudExplorer';
 import { Progress } from './ui/shared/common';
 import { DialogHost } from './ui/shared/dialog';
+import { FeedbackPortal } from './ui/shared/Modal';
 import { Editor } from './ui/editor/Editor';
 import { Home } from './ui/home/Home';
 import { Studio } from './ui/Studio';
@@ -20,33 +21,26 @@ const { Newsroom } = experimental;
 /**
  * Selects the active top-level screen and mounts feedback UI shared by every route.
  *
- * Routing is hash/history based rather than a client-side router. Escape mirrors
- * the native back action only while a sheet or dialog has registered a back-stack
- * entry, so ordinary key presses never navigate away from the app.
+ * Escape dismisses surfaces but does not invoke the editor's native Back guard.
  */
 export function App() {
   const route = useRoute();
   useEffect(() => {
-    // Escape behaves like the phone's back button: it closes the topmost sheet or dialog.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && backDepth() > 0) {
-        e.preventDefault();
-        history.back();
-      }
-    };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', handleEscape);
     window.addEventListener('reelforgeBack', androidBack);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', handleEscape);
       window.removeEventListener('reelforgeBack', androidBack);
     };
   }, []);
   return (
     <>
       <Screen route={route} />
-      <ScreenRecorder />
-      <TaskPill />
-      <Toasts />
+      <FeedbackPortal>
+        <ScreenRecorder />
+        <TaskPill />
+        <Toasts />
+      </FeedbackPortal>
       <DialogHost />
     </>
   );

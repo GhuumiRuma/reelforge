@@ -516,15 +516,6 @@
   color: var(--dim);
 }
 
-/* A sheet under another stays mounted, with its words and its place, but is neither seen nor reached. */
-.nr-layer {
-  display: contents;
-}
-
-.nr-layer[data-under] {
-  visibility: hidden;
-}
-
 /* ------------------------------------------------------------------ scripts */
 
 .nr-back {

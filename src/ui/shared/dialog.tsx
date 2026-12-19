@@ -1,13 +1,13 @@
 /**
- * Promise-based modal commands. A single Zustand request is rendered by DialogHost,
+ * Promise-based modal commands. DialogHost renders the head of a FIFO queue,
  * allowing any synchronous action handler to await confirm/prompt/menu decisions
  * without creating local React dialog state.
  */
 import { Check } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { useBack } from '../../lib/navigation/back';
 import { primeKeyboard } from '../../lib/platform/device';
+import { Modal } from './Modal';
 
 export interface MenuItem {
   id: string;
@@ -25,24 +25,18 @@ type Req =
   | { kind: 'prompt'; title: string; value: string; placeholder?: string; confirm: string; resolve: (v: string | null) => void }
   | { kind: 'menu'; title?: string; items: MenuItem[]; resolve: (v: string | null) => void };
 
-const useDialog = create<{ req: Req | null; seq: number }>(() => ({ req: null, seq: 0 }));
+const useDialog = create<{ queue: Req[]; seq: number }>(() => ({ queue: [], seq: 0 }));
 
-/** Replaces an open request, resolving the previous promise as cancelled. */
 function show(req: Req) {
-  const prev = useDialog.getState().req;
-  if (prev) cancel(prev);
-  useDialog.setState((s) => ({ req, seq: s.seq + 1 }));
-}
-
-/** Resolves a request with the cancellation value appropriate to its discriminant. */
-function cancel(r: Req) {
-  if (r.kind === 'confirm') r.resolve(false);
-  else r.resolve(null);
+  useDialog.setState(({ queue }) => ({ queue: [...queue, req] }));
 }
 
 /** Clears only the still-current request, then resolves the caller's promise. */
 function finish(r: Req, fn: () => void) {
-  if (useDialog.getState().req === r) useDialog.setState({ req: null });
+  const { queue, seq } = useDialog.getState();
+  if (queue[0] !== r) return;
+  if (queue[1]?.kind === 'prompt') primeKeyboard();
+  useDialog.setState({ queue: queue.slice(1), seq: seq + 1 });
   fn();
 }
 
@@ -53,7 +47,7 @@ export function confirmDialog(o: { title: string; message?: string; confirm?: st
 
 /** Call synchronously from a tap so the iOS keyboard can open. */
 export function promptDialog(o: { title: string; value?: string; placeholder?: string; confirm?: string }): Promise<string | null> {
-  primeKeyboard();
+  if (!useDialog.getState().queue.length) primeKeyboard();
   return new Promise((resolve) => show({ kind: 'prompt', value: '', confirm: 'Save', ...o, resolve }));
 }
 
@@ -64,7 +58,7 @@ export function menuDialog(o: { title?: string; items: MenuItem[] }): Promise<st
 
 /** Mounts the current promise request, remounting each view by request sequence. */
 export function DialogHost() {
-  const { req, seq } = useDialog();
+  const { queue: [req], seq } = useDialog();
   if (!req) return null;
   if (req.kind === 'confirm') return <ConfirmView key={seq} r={req} />;
   if (req.kind === 'prompt') return <PromptView key={seq} r={req} />;
@@ -74,18 +68,15 @@ export function DialogHost() {
 /** Focuses Cancel initially and routes back, scrim, and button dismissal safely. */
 function ConfirmView({ r }: { r: Extract<Req, { kind: 'confirm' }> }) {
   const id = useId();
-  const cancelRef = useRef<HTMLButtonElement>(null);
   /** Finishes this exact request with the chosen confirmation value. */
   const close = (v: boolean) => finish(r, () => r.resolve(v));
-  useBack(true, () => close(false));
-  useEffect(() => cancelRef.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="dialog-wrap" onClick={(e) => e.target === e.currentTarget && close(false)}>
-      <div className="dialog" role="alertdialog" aria-modal aria-labelledby={`${id}-t`} aria-describedby={r.message ? `${id}-m` : undefined}>
+    <Modal kind="confirm" titleId={`${id}-t`} descriptionId={r.message ? `${id}-m` : undefined} onClose={() => close(false)}>
+      <div className="dialog">
         <h2 id={`${id}-t`}>{r.title}</h2>
         {r.message && <p id={`${id}-m`}>{r.message}</p>}
         <div className="actions">
-          <button ref={cancelRef} className="text-btn" onClick={() => close(false)}>
+          <button className="text-btn" onClick={() => close(false)}>
             Cancel
           </button>
           <button className={`text-btn${r.danger ? ' danger' : ''}`} onClick={() => close(true)}>
@@ -93,7 +84,7 @@ function ConfirmView({ r }: { r: Extract<Req, { kind: 'confirm' }> }) {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -101,24 +92,13 @@ function ConfirmView({ r }: { r: Extract<Req, { kind: 'confirm' }> }) {
 function PromptView({ r }: { r: Extract<Req, { kind: 'prompt' }> }) {
   const id = useId();
   const [v, setV] = useState(r.value);
-  const input = useRef<HTMLInputElement>(null);
   /** Resolves trimmed submission or cancellation while preserving request identity. */
   const close = (val: string | null) => finish(r, () => r.resolve(val));
-  useBack(true, () => close(null));
-  useEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    el.select();
-  }, []);
   const ok = v.trim().length > 0;
   return (
-    <div className="dialog-wrap" onClick={(e) => e.target === e.currentTarget && close(null)}>
+    <Modal kind="prompt" titleId={`${id}-t`} onClose={() => close(null)}>
       <form
         className="dialog"
-        role="dialog"
-        aria-modal
-        aria-labelledby={`${id}-t`}
         onSubmit={(e) => {
           e.preventDefault();
           if (ok) close(v.trim());
@@ -126,7 +106,6 @@ function PromptView({ r }: { r: Extract<Req, { kind: 'prompt' }> }) {
       >
         <h2 id={`${id}-t`}>{r.title}</h2>
         <input
-          ref={input}
           className="input"
           value={v}
           placeholder={r.placeholder}
@@ -145,7 +124,7 @@ function PromptView({ r }: { r: Extract<Req, { kind: 'prompt' }> }) {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 
@@ -154,11 +133,9 @@ function MenuView({ r }: { r: Extract<Req, { kind: 'menu' }> }) {
   const id = useId();
   /** Resolves an item ID (or cancellation) and removes this menu from the host. */
   const close = (val: string | null) => finish(r, () => r.resolve(val));
-  useBack(true, () => close(null));
   return (
-    <>
-      <div className="scrim menu-scrim" aria-hidden onClick={() => close(null)} />
-      <div className="sheet menu-sheet" role="dialog" aria-modal aria-labelledby={r.title ? `${id}-t` : undefined} aria-label={r.title ? undefined : 'Options'}>
+    <Modal kind="menu" titleId={r.title ? `${id}-t` : undefined} onClose={() => close(null)}>
+      <div className="sheet menu-sheet">
         {r.title && (
           <div className="sheet-head">
             <h2 id={`${id}-t`}>{r.title}</h2>
@@ -185,6 +162,6 @@ function MenuView({ r }: { r: Extract<Req, { kind: 'menu' }> }) {
           </button>
         </div>
       </div>
-    </>
+    </Modal>
   );
 }

@@ -15,7 +15,7 @@ App
 ├─ ScreenRecorder           (capture and pending recording across routes)
 ├─ TaskPill                 (useEditor.task)
 ├─ Toasts                   (useEditor.toasts)
-└─ DialogHost               (promise-based global dialogs)
+└─ DialogHost               (queued confirmations, prompts and menus)
 
 Home
 ├─ header: ExperimentalButton? + SettingsButton
@@ -72,11 +72,12 @@ Hash routes are parsed as Home, `#/studio`, `#/camera`, `#/cloud`, `#/newsroom`,
 or `#/p/<id>`. `#/newsroom` mounts the Newsroom only where the `Newsroom` slot is
 set (see "Experimental gating"); everywhere else it shows Home.
 `openProject` and `openStudio` push a Home entry so `goHome` can use browser
-history. `openCamera`, `openCloud` and `openNewsroom` do the same. Sheets and
-dialogs register history entries independently through `useBack`: a platform Back
-or Escape closes the top surface rather than leaving the route. When a sheet is
-busy, its close handler returns `false`; `useBack` re-arms the history entry so a
-long operation cannot be abandoned accidentally.
+history. `openCamera`, `openCloud` and `openNewsroom` do the same. Sheets, dialogs
+and screen handlers (`useBack`) share the stack in `lib/navigation/overlay.ts`.
+Platform Back and Escape dismiss the top surface before anything underneath.
+An asynchronous close can open a confirmation without losing its place.
+Returning `false` keeps the surface open and restores its history level if
+Back consumed it.
 
 The camera and the cloud explorer exist to make a project, so they start one with
 `openProject(id, { replace: true })`: the editor takes over their history entry,
@@ -161,18 +162,23 @@ Home mounts and clear it after installation.
    consumes the entry exactly once and passes the speeds to `importAndInsert`. The
    first import's undo snapshots are pruned so a brand-new project cannot be
    undone to an unusable empty state.
-4. Leaving closes the sheet and waits for its back-stack rewind to settle, flushes
-   pending persistence, and routes Home. Editor effect cleanup also closes the
-   store so no late load can publish into a later project.
+4. Once overlays have closed, Android Back cancels pointer handlers, commits
+   any active gesture and leaves without undoing edits. Escape never invokes
+   this native-only guard. Leaving waits for history cleanup, flushes pending
+   saves and routes Home. Editor effect cleanup also closes the store so no
+   late load can publish into a later project.
 5. Top-bar rename is a normal project edit. The resolution chip re-loads export
    preferences when the export sheet closes, and Save opens the export sheet with
    an auto-started run.
 
-The editor's global keyboard hook ignores text fields, dialogs, and sheet controls
-where appropriate. It maps Space to play/pause, Ctrl/Cmd-Z/Y to history, Ctrl/Cmd-D
-to duplicate, S to split, frame/second seeking to arrows, Home/End to duration
-bounds, Delete/Backspace to delete, and Escape to clear selection only when no
-modal back entry is active.
+The editor's global keyboard hook ignores form fields and feedback controls,
+and suppresses editor commands while `top()?.modal` is true. Buttons in an
+idle compact panel keep plain keys such as Space and the arrows, but still
+allow Ctrl/Cmd-Z to undo, Ctrl/Cmd-Shift-Z or Ctrl/Cmd-Y to redo, and Ctrl/Cmd-D
+to duplicate. Elsewhere Space toggles playback, S splits, arrows seek by frame
+or second, Home/End seek to duration bounds, and Delete/Backspace delete.
+Escape clears selection only when `depth()` is zero (native-only guards do not
+count).
 
 ## Selection, sheets, and action flow
 
@@ -274,9 +280,29 @@ performed on unmount.
 
 ## Sheets and heavy operations
 
-`Sheet` centralizes dialog focus, title IDs, scrim behavior, close controls, and
-browser-back registration. It focuses its root if focus is still outside, marks
-tall sheets as modal, and turns busy close attempts into explanatory toasts.
+`Sheet` uses the same `Modal` as confirmations, prompts and menus. Each layer
+renders in a portal beside the app. Dialogs paint above sheets even if a sheet
+mounts later. Idle compact panels leave the preview and transport interactive.
+When busy, they block interaction without dimming the preview, so a presenter
+can still see the video while recording a voiceover.
+
+Tall sheets, busy sheets and dialogs make the screen and lower layers inert.
+The top modal wraps Tab and Shift+Tab and recovers focus if the focused control
+disappears. Changing busy state keeps focus on a surviving control. A stable
+feedback portal moves into the active modal so live announcements, toast
+dismissal and recording controls stay accessible.
+
+The first enabled control receives focus unless the sheet specifies
+`initialFocus`, as the text editor does to keep the iOS keyboard open.
+Closing restores focus to the nearest surviving opener unless focus has
+already moved outside a compact panel. The header, scrim, Escape and Back
+all honor the same busy message or close veto.
+
+`DialogHost` renders only the first request in a FIFO queue. Opening a second
+dialog does not cancel the first, reset its input or take focus. A prompt
+primes the keyboard only when it reaches the front. Only the active request
+can advance the queue and resolve its promise. Cancel returns
+`false` for `confirmDialog` and `null` for `promptDialog` and `menuDialog`.
 
 - **BackupSheet** is a discriminated state machine for estimate, save, check,
   preview, restore, share, saved, restored, and error. One AbortController at a
@@ -517,10 +543,10 @@ its folder.
 - **Sheets.** The story, scripts, types, review, teleprompter and graphics sheets
   are the app's own `Sheet`, kept as a stack of `Layer`s that `NewsroomScreen`
   draws itself, outside the camera: the camera is a layer of its own, and a sheet
-  inside it would be drawn under it. A sheet can open another (a story sheet its
-  script's), so the last is on top and the one beneath stays mounted but unseen
-  (`data-under`). Over the camera a sheet is `compact`, so a small one like the
-  teleprompter's can stay open under the Done button. The graphics sheet closes
+  inside it would be drawn under it. When a story opens its script, the portal
+  hides the story sheet and its scrim without unmounting the sheet or dropping
+  its Back entry. Over the camera, compact tools like the teleprompter can stay
+  open under the Done button. The graphics sheet closes
   when a take starts, because a take is filed under the graphics it began with.
 - **State.** `useNewsroom` (Zustand) holds the shows, scripts, take details,
   rundown types, prompter and graphics preferences, saved looks and the open show
@@ -676,6 +702,7 @@ its folder.
 | `ui/settings/AppearanceSheet.tsx` | `AppearanceSheet`, style/accent/corner previews and controls |
 | `ui/shared/BackgroundRemovalControls.tsx` | controlled color/subject cutout settings and model progress |
 | `ui/settings/SettingsButton.tsx` | header settings entry point, storage status, body-portal settings flows, and the hand-off to Cloud files |
+| `ui/shared/Modal.tsx` | Shared portal, focus handling, background isolation, scrim and overlay registration |
 | `ui/shared/common.tsx` | `useSelected`, `updateItem`, `Sheet`, `Slider`, segmented/swatch/toggle/progress controls, preference persistence |
 | `ui/shared/dialog.tsx` | `confirmDialog`, `promptDialog`, `menuDialog`, `DialogHost` |
 | `ui/editor/timeline/timelineTheme.ts` | canvas palette and contrast/corner derivation |

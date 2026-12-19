@@ -4,7 +4,7 @@ import { initialLiveState, pictureOf, type LivePicture } from '../../engine/came
 import { goHome } from '../../lib/navigation/route';
 import { Camera } from '../../ui/camera/Camera';
 import type { CameraKit, CameraKitLook } from '../../ui/camera/kit';
-import { Progress } from '../../ui/shared/common';
+import { Progress, SheetUnderProvider } from '../../ui/shared/common';
 import { NewsroomProvider, type NewsroomActions } from './context';
 import { Desk } from './Desk';
 import { GraphicsSheet } from './graphics/GraphicsSheet';
@@ -39,14 +39,14 @@ function LayerSheet({ layer, under, compact, close }: LayerSheetProps) {
   const onClose = useCallback(() => close(key), [close, key]);
   return (
     // a sheet under another stays mounted, with its words and its place in the back stack, but is neither seen nor reached
-    <div className="nr-layer" data-under={under || undefined}>
+    <SheetUnderProvider value={under}>
       {kind === 'story' && id && <StorySheet storyId={id} compact={compact} onClose={onClose} />}
       {kind === 'review' && id && <ReviewSheet storyId={id} compact={compact} onClose={onClose} />}
       {kind === 'scripts' && <ScriptsSheet scriptId={id} onClose={onClose} />}
       {kind === 'types' && <TypesSheet onClose={onClose} />}
       {kind === 'prompter' && <PrompterSheet onClose={onClose} />}
       {kind === 'graphics' && <GraphicsSheet live={compact} onClose={onClose} />}
-    </div>
+    </SheetUnderProvider>
   );
 }
 

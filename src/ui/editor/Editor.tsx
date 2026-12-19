@@ -6,12 +6,13 @@
 import { ChevronDown, ChevronLeft, Download, LoaderCircle, Maximize2, Minimize2, Pause, Play, Redo2, Undo2 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { useEffect, useMemo, useState } from 'react';
-import { backDepth, settled, useBack } from '../../lib/navigation/back';
+import { afterClosing, useBack } from '../../lib/navigation/back';
 import { getProject, projectMediaIds } from '../../lib/db';
 import { projectDuration } from '../../lib/editor/layout';
 import { ensurePeaks, ensureThumbs, loadAssets } from '../../lib/media';
+import { depth, top } from '../../lib/navigation/overlay';
 import { goHome } from '../../lib/navigation/route';
-import { formatTime, nextFrame } from '../../lib/shared/util';
+import { formatTime } from '../../lib/shared/util';
 import { duration, now, pause, seek, togglePlay } from '../../state/editor/runtime';
 import { flushSave, useEditor, useTime } from '../../state/editor/store';
 import { deleteSelected, duplicateSelected, importAndInsert, splitAtPlayhead, takePendingImport } from './actions';
@@ -132,9 +133,7 @@ export function Editor({ id }: { id: string }) {
 async function leave() {
   pause();
   useEditor.getState().closeSheet();
-  await nextFrame();
-  await nextFrame();
-  await settled();
+  await afterClosing();
   flushSave();
   goHome();
 }
@@ -244,17 +243,16 @@ function useShortcuts(active: boolean) {
     if (!active) return;
     /** Translates one unconsumed keyboard event into playback, history, or edit actions. */
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
+      const overlay = top();
+      if (e.defaultPrevented || e.isComposing || overlay?.modal) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (document.querySelector('.dialog-wrap, .menu-sheet')) return;
-      const inSheet = !!target?.closest('.sheet');
-      const s = useEditor.getState();
+      if (target?.closest('input, textarea, select, [contenteditable="true"], #app-feedback')) return;
       const mod = e.ctrlKey || e.metaKey;
+      if (!mod && overlay?.element?.contains(target)) return;
+      const s = useEditor.getState();
       const key = e.key;
 
       if (key === ' ' && !mod) {
-        if (inSheet) return;
         e.preventDefault();
         // Keep Space from also clicking the focused button on key-up.
         if (target instanceof HTMLElement && target.tagName === 'BUTTON') target.blur();
@@ -292,7 +290,6 @@ function useShortcuts(active: boolean) {
           return;
         case 'ArrowLeft':
         case 'ArrowRight': {
-          if (inSheet) return;
           e.preventDefault();
           pause();
           const fps = s.project?.fps ?? 30;
@@ -301,19 +298,17 @@ function useShortcuts(active: boolean) {
           return;
         }
         case 'Home':
-          if (inSheet) return;
           e.preventDefault();
           pause();
           seek(0);
           return;
         case 'End':
-          if (inSheet) return;
           e.preventDefault();
           pause();
           seek(duration());
           return;
         case 'Escape':
-          if (backDepth() === 0 && s.selectedId) {
+          if (depth() === 0 && s.selectedId) {
             e.preventDefault();
             s.select(null);
           }

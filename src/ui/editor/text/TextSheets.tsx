@@ -153,11 +153,9 @@ export function TextEditSheet({ item, onClose }: { item: TextItem | null; onClos
     }
   }, [id, live]);
 
-  // Focus before the sheet's own focus handling runs, keeping the iOS keyboard (primed by the tap) open.
   useLayoutEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
-    ta.focus({ preventScroll: true });
     const n = ta.value.length;
     ta.setSelectionRange(n, n);
   }, []);
@@ -245,6 +243,7 @@ export function TextEditSheet({ item, onClose }: { item: TextItem | null; onClos
     <Sheet
       title={!item ? 'Add text' : caption ? 'Edit caption' : 'Edit text'}
       onClose={onClose}
+      initialFocus={taRef}
       actions={
         <button className="icon-btn" aria-label="Style" disabled={!id || !text.trim()} onClick={openStyle}>
           <Palette size={22} />
