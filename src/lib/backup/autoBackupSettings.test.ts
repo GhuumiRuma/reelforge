@@ -59,6 +59,11 @@ describe('automatic backup scheduling', () => {
     expect(autoBackupDue(settings, now - 7 * AUTO_BACKUP_DAY_MS + 1, now)).toBe(false);
   });
 
+  it('runs immediately when a saved timestamp is in the future', () => {
+    const now = Date.parse('2026-12-18T23:00:00Z');
+    expect(autoBackupDue(settings, now + AUTO_BACKUP_DAY_MS, now)).toBe(true);
+  });
+
   it('stays off and labels each cadence clearly', () => {
     expect(autoBackupDue({ ...settings, enabled: false }, null, Date.now())).toBe(false);
     expect(autoBackupIntervalLabel(1)).toBe('Every day');

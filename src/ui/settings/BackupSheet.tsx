@@ -26,7 +26,7 @@ import {
 import { isAbortError } from '../../lib/shared/abort';
 import { backupChangeRevision, markBackedUp, readLastBackup, subscribeBackupChanges } from '../../lib/backup/backupReminder';
 import { appStore } from '../../lib/backup/backupStore';
-import { claimBackupActivity } from '../../lib/backup/backupActivity';
+import { claimBackupActivityCoordinated } from '../../lib/backup/backupActivity';
 import {
   AUTO_BACKUP_INTERVALS,
   autoBackupIntervalLabel,
@@ -361,11 +361,6 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
    */
   const run = (job: Job, label: string, work: (ctx: JobContext) => Promise<View>) => {
     if (ctl.current) return;
-    const releaseActivity = claimBackupActivity('manual');
-    if (!releaseActivity) {
-      toast('Another backup or restore is already running. Keep Reelly? open until it finishes.', 'info');
-      return;
-    }
     const ac = new AbortController();
     ctl.current = ac;
     let text = label;
@@ -374,21 +369,36 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
       if (next) text = next;
       if (mounted.current) setView({ kind: 'running', job, label: text, progress, stopping: ac.signal.aborted });
     };
-    show(null);
     void (async () => {
-      const release = holdWakeLock();
-      let next: View;
+      let releaseActivity: (() => void) | null = null;
+      let releaseWakeLock = () => {};
       try {
-        next = await work({ signal: ac.signal, show });
+        releaseActivity = await claimBackupActivityCoordinated('manual');
+        if (ac.signal.aborted || !mounted.current) return;
+        if (!releaseActivity) {
+          toast('Another backup or restore is already running. Keep Reelly? open until it finishes.', 'info');
+          return;
+        }
+        show(null);
+        releaseWakeLock = holdWakeLock();
+        let next: View;
+        try {
+          next = await work({ signal: ac.signal, show });
+        } catch (e) {
+          console.error(e);
+          next = { kind: 'error', title: 'Something went wrong', message: describe(e), retry: null, shareInstead: null };
+        }
+        if (mounted.current) setView(next);
       } catch (e) {
         console.error(e);
-        next = { kind: 'error', title: 'Something went wrong', message: describe(e), retry: null, shareInstead: null };
+        if (mounted.current) {
+          setView({ kind: 'error', title: 'Could not start backup', message: describe(e), retry: null, shareInstead: null });
+        }
       } finally {
-        release();
-        releaseActivity();
+        releaseWakeLock();
+        releaseActivity?.();
         ctl.current = null;
       }
-      if (mounted.current) setView(next);
     })();
   };
 

@@ -117,21 +117,22 @@ describes how those contracts cooperate.
   `BackupSummary`, `BackupEstimate`, `estimateBackup`, `writeBackup`,
   `OpenedBackup`, `openBackup`, `RestoreOptions`/`RestoreSummary`,
   `restoreBackup`.
-- **`backup/backupReminder.ts`** — `LAST_BUILD_KEY`, `LAST_BACKUP_KEY`,
+- **`backup/backupReminder.ts`** — `LAST_BUILD_KEY`, `LAST_BACKUP_KEY`, `LAST_AUTO_BACKUP_KEY`,
   `RECENT_BACKUP_MS`, `ReminderInput`/`ReminderEnv`, `shouldRemind`,
-  `readLastBackup`, `markBackedUp`, backup-change subscriptions,
+  `readLastBackup`, `markBackedUp`, `readLastAutoBackup`, `markAutoBackedUp`, backup-change subscriptions,
   `checkReminder`, `reminderForThisLaunch`, `answerReminder`.
 - **`backup/autoBackupSettings.ts`** — the versioned device-local automatic
   schedule, supported cadence and destination types, validation, storage/events,
   and the shared due-date calculation. The preference is deliberately absent
   from portable backup `SETTING_KEYS`, so restoring an archive cannot enable an
   automatic external upload on a different device.
-- **`backup/backupActivity.ts`** — a single manual/automatic owner for backup,
-  restore and share jobs, preventing overlapping archive reads or restores.
+- **`backup/backupActivity.ts`** — a manual/automatic owner for backup,
+  restore and share jobs, coordinated across tabs where Web Locks are available
+  and page-local otherwise.
 - **`backup/autoBackup.ts`** — validates a due schedule before building a full
   `BlobSink` backup, first awaiting pending editor and Android recovery-library
   writes, saves to `Documents/ReelForge/Backups` on Android or uploads to direct
-  Azure, records success through `markBackedUp`, and starts one foreground
+  Azure, records scheduled success independently of manual backups, and starts one foreground
   scheduler. Startup, resume, connectivity, cloud-connection and setting
   changes can trigger a check; hidden pages and unavailable destinations wait,
   and failures back off without silently retrying in a loop.
@@ -351,6 +352,21 @@ interrupted `.writing` chunks are removed before each sync. A project is restore
 even if one of its source media files is absent, and later records continue.
 Android 7–10 defers its storage permission prompt until the user chooses the
 Home recovery action, while Android 11+ does not need that permission.
+
+`syncNativeLibrary` reports recovery and mirror publication separately:
+`recoveryComplete` is false when access is required, a selected manifest/head
+(including the historical package alias) is unreadable, or a record could not
+be restored; `mirrorPublication` is
+`not-attempted`, `not-needed`, `unchanged`, `published`, or `failed`. A
+publication failure can therefore coexist with `recoveryComplete: true`.
+`mirrored` remains true only when this call wrote a new snapshot; it is not a
+recovery-completeness signal. To preserve the established rejection behavior,
+a publication failure with no restored records rejects as
+`LibraryMirrorPublicationError` (also carrying the recovery and publication
+outcomes); when records were restored, the sync resolves with
+the same separated status and warning. Since concurrent callers share the
+same in-flight promise, this typed error is consistent for callers joining
+either a recovery- or scheduler-started sync.
 
 ## Backup container and restore semantics
 

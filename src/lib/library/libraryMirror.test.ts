@@ -140,7 +140,13 @@ vi.mock('../backup/backupStore', () => ({
 vi.mock('../build', () => ({ BUILD_ID: 'test' }));
 
 import { createLibraryManifest, LIBRARY_CHANGED_EVENT, sha256Hex } from './librarySnapshot';
-import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
+import {
+  LIBRARY_SYNC_ERROR_EVENT,
+  LIBRARY_SYNC_PROGRESS_EVENT,
+  LibraryMirrorPublicationError,
+  startNativeLibraryMirror,
+  syncNativeLibrary,
+} from './libraryMirror';
 import { NATIVE_LIBRARY_ALIAS_MANIFEST, NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from '../platform/native';
 
 describe('the chunked native recovery mirror', () => {
@@ -176,6 +182,17 @@ describe('the chunked native recovery mirror', () => {
     vi.stubGlobal('navigator', { storage: {} });
   });
 
+  it('marks an empty recovery pass complete when there is no mirror to publish', async () => {
+    await expect(syncNativeLibrary()).resolves.toEqual({
+      recoveryComplete: true,
+      mirrorPublication: 'not-needed',
+      restored: 0,
+      mirrored: false,
+      records: 0,
+    });
+    expect(fake.writes).toEqual([]);
+  });
+
   it('publishes a per-install head and an atomic canonical manifest once', async () => {
     fake.local = [
       {
@@ -200,12 +217,24 @@ describe('the chunked native recovery mirror', () => {
       },
     ];
 
-    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
+    await expect(syncNativeLibrary()).resolves.toEqual({
+      recoveryComplete: true,
+      mirrorPublication: 'published',
+      restored: 0,
+      mirrored: true,
+      records: 1,
+    });
     expect(fake.writes).toContain('ReelForge/Library/io.github.monicariverawork.reelforge/heads/stable-install.json');
     expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST);
 
     fake.writes.length = 0;
-    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: false, records: 1 });
+    await expect(syncNativeLibrary()).resolves.toEqual({
+      recoveryComplete: true,
+      mirrorPublication: 'unchanged',
+      restored: 0,
+      mirrored: false,
+      records: 1,
+    });
     expect(fake.writes).toEqual([]);
   });
 
@@ -270,6 +299,8 @@ describe('the chunked native recovery mirror', () => {
     ];
 
     await expect(syncNativeLibrary()).resolves.toEqual({
+      recoveryComplete: false,
+      mirrorPublication: 'not-attempted',
       restored: 0,
       mirrored: false,
       records: 0,
@@ -557,7 +588,13 @@ describe('the chunked native recovery mirror', () => {
     values.set('rf-library-imported-snapshot-v2', `${manifest.writer}:${manifest.recordsHash}`);
     values.set('rf-library-mirror-revision-v2', fake.revision);
 
-    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 0 });
+    await expect(syncNativeLibrary()).resolves.toEqual({
+      recoveryComplete: true,
+      mirrorPublication: 'published',
+      restored: 0,
+      mirrored: true,
+      records: 0,
+    });
     expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST);
   });
 
@@ -609,6 +646,64 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.texts.get(NATIVE_LIBRARY_ALIAS_MANIFEST)).toBe(JSON.stringify(alias));
   });
 
+  it('marks recovery incomplete when a partial historical alias has unreadable heads without blocking publication', async () => {
+    const project: Project = {
+      id: 'legacy-alias', name: 'Legacy', createdAt: 1, updatedAt: 1, version: 1, aspect: '9:16', fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [],
+    };
+    const current = await createLibraryManifest([], {}, { build: 'current', writer: 'current' });
+    const alias = await createLibraryManifest(
+      [{ kind: 'project', id: project.id, deleted: false, version: { clock: 1, actor: 'alias' }, value: project }],
+      {},
+      { build: 'alias', writer: 'alias' },
+    );
+    const brokenHead = 'ReelForge/Library/io.github.ghuumiruma.reelforge/heads/broken.json';
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(current));
+    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, JSON.stringify(alias));
+    fake.texts.set(brokenHead, '{broken');
+    fake.unreadable.add(brokenHead);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: false,
+      mirrorPublication: 'published',
+      restored: 1,
+      mirrored: true,
+      warning: expect.stringContaining('Could not read'),
+    });
+    expect(fake.merged.map((record) => record.id)).toEqual(['legacy-alias']);
+    expect(fake.texts.has(NATIVE_LIBRARY_MANIFEST)).toBe(true);
+  });
+
+  it('reports an unreadable empty historical alias without blocking current publication', async () => {
+    const current = await createLibraryManifest([], {}, { build: 'current', writer: 'current' });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(current));
+    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, '{broken');
+    fake.unreadable.add(NATIVE_LIBRARY_ALIAS_MANIFEST);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: false,
+      mirrorPublication: 'published',
+      restored: 0,
+      mirrored: true,
+      warning: expect.stringContaining('Could not read'),
+    });
+    expect(fake.texts.has(NATIVE_LIBRARY_MANIFEST)).toBe(true);
+  });
+
+  it('keeps an unreadable empty alias incomplete when no current or legacy manifest exists', async () => {
+    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, '{broken');
+    fake.unreadable.add(NATIVE_LIBRARY_ALIAS_MANIFEST);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: false,
+      mirrorPublication: 'not-attempted',
+      restored: 0,
+      mirrored: false,
+      warning: expect.stringContaining('Could not read'),
+    });
+    expect(fake.writes).toEqual([]);
+  });
+
   it('copies alias media chunks into the current package before publishing', async () => {
     const bytes = new Uint8Array([1, 2, 3, 4]);
     const digest = await sha256Hex(bytes);
@@ -622,7 +717,12 @@ describe('the chunked native recovery mirror', () => {
     }], {}, { build: 'alias', writer: 'alias' });
     fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, JSON.stringify(alias));
 
-    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: true,
+      mirrorPublication: 'published',
+      restored: 1,
+      mirrored: true,
+    });
     expect(fake.binary.get(currentPath)).toEqual(bytes);
     expect(fake.binary.get(aliasPath)).toEqual(bytes);
     const published = JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!);
@@ -778,6 +878,8 @@ describe('the chunked native recovery mirror', () => {
 
     const writes = fake.writes.length;
     await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: false,
+      mirrorPublication: 'not-attempted',
       restored: 0, mirrored: false, skipped: 1,
       ...(denied ? { permissionRequired: true } : {}),
       warning: expect.stringContaining(denied ? 'Documents access is denied' : 'integrity check'),
@@ -802,6 +904,8 @@ describe('the chunked native recovery mirror', () => {
     fake.mtimes.set(oldChunk, 1);
 
     await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: false,
+      mirrorPublication: 'not-attempted',
       restored: 1,
       mirrored: false,
       warning: expect.stringContaining('Could not read'),
@@ -823,7 +927,12 @@ describe('the chunked native recovery mirror', () => {
     fake.texts.set(disappearedHead, JSON.stringify(manifest));
     fake.nullReads.add(disappearedHead);
 
-    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: false });
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: false,
+      mirrorPublication: 'not-attempted',
+      restored: 1,
+      mirrored: false,
+    });
     expect(fake.merged.map((record) => record.id)).toEqual(['good']);
     expect(fake.writes).toEqual([]);
   });
@@ -878,7 +987,12 @@ describe('the chunked native recovery mirror', () => {
       fake.unreadable.add(path);
     }
 
-    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: false });
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: false,
+      mirrorPublication: 'not-attempted',
+      restored: 0,
+      mirrored: false,
+    });
     expect(fake.merged).toEqual([]);
     expect(fake.writes).toEqual([]);
     expect(fake.binary.has(backupPath)).toBe(true);
@@ -901,8 +1015,62 @@ describe('the chunked native recovery mirror', () => {
       if (path === writtenHead) fake.unreadable.add(writtenHead);
     };
 
-    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: true,
+      mirrorPublication: 'published',
+      restored: 1,
+      mirrored: true,
+    });
     expect(fake.binary.has(oldChunk)).toBe(true);
+  });
+
+  it('shares a typed publication-only failure with callers joining an in-flight recovery sync', async () => {
+    const manifest = await createLibraryManifest([], {}, { build: 'old', writer: 'old' });
+    const oldManifest = JSON.stringify(manifest);
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, oldManifest);
+    fake.writeHook = async (path) => {
+      if (path === `${NATIVE_LIBRARY_HEADS}/stable-install.json`) throw new Error('Documents are read-only');
+    };
+
+    const recoveryCall = syncNativeLibrary();
+    const joiningCall = syncNativeLibrary();
+    expect(joiningCall).toBe(recoveryCall);
+    const failure = await recoveryCall.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(LibraryMirrorPublicationError);
+    expect(failure).toMatchObject({
+      recoveryComplete: true,
+      mirrorPublication: 'failed',
+      restored: 0,
+      mirrored: false,
+      warning: expect.stringContaining('Documents are read-only'),
+    });
+    expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toBe(oldManifest);
+  });
+
+  it('resolves restored data as recovery-complete when refreshing its mirror fails', async () => {
+    const project: Project = {
+      id: 'restored-before-write', name: 'Recovered', createdAt: 1, updatedAt: 1, version: 1, aspect: '9:16', fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [],
+    };
+    const manifest = await createLibraryManifest(
+      [{ kind: 'project', id: project.id, deleted: false, version: { clock: 1, actor: 'old' }, value: project }],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    fake.writeHook = async (path) => {
+      if (path === `${NATIVE_LIBRARY_HEADS}/stable-install.json`) throw new Error('Documents are read-only');
+    };
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      recoveryComplete: true,
+      mirrorPublication: 'failed',
+      restored: 1,
+      mirrored: false,
+      warning: expect.stringContaining('Documents are read-only'),
+    });
+    expect(fake.local.map((record) => record.id)).toEqual(['restored-before-write']);
+    expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toBe(JSON.stringify(manifest));
   });
 
   it('resumes legacy migration by charging only missing unique chunks', async () => {

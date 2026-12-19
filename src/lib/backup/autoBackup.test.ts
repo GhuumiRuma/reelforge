@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutoBackupSettings } from './autoBackupSettings';
 
 const harness = vi.hoisted(() => ({
@@ -20,16 +20,19 @@ const harness = vi.hoisted(() => ({
   releaseActivity: vi.fn(),
   sync: vi.fn(),
   flush: vi.fn(),
+  toast: vi.fn(),
+  settingsChanged: null as null | (() => void),
+  cloudChanged: null as null | (() => void),
 }));
 
 vi.mock('./autoBackupSettings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./autoBackupSettings')>()),
   readAutoBackupSettings: () => ({ ...harness.settings }),
-  subscribeAutoBackupSettings: () => () => {},
+  subscribeAutoBackupSettings: (listener: () => void) => { harness.settingsChanged = listener; return () => {}; },
 }));
 vi.mock('./backupReminder', () => ({
-  markBackedUp: harness.mark,
-  readLastBackup: () => harness.lastBackupAt,
+  markAutoBackedUp: harness.mark,
+  readLastAutoBackup: () => harness.lastBackupAt,
   subscribeBackupChanges: () => () => {},
 }));
 vi.mock('./backupStore', () => ({ appStore: {} }));
@@ -42,17 +45,21 @@ vi.mock('./backup', async (importOriginal) => ({
 }));
 vi.mock('../cloud/storage/cloudStorage', () => ({
   readCloudConnection: () => harness.connection,
-  subscribeCloudConnection: () => () => {},
+  subscribeCloudConnection: (listener: () => void) => { harness.cloudChanged = listener; return () => {}; },
   uploadAzureBlob: harness.upload,
 }));
 vi.mock('../platform/device', () => ({ holdWakeLock: harness.hold }));
 vi.mock('../platform/native', () => ({ nativeSave: harness.save }));
-vi.mock('../library/libraryMirror', () => ({ syncNativeLibrary: harness.sync }));
+vi.mock('../library/libraryMirror', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../library/libraryMirror')>()),
+  syncNativeLibrary: harness.sync,
+}));
 vi.mock('../shared/util', () => ({ isNativeApp: () => harness.native }));
-vi.mock('../../state/editor/store', () => ({ flushSaveChecked: harness.flush, toast: vi.fn() }));
-vi.mock('./backupActivity', () => ({ claimBackupActivity: harness.claim }));
+vi.mock('../../state/editor/store', () => ({ flushSaveChecked: harness.flush, toast: harness.toast }));
+vi.mock('./backupActivity', () => ({ claimBackupActivityCoordinated: harness.claim }));
 
-const { runAutomaticBackupIfDue } = await import('./autoBackup');
+const { runAutomaticBackupIfDue, startAutomaticBackupScheduler } = await import('./autoBackup');
+const { LibraryMirrorPublicationError } = await import('../library/libraryMirror');
 
 const summary = {
   projects: 1,
@@ -77,8 +84,18 @@ beforeEach(() => {
   harness.upload.mockResolvedValue({ blobName: 'backups/ReelForge-backup.rfbackup', size: 6 });
   harness.hold.mockReturnValue(harness.releaseWake);
   harness.claim.mockReturnValue(harness.releaseActivity);
-  harness.sync.mockResolvedValue({ restored: 0, mirrored: false, records: 1 });
+  harness.sync.mockResolvedValue({
+    recoveryComplete: true, mirrorPublication: 'unchanged',
+    restored: 0, mirrored: false, records: 1,
+  });
   harness.flush.mockResolvedValue(undefined);
+  harness.settingsChanged = null;
+  harness.cloudChanged = null;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('running an automatic backup', () => {
@@ -142,6 +159,16 @@ describe('running an automatic backup', () => {
     expect(harness.writeBackup).not.toHaveBeenCalled();
   });
 
+  it('rechecks the due time after acquiring the cross-tab claim', async () => {
+    harness.claim.mockImplementation(async () => {
+      harness.lastBackupAt = NOW;
+      return harness.releaseActivity;
+    });
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toEqual({ kind: 'not-due' });
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+    expect(harness.releaseActivity).toHaveBeenCalledOnce();
+  });
+
   it('releases its activity and wake lock when the editor cannot flush', async () => {
     harness.flush.mockRejectedValue(new Error('storage full'));
 
@@ -149,6 +176,105 @@ describe('running an automatic backup', () => {
     expect(harness.writeBackup).not.toHaveBeenCalled();
     expect(harness.releaseWake).toHaveBeenCalledOnce();
     expect(harness.releaseActivity).toHaveBeenCalledOnce();
+  });
+
+  it('does not back up before recovery completes', async () => {
+    harness.sync.mockResolvedValue({
+      recoveryComplete: false, mirrorPublication: 'not-attempted',
+      restored: 0, mirrored: false, records: 0, warning: 'Recovery could not be read',
+    });
+    await expect(runAutomaticBackupIfDue({ now: NOW })).rejects.toThrow('Recovery could not be read');
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+    expect(harness.mark).not.toHaveBeenCalled();
+  });
+
+  it('permits a backup when recovery succeeded but mirror publication failed', async () => {
+    harness.sync.mockRejectedValue(new LibraryMirrorPublicationError(new Error('Documents full'), true, 'failed', 0, 1));
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({ kind: 'saved' });
+    expect(harness.mark).toHaveBeenCalledOnce();
+  });
+
+  it('does not ignore publication errors if recovery was incomplete', async () => {
+    harness.sync.mockRejectedValue(new LibraryMirrorPublicationError(new Error('Documents full'), false, 'failed', 0, 1));
+    await expect(runAutomaticBackupIfDue({ now: NOW })).rejects.toThrow('Documents full');
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+  });
+
+  it('does not upload if the destination changes while the archive is being assembled', async () => {
+    harness.settings.destination = 'cloud';
+    harness.connection = { account: 'account', container: 'container' };
+    harness.writeBackup.mockImplementation(async () => {
+      harness.connection = { account: 'other', container: 'container' };
+      return summary;
+    });
+
+    await expect(runAutomaticBackupIfDue({ now: NOW })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(harness.upload).not.toHaveBeenCalled();
+    expect(harness.mark).not.toHaveBeenCalled();
+  });
+});
+
+describe('automatic scheduler', () => {
+  function installEvents() {
+    const doc = new EventTarget();
+    Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('window', new EventTarget());
+    return doc;
+  }
+
+  it('warns when the saved archive is missing referenced files', async () => {
+    installEvents();
+    harness.writeBackup.mockResolvedValue({ ...summary, missing: 2 });
+    const stop = startAutomaticBackupScheduler();
+    await vi.waitFor(() => expect(harness.toast).toHaveBeenCalledWith(
+      expect.stringContaining('2 files are missing'), 'error',
+    ));
+    stop();
+  });
+
+  it('aborts an active run when the schedule is disabled', async () => {
+    installEvents();
+    let finish!: () => void;
+    harness.flush.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const stop = startAutomaticBackupScheduler();
+    await vi.waitFor(() => expect(harness.flush).toHaveBeenCalledOnce());
+    harness.settings.enabled = false;
+    harness.settingsChanged?.();
+    finish();
+    await vi.waitFor(() => expect(harness.releaseActivity).toHaveBeenCalledOnce());
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('aborts an active upload when the cloud connection is replaced', async () => {
+    installEvents();
+    harness.settings.destination = 'cloud';
+    harness.connection = { account: 'account', container: 'container' };
+    harness.upload.mockImplementation((_connection, _blob, _name, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+    }));
+    const stop = startAutomaticBackupScheduler();
+    await vi.waitFor(() => expect(harness.upload).toHaveBeenCalledOnce());
+    const signal = harness.upload.mock.calls[0][3].signal as AbortSignal;
+    harness.connection = null;
+    harness.cloudChanged?.();
+    expect(signal.aborted).toBe(true);
+    await vi.waitFor(() => expect(harness.releaseActivity).toHaveBeenCalled());
+    expect(harness.mark).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('keeps failure backoff across visibility and online events', async () => {
+    const doc = installEvents();
+    harness.flush.mockRejectedValue(new Error('storage full'));
+    const stop = startAutomaticBackupScheduler();
+    await vi.waitFor(() => expect(harness.toast).toHaveBeenCalledWith(expect.stringContaining('failed'), 'error'));
+    doc.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('online'));
+    await Promise.resolve();
+    expect(harness.flush).toHaveBeenCalledOnce();
+    stop();
   });
 });
 

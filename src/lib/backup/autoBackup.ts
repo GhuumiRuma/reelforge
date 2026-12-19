@@ -5,21 +5,21 @@
  */
 import { BUILD_ID } from '../build';
 import { readCloudConnection, subscribeCloudConnection, uploadAzureBlob } from '../cloud/storage/cloudStorage';
-import { syncNativeLibrary } from '../library/libraryMirror';
+import { LibraryMirrorPublicationError, syncNativeLibrary } from '../library/libraryMirror';
 import { holdWakeLock } from '../platform/device';
-import { isAbortError } from '../shared/abort';
+import { abortError, isAbortError, throwIfAborted } from '../shared/abort';
 import { errorMessage } from '../shared/errors';
 import { isNativeApp } from '../shared/util';
 import { flushSaveChecked, toast } from '../../state/editor/store';
 import { BlobSink, backupFileName, writeBackup, type BackupSummary } from './backup';
 import { appStore } from './backupStore';
-import { markBackedUp, readLastBackup, subscribeBackupChanges } from './backupReminder';
+import { markAutoBackedUp, readLastAutoBackup, subscribeBackupChanges } from './backupReminder';
 import {
   autoBackupDue,
   readAutoBackupSettings,
   subscribeAutoBackupSettings,
 } from './autoBackupSettings';
-import { claimBackupActivity } from './backupActivity';
+import { claimBackupActivityCoordinated } from './backupActivity';
 
 const CHECK_MS = 60 * 1000;
 const UNAVAILABLE_RETRY_MS = 60 * 1000;
@@ -47,13 +47,20 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
   const settings = readAutoBackupSettings();
   if (!settings.enabled) return { kind: 'disabled' };
   const now = options.now ?? Date.now();
-  if (!autoBackupDue(settings, readLastBackup(), now)) return { kind: 'not-due' };
+  if (!autoBackupDue(settings, readLastAutoBackup(), now)) return { kind: 'not-due' };
 
-  const releaseActivity = claimBackupActivity('automatic');
+  const releaseActivity = await claimBackupActivityCoordinated('automatic');
   if (!releaseActivity) return { kind: 'busy' };
 
   let releaseWakeLock = () => {};
   try {
+    throwIfAborted(options.signal);
+    const currentSettings = readAutoBackupSettings();
+    if (!currentSettings.enabled) return { kind: 'disabled' };
+    if (currentSettings.destination !== settings.destination ||
+        !autoBackupDue(currentSettings, readLastAutoBackup(), options.now ?? Date.now())) {
+      return { kind: 'not-due' };
+    }
     let cloud = null;
     if (settings.destination === 'cloud') {
       cloud = readCloudConnection(now);
@@ -71,12 +78,29 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       };
     }
 
+    const connectionAtStart = JSON.stringify(cloud);
+    const ensureDestination = () => {
+      throwIfAborted(options.signal);
+      const current = readAutoBackupSettings();
+      if (!current.enabled || current.destination !== settings.destination ||
+          (cloud && JSON.stringify(readCloudConnection()) !== connectionAtStart)) {
+        throw abortError();
+      }
+    };
     options.onStart?.();
     releaseWakeLock = holdWakeLock();
     await flushSaveChecked();
+    ensureDestination();
     // The Android startup recovery merge can add local records after the app first opens.
     // Await the same serialized mirror job so an automatic archive cannot beat that merge.
-    await syncNativeLibrary({ signal: options.signal });
+    const recovery = await syncNativeLibrary({ signal: options.signal }).catch((error: unknown) => {
+      if (error instanceof LibraryMirrorPublicationError && error.recoveryComplete) return error;
+      throw error;
+    });
+    if (!recovery.recoveryComplete) {
+      throw new Error(recovery.warning || 'The recovery library could not be fully read.');
+    }
+    ensureDestination();
     const sink = new BlobSink();
     const summary = await writeBackup(appStore, sink, {
       files: true,
@@ -86,6 +110,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
     const blob = sink.toBlob();
     const name = backupFileName(true);
     let where: string;
+    ensureDestination();
     if (cloud) {
       const result = await uploadAzureBlob(cloud, blob, name, {
         folder: 'backups',
@@ -94,9 +119,11 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       where = `${cloud.account}/${cloud.container}/${result.blobName}`;
     } else {
       const { nativeSave } = await import('../platform/native');
+      ensureDestination();
       where = await nativeSave(blob, `Backups/${name}`, { signal: options.signal });
     }
-    markBackedUp();
+    ensureDestination();
+    markAutoBackedUp();
     return { kind: 'saved', where, summary };
   } finally {
     releaseWakeLock();
@@ -114,7 +141,10 @@ export function startAutomaticBackupScheduler(): () => void {
   stopCurrent?.();
   if (typeof document === 'undefined' || typeof window === 'undefined') return () => {};
 
-  const controller = new AbortController();
+  let controller: AbortController | null = null;
+  let activeDestination: string | null = null;
+  let activeConnection: string | null = null;
+  let recheck = false;
   let checking = false;
   let retryAt = 0;
   let unavailableNotice = '';
@@ -122,16 +152,25 @@ export function startAutomaticBackupScheduler(): () => void {
   let stopped = false;
 
   const check = async () => {
-    if (checking || stopped || controller.signal.aborted || document.visibilityState === 'hidden' || Date.now() < retryAt) return;
+    if (checking || stopped || document.visibilityState === 'hidden' || Date.now() < retryAt) return;
     checking = true;
+    const runController = new AbortController();
+    controller = runController;
+    activeDestination = readAutoBackupSettings().destination;
+    activeConnection = activeDestination === 'cloud' ? JSON.stringify(readCloudConnection()) : null;
     try {
       const result = await runAutomaticBackupIfDue({
-        signal: controller.signal,
+        signal: runController.signal,
         onStart: () => toast('Automatic backup started. Keep Reelly? open until it finishes.', 'info'),
       });
       if (result.kind === 'saved') {
         unavailableNotice = '';
-        toast(`Automatic backup saved to ${result.where}`, 'success');
+        if (result.summary.missing > 0) {
+          const n = result.summary.missing;
+          toast(`Automatic backup saved to ${result.where}, but ${n} ${n === 1 ? 'file is' : 'files are'} missing and cannot be restored.`, 'error');
+        } else {
+          toast(`Automatic backup saved to ${result.where}`, 'success');
+        }
       } else if (result.kind === 'unavailable' || result.kind === 'offline') {
         retryAt = Date.now() + UNAVAILABLE_RETRY_MS;
         const message = result.kind === 'unavailable'
@@ -143,12 +182,19 @@ export function startAutomaticBackupScheduler(): () => void {
         }
       }
     } catch (error) {
-      if (isAbortError(error) || controller.signal.aborted) return;
+      if (isAbortError(error) || runController.signal.aborted) return;
       console.error('Automatic backup failed', error);
       retryAt = Date.now() + FAILURE_RETRY_MS;
       toast(`Automatic backup failed. ${errorMessage(error)}`, 'error');
     } finally {
       checking = false;
+      controller = null;
+      activeDestination = null;
+      activeConnection = null;
+      if (recheck) {
+        recheck = false;
+        void check();
+      }
     }
   };
 
@@ -157,27 +203,37 @@ export function startAutomaticBackupScheduler(): () => void {
     unavailableNotice = '';
     void check();
   };
-  const visible = () => {
-    if (document.visibilityState !== 'hidden') changed();
+  const destinationChanged = () => {
+    const current = readAutoBackupSettings();
+    if (controller && (!current.enabled || current.destination !== activeDestination ||
+        (activeDestination === 'cloud' && JSON.stringify(readCloudConnection()) !== activeConnection))) {
+      recheck = true;
+      controller.abort();
+    }
+    changed();
   };
-  const stopSettings = subscribeAutoBackupSettings(changed);
+  const visible = () => {
+    if (document.visibilityState !== 'hidden') void check();
+  };
+  const online = () => void check();
+  const stopSettings = subscribeAutoBackupSettings(destinationChanged);
   const stopBackup = subscribeBackupChanges(changed);
-  const stopCloud = subscribeCloudConnection(changed);
+  const stopCloud = subscribeCloudConnection(destinationChanged);
   document.addEventListener('visibilitychange', visible);
-  window.addEventListener('online', changed);
+  window.addEventListener('online', online);
   timer = setInterval(() => void check(), CHECK_MS);
   void check();
 
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    controller.abort();
+    controller?.abort();
     if (timer !== null) clearInterval(timer);
     stopSettings();
     stopBackup();
     stopCloud();
     document.removeEventListener('visibilitychange', visible);
-    window.removeEventListener('online', changed);
+    window.removeEventListener('online', online);
     if (stopCurrent === stop) stopCurrent = null;
   };
   stopCurrent = stop;

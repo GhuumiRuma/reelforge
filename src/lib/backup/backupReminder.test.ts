@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   LAST_BACKUP_KEY,
+  LAST_AUTO_BACKUP_KEY,
   LAST_BUILD_KEY,
   RECENT_BACKUP_MS,
   checkReminder,
   markBackedUp,
+  markAutoBackedUp,
   readLastBackup,
+  readLastAutoBackup,
   shouldRemind,
   type ReminderEnv,
   type ReminderInput,
@@ -126,9 +129,23 @@ describe('the last backup', () => {
   it('reads what markBackedUp wrote', () => {
     const { env, store } = fakeEnv();
     expect(readLastBackup(env)).toBeNull();
+    expect(readLastAutoBackup(env)).toBeNull();
     markBackedUp(env);
     expect(store[LAST_BACKUP_KEY]).toBe(String(NOW));
     expect(readLastBackup(env)).toBe(NOW);
+    expect(readLastAutoBackup(env)).toBeNull();
+  });
+
+  it('tracks scheduled full backups separately from manual backups', () => {
+    const { env, store } = fakeEnv();
+    markBackedUp(env);
+    expect(readLastAutoBackup(env)).toBeNull();
+
+    markAutoBackedUp(env);
+    expect(store[LAST_BACKUP_KEY]).toBe(String(NOW));
+    expect(store[LAST_AUTO_BACKUP_KEY]).toBe(String(NOW));
+    expect(readLastBackup(env)).toBe(NOW);
+    expect(readLastAutoBackup(env)).toBe(NOW);
   });
 
   it.each(['', '0', '-5', 'yesterday', 'NaN', 'Infinity'])('ignores a stored value of %j', (v) => {
