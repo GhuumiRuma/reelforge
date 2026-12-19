@@ -600,8 +600,14 @@ function blobUrl(connection: AzureBlobConnection, name: string): URL {
   return url;
 }
 
-function blockId(index: number): string {
-  return btoa(String(index).padStart(8, '0'));
+function uniqueUploadBlockPrefix(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function blockId(value: string): string {
+  return btoa(value);
 }
 
 const DROPPED = 'The connection to Azure dropped and didn\u2019t come back. Check the connection and try again.';
@@ -723,6 +729,7 @@ export async function uploadAzureBlobAt(
   if (blocks > MAX_BLOCKS) throw new CloudStorageError('This file is too large to upload as one Azure blob.');
   const target = blobUrl(connection, name);
   const ids: string[] = [];
+  const uploadPrefix = uniqueUploadBlockPrefix();
   let uploaded = 0;
   let sent = 0;
   const send = (work: () => Promise<void>, corsCanMeanDropped: boolean) => withRetries(async () => {
@@ -742,7 +749,7 @@ export async function uploadAzureBlobAt(
   for (let index = 0; index < blocks; index++) {
     throwIfAborted(options.signal);
     const chunk = blob.slice(index * BLOCK_BYTES, Math.min(blob.size, (index + 1) * BLOCK_BYTES));
-    const id = blockId(index);
+    const id = blockId(`${uploadPrefix}:${String(index).padStart(8, '0')}`);
     ids.push(id);
     const blockUrl = new URL(target);
     blockUrl.searchParams.set('comp', 'block');

@@ -85,7 +85,11 @@ export function Editor({ id }: { id: string }) {
   }, [id]);
 
   useEffect(() => {
-    if (deletedProjectId === id) goHome();
+    if (deletedProjectId === id) {
+      setLeaving(true);
+      setFocus(false);
+      void leave();
+    }
   }, [deletedProjectId, id]);
 
   const leaveEditor = () => {

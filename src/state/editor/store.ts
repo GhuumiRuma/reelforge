@@ -221,9 +221,7 @@ export async function flushProjectSaveChecked(id: string): Promise<void> {
 
 /** Flushes and waits for the editor's durable save before a whole-library operation. */
 export async function flushSaveChecked(): Promise<void> {
-  saveNow();
-  const write = saving;
-  if (write) await write.catch(() => undefined);
+  await drainEditorSaveQueue();
   if (saveFailures.size) {
     try {
       const database = await db();
