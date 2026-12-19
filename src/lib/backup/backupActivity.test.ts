@@ -55,7 +55,20 @@ describe('backup activity ownership', () => {
     expect(backupActivityOwner()).toBeNull();
   });
 
-  it('releases the page-local reservation if Web Lock acquisition fails', async () => {
+  it('falls back to the page-local reservation when Web Locks are denied or unsupported', async () => {
+    const request = vi.fn(async () => {
+      throw new DOMException('Cross-origin locks are unavailable', 'SecurityError');
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+
+    const release = await claimBackupActivityCoordinated('manual');
+    expect(release).not.toBeNull();
+    expect(backupActivityOwner()).toBe('manual');
+    release!();
+    expect(backupActivityOwner()).toBeNull();
+  });
+
+  it('releases the page-local reservation if Web Lock acquisition fails unexpectedly', async () => {
     const request = vi.fn(async () => {
       throw new Error('Web Locks unavailable');
     });

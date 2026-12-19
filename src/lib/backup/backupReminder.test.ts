@@ -6,6 +6,7 @@ import {
   INCOMPLETE_AUTO_BACKUP_KEY,
   RECENT_BACKUP_MS,
   checkReminder,
+  markAutoBackupIncomplete,
   markBackedUp,
   markAutoBackedUp,
   readIncompleteAutoBackup,
@@ -138,7 +139,7 @@ describe('the last backup', () => {
       const reminder = await import('./backupReminder');
       expect(await reminder.reminderForThisLaunch()).toBe(true);
       const { env } = fakeEnv();
-      reminder.markAutoBackedUp(env, 1);
+      reminder.markAutoBackupIncomplete(1, env);
       expect(await reminder.reminderForThisLaunch()).toBe(true);
       reminder.markAutoBackedUp(env);
       expect(await reminder.reminderForThisLaunch()).toBe(false);
@@ -187,9 +188,23 @@ describe('the last backup', () => {
     }
   });
 
+  it('keeps a blocked-store warning cleared after a complete scheduled archive', () => {
+    const incomplete = JSON.stringify({ at: NOW, missing: 2 });
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === INCOMPLETE_AUTO_BACKUP_KEY ? incomplete : null,
+      setItem: () => { throw new Error('quota exceeded'); },
+    });
+    try {
+      markAutoBackedUp();
+      expect(readIncompleteAutoBackup()).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('tracks an incomplete scheduled archive without advancing success timestamps', () => {
     const { env, store } = fakeEnv();
-    markAutoBackedUp(env, 3);
+    markAutoBackupIncomplete(3, env);
     expect(store[LAST_BACKUP_KEY]).toBeUndefined();
     expect(store[LAST_AUTO_BACKUP_KEY]).toBeUndefined();
     expect(readLastBackup(env)).toBeNull();
@@ -200,7 +215,7 @@ describe('the last backup', () => {
 
   it('clears the incomplete warning after a later complete scheduled archive', () => {
     const { env } = fakeEnv();
-    markAutoBackedUp(env, 2);
+    markAutoBackupIncomplete(2, env);
     expect(readIncompleteAutoBackup(env)).toEqual({ at: NOW, missing: 2 });
     markAutoBackedUp(env);
     expect(readIncompleteAutoBackup(env)).toBeNull();
@@ -215,7 +230,7 @@ describe('the last backup', () => {
     const stopIncomplete = subscribeIncompleteAutoBackup(incompleteChanged);
     const stopBackup = subscribeBackupChanges(backupChanged);
     try {
-      markAutoBackedUp(fakeEnv().env, 2);
+      markAutoBackupIncomplete(2, fakeEnv().env);
       expect(incompleteChanged).toHaveBeenCalledOnce();
       expect(backupChanged).not.toHaveBeenCalled();
       const event = new Event('storage');

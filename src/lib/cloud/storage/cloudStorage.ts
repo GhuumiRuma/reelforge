@@ -62,6 +62,19 @@ export function notifyCloudConnectionChanged(): void {
 
 export const cloudConnectionRevision = (): number => connectionRevision;
 
+function isLocalStorageEvent(event: StorageEvent): boolean {
+  if (!event.storageArea) return true;
+  try {
+    return event.storageArea === window.localStorage;
+  } catch {
+    try {
+      return event.storageArea !== window.sessionStorage;
+    } catch {
+      return true;
+    }
+  }
+}
+
 export function subscribeCloudConnection(listener: () => void): () => void {
   if (
     typeof window === 'undefined' ||
@@ -72,13 +85,7 @@ export function subscribeCloudConnection(listener: () => void): () => void {
   }
   const stored = (event: StorageEvent) => {
     if (event.key !== CLOUD_STORAGE_KEY && event.key !== null) return;
-    if (event.storageArea) {
-      try {
-        if (event.storageArea !== window.localStorage) return;
-      } catch {
-        return;
-      }
-    }
+    if (!isLocalStorageEvent(event)) return;
     connectionRevision++;
     listener();
   };

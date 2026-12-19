@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AutoBackupSettings } from './autoBackupSettings';
+import { AUTO_BACKUP_SETTINGS_KEY, type AutoBackupSettings } from './autoBackupSettings';
+import { CLOUD_STORAGE_KEY } from '../cloud/storage/cloudStorage';
 import { automaticBackupCloudPath } from './autoBackupRetention';
 
 const harness = vi.hoisted(() => ({
@@ -9,6 +10,7 @@ const harness = vi.hoisted(() => ({
     destination: 'device',
   } as AutoBackupSettings,
   lastBackupAt: null as number | null,
+  incomplete: null as null | { at: number; missing: number },
   native: true,
   connection: null as null | { account: string; container: string; containerUrl: string },
   writeBackup: vi.fn(),
@@ -16,6 +18,7 @@ const harness = vi.hoisted(() => ({
   save: vi.fn(),
   retain: vi.fn(),
   mark: vi.fn(),
+  markIncomplete: vi.fn(),
   hold: vi.fn(),
   releaseWake: vi.fn(),
   claim: vi.fn(),
@@ -23,19 +26,19 @@ const harness = vi.hoisted(() => ({
   sync: vi.fn(),
   flush: vi.fn(),
   toast: vi.fn(),
-  settingsChanged: null as null | (() => void),
-  cloudChanged: null as null | (() => void),
 }));
 
 vi.mock('./autoBackupSettings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./autoBackupSettings')>()),
   readAutoBackupSettings: () => ({ ...harness.settings }),
-  subscribeAutoBackupSettings: (listener: () => void) => { harness.settingsChanged = listener; return () => {}; },
 }));
 vi.mock('./backupReminder', () => ({
+  markAutoBackupIncomplete: harness.markIncomplete,
   markAutoBackedUp: harness.mark,
+  readIncompleteAutoBackup: () => harness.incomplete,
   readLastAutoBackup: () => harness.lastBackupAt,
   subscribeBackupChanges: () => () => {},
+  subscribeIncompleteAutoBackup: () => () => {},
 }));
 vi.mock('./backupStore', () => ({ appStore: {} }));
 vi.mock('./backup', async (importOriginal) => ({
@@ -45,9 +48,9 @@ vi.mock('./backup', async (importOriginal) => ({
   },
   writeBackup: harness.writeBackup,
 }));
-vi.mock('../cloud/storage/cloudStorage', () => ({
+vi.mock('../cloud/storage/cloudStorage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cloud/storage/cloudStorage')>()),
   readCloudConnection: () => harness.connection,
-  subscribeCloudConnection: (listener: () => void) => { harness.cloudChanged = listener; return () => {}; },
   uploadAzureBlobAt: harness.upload,
 }));
 vi.mock('../platform/device', () => ({ holdWakeLock: harness.hold }));
@@ -92,6 +95,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   harness.settings = { enabled: true, intervalDays: 7, destination: 'device' };
   harness.lastBackupAt = null;
+  harness.incomplete = null;
   harness.native = true;
   harness.connection = null;
   harness.writeBackup.mockResolvedValue(summary);
@@ -112,8 +116,6 @@ beforeEach(() => {
     restored: 0, mirrored: false, records: 1,
   });
   harness.flush.mockResolvedValue(undefined);
-  harness.settingsChanged = null;
-  harness.cloudChanged = null;
 });
 
 afterEach(() => {
@@ -130,6 +132,28 @@ describe('running an automatic backup', () => {
     harness.lastBackupAt = NOW - 1_000;
     await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toEqual({ kind: 'not-due' });
     expect(harness.claim).not.toHaveBeenCalled();
+  });
+
+  it('uses a persisted incomplete attempt to bound retries across scheduler restarts', async () => {
+    harness.incomplete = { at: NOW, missing: 2 };
+    harness.lastBackupAt = NOW;
+
+    await expect(runAutomaticBackupIfDue({ now: NOW + 59 * 60 * 1000 }))
+      .resolves.toEqual({ kind: 'not-due' });
+    expect(harness.claim).not.toHaveBeenCalled();
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+
+    await expect(runAutomaticBackupIfDue({ now: NOW + 60 * 60 * 1000 }))
+      .resolves.toMatchObject({ kind: 'saved' });
+    expect(harness.writeBackup).toHaveBeenCalledOnce();
+  });
+
+  it('does not let a future incomplete timestamp stall retries after a clock correction', async () => {
+    harness.incomplete = { at: NOW + 365 * 24 * 60 * 60 * 1000, missing: 1 };
+    harness.lastBackupAt = NOW;
+
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({ kind: 'saved' });
+    expect(harness.writeBackup).toHaveBeenCalledOnce();
   });
 
   it('writes a full backup into the device Backups folder and marks success', async () => {
@@ -304,19 +328,27 @@ describe('automatic scheduler', () => {
   function installEvents() {
     const doc = new EventTarget();
     Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
+    const localStorage = {};
+    const sessionStorage = {};
+    const browser = Object.assign(new EventTarget(), { localStorage, sessionStorage });
     vi.stubGlobal('document', doc);
-    vi.stubGlobal('window', new EventTarget());
-    return doc;
+    vi.stubGlobal('window', browser);
+    return { doc, browser, localStorage, sessionStorage };
   }
 
-  it('warns when the saved archive is missing referenced files', async () => {
+  function dispatchStorage(target: EventTarget, key: string | null, storageArea: object) {
+    target.dispatchEvent(Object.assign(new Event('storage'), { key, storageArea }));
+  }
+
+  it('does not save an archive with missing referenced files', async () => {
     installEvents();
     harness.writeBackup.mockResolvedValue({ ...summary, missing: 2 });
     const stop = startAutomaticBackupScheduler();
     await vi.waitFor(() => expect(harness.toast).toHaveBeenCalledWith(
       expect.stringContaining('2 files are missing'), 'error',
     ));
-    expect(harness.mark).toHaveBeenCalledWith(undefined, 2);
+    expect(harness.markIncomplete).toHaveBeenCalledWith(2);
+    expect(harness.mark).not.toHaveBeenCalled();
     expect(harness.save).not.toHaveBeenCalled();
     expect(harness.upload).not.toHaveBeenCalled();
     stop();
@@ -351,21 +383,21 @@ describe('automatic scheduler', () => {
   });
 
   it('aborts an active run when the schedule is disabled', async () => {
-    installEvents();
+    const { browser, localStorage } = installEvents();
     let finish!: () => void;
     harness.flush.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
     const stop = startAutomaticBackupScheduler();
     await vi.waitFor(() => expect(harness.flush).toHaveBeenCalledOnce());
     harness.settings.enabled = false;
-    harness.settingsChanged?.();
+    dispatchStorage(browser, AUTO_BACKUP_SETTINGS_KEY, localStorage);
     finish();
     await vi.waitFor(() => expect(harness.releaseActivity).toHaveBeenCalledOnce());
     expect(harness.writeBackup).not.toHaveBeenCalled();
     stop();
   });
 
-  it('aborts an active upload when the cloud connection is replaced', async () => {
-    installEvents();
+  it('aborts an active upload when the cloud connection is disconnected in another tab', async () => {
+    const { browser, localStorage, sessionStorage } = installEvents();
     harness.settings.destination = 'cloud';
     harness.settings.cloudTarget = cloudTarget;
     harness.connection = cloudConnection;
@@ -375,21 +407,82 @@ describe('automatic scheduler', () => {
     const stop = startAutomaticBackupScheduler();
     await vi.waitFor(() => expect(harness.upload).toHaveBeenCalledOnce());
     const signal = harness.upload.mock.calls[0][3].signal as AbortSignal;
+    dispatchStorage(browser, CLOUD_STORAGE_KEY, sessionStorage);
+    expect(signal.aborted).toBe(false);
     harness.connection = null;
-    harness.cloudChanged?.();
+    dispatchStorage(browser, CLOUD_STORAGE_KEY, localStorage);
     expect(signal.aborted).toBe(true);
     await vi.waitFor(() => expect(harness.releaseActivity).toHaveBeenCalled());
     expect(harness.mark).not.toHaveBeenCalled();
     stop();
   });
 
+  it('aborts a captured SAS upload and revalidates a cross-tab replacement', async () => {
+    const { browser, localStorage } = installEvents();
+    harness.settings.destination = 'cloud';
+    harness.settings.cloudTarget = cloudTarget;
+    harness.connection = cloudConnection;
+    const replacement = {
+      ...cloudConnection,
+      containerUrl: cloudConnection.containerUrl.replace('example', 'replacement'),
+    };
+    let first = true;
+    harness.upload.mockImplementation((_connection, _blob, name, options) => {
+      if (first) {
+        first = false;
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+        });
+      }
+      return Promise.resolve({ blobName: name, size: 6 });
+    });
+
+    const stop = startAutomaticBackupScheduler();
+    await vi.waitFor(() => expect(harness.upload).toHaveBeenCalledOnce());
+    const signal = harness.upload.mock.calls[0][3].signal as AbortSignal;
+    harness.connection = replacement;
+    dispatchStorage(browser, CLOUD_STORAGE_KEY, localStorage);
+
+    expect(signal.aborted).toBe(true);
+    await vi.waitFor(() => expect(harness.upload).toHaveBeenCalledTimes(2));
+    expect(harness.upload.mock.calls[0][0]).toBe(cloudConnection);
+    expect(harness.upload.mock.calls[1][0]).toBe(replacement);
+    await vi.waitFor(() => expect(harness.mark).toHaveBeenCalledOnce());
+    stop();
+  });
+
+  it('aborts an active upload when another tab clears local storage', async () => {
+    const { browser, localStorage, sessionStorage } = installEvents();
+    harness.settings.destination = 'cloud';
+    harness.settings.cloudTarget = cloudTarget;
+    harness.connection = cloudConnection;
+    harness.upload.mockImplementation((_connection, _blob, _name, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+    }));
+
+    const stop = startAutomaticBackupScheduler();
+    await vi.waitFor(() => expect(harness.upload).toHaveBeenCalledOnce());
+    const signal = harness.upload.mock.calls[0][3].signal as AbortSignal;
+    dispatchStorage(browser, null, sessionStorage);
+    expect(signal.aborted).toBe(false);
+    harness.settings.enabled = false;
+    harness.connection = null;
+    dispatchStorage(browser, null, localStorage);
+
+    expect(signal.aborted).toBe(true);
+    await vi.waitFor(() => expect(harness.releaseActivity).toHaveBeenCalled());
+    expect(harness.upload).toHaveBeenCalledOnce();
+    expect(harness.mark).not.toHaveBeenCalled();
+    stop();
+  });
+
   it('keeps failure backoff across visibility and online events', async () => {
-    const doc = installEvents();
+    const { doc, browser } = installEvents();
     harness.flush.mockRejectedValue(new Error('storage full'));
     const stop = startAutomaticBackupScheduler();
     await vi.waitFor(() => expect(harness.toast).toHaveBeenCalledWith(expect.stringContaining('failed'), 'error'));
     doc.dispatchEvent(new Event('visibilitychange'));
-    window.dispatchEvent(new Event('online'));
+    browser.dispatchEvent(new Event('online'));
     await Promise.resolve();
     expect(harness.flush).toHaveBeenCalledOnce();
     stop();

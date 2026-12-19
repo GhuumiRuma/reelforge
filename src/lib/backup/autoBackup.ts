@@ -13,7 +13,14 @@ import { isNativeApp } from '../shared/util';
 import { flushSaveChecked, toast } from '../../state/editor/store';
 import { BlobSink, writeBackup, type BackupSummary } from './backup';
 import { appStore } from './backupStore';
-import { markAutoBackedUp, readLastAutoBackup, subscribeBackupChanges } from './backupReminder';
+import {
+  markAutoBackupIncomplete,
+  markAutoBackedUp,
+  readIncompleteAutoBackup,
+  readLastAutoBackup,
+  subscribeBackupChanges,
+  subscribeIncompleteAutoBackup,
+} from './backupReminder';
 import {
   autoBackupDue,
   isAutoBackupCloudApproved,
@@ -66,6 +73,12 @@ export interface AutomaticBackupOptions {
   onStart?: () => void;
 }
 
+function automaticBackupReady(settings: ReturnType<typeof readAutoBackupSettings>, now: number): boolean {
+  const incomplete = readIncompleteAutoBackup();
+  if (incomplete) return incomplete.at > now || now - incomplete.at >= FAILURE_RETRY_MS;
+  return autoBackupDue(settings, readLastAutoBackup(), now);
+}
+
 export function automaticBackupSavedMessage(
   where: string,
   missing: number,
@@ -91,7 +104,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
   const settings = readAutoBackupSettings();
   if (!settings.enabled) return { kind: 'disabled' };
   const now = options.now ?? Date.now();
-  if (!autoBackupDue(settings, readLastAutoBackup(), now)) return { kind: 'not-due' };
+  if (!automaticBackupReady(settings, now)) return { kind: 'not-due' };
 
   const releaseActivity = await claimBackupActivityCoordinated('automatic');
   if (!releaseActivity) return { kind: 'busy' };
@@ -102,7 +115,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
     const currentSettings = readAutoBackupSettings();
     if (!currentSettings.enabled) return { kind: 'disabled' };
     if (currentSettings.destination !== settings.destination ||
-        !autoBackupDue(currentSettings, readLastAutoBackup(), options.now ?? Date.now())) {
+        !automaticBackupReady(currentSettings, options.now ?? Date.now())) {
       return { kind: 'not-due' };
     }
     let cloud = null;
@@ -167,7 +180,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       signal: options.signal,
     });
     if (summary.missing > 0) {
-      markAutoBackedUp(undefined, summary.missing);
+      markAutoBackupIncomplete(summary.missing);
       return { kind: 'incomplete', summary };
     }
     const blob = sink.toBlob();
@@ -190,7 +203,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       return { kind: 'saved', where, summary, retention };
     }
     ensureDestination();
-    markAutoBackedUp(undefined, summary.missing);
+    markAutoBackedUp();
     return { kind: 'saved', where, summary };
   } finally {
     releaseWakeLock();
@@ -241,7 +254,7 @@ export function startAutomaticBackupScheduler(): () => void {
         retryAt = Date.now() + FAILURE_RETRY_MS;
         const n = result.summary.missing;
         toast(
-          `Automatic backup was not saved because ${n} ${n === 1 ? 'file is' : 'files are'} missing. Some projects could not be restored from it.`,
+          `Automatic backup was not saved or uploaded because ${n} ${n === 1 ? 'file is' : 'files are'} missing. Reelly? will retry about once an hour while it remains open.`,
           'error',
         );
       } else if (result.kind === 'unavailable' || result.kind === 'offline') {
@@ -278,10 +291,11 @@ export function startAutomaticBackupScheduler(): () => void {
   };
   const destinationChanged = () => {
     const current = readAutoBackupSettings();
+    const currentConnection = activeDestination === 'cloud' ? readCloudConnection() : null;
     if (controller && (!current.enabled || current.destination !== activeDestination ||
         (activeDestination === 'cloud' &&
-          (!isAutoBackupCloudApproved(current, readCloudConnection()) ||
-            JSON.stringify(readCloudConnection()) !== activeConnection)))) {
+          (!isAutoBackupCloudApproved(current, currentConnection) ||
+            JSON.stringify(currentConnection) !== activeConnection)))) {
       recheck = true;
       controller.abort();
     }
@@ -291,8 +305,16 @@ export function startAutomaticBackupScheduler(): () => void {
     if (document.visibilityState !== 'hidden') void check();
   };
   const online = () => void check();
+  const incompleteChanged = () => {
+    const incomplete = readIncompleteAutoBackup();
+    if (incomplete) {
+      const now = Date.now();
+      retryAt = Math.max(retryAt, incomplete.at > now ? now : incomplete.at + FAILURE_RETRY_MS);
+    }
+  };
   const stopSettings = subscribeAutoBackupSettings(destinationChanged);
   const stopBackup = subscribeBackupChanges(changed);
+  const stopIncomplete = subscribeIncompleteAutoBackup(incompleteChanged);
   const stopCloud = subscribeCloudConnection(destinationChanged);
   document.addEventListener('visibilitychange', visible);
   window.addEventListener('online', online);
@@ -306,6 +328,7 @@ export function startAutomaticBackupScheduler(): () => void {
     if (timer !== null) clearInterval(timer);
     stopSettings();
     stopBackup();
+    stopIncomplete();
     stopCloud();
     document.removeEventListener('visibilitychange', visible);
     window.removeEventListener('online', online);

@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLOUD_STORAGE_KEY, parseAzureContainerUrl } from '../../lib/cloud/storage/cloudStorage';
 import { AUTO_BACKUP_SETTINGS_KEY } from '../../lib/backup/autoBackupSettings';
-import { INCOMPLETE_AUTO_BACKUP_KEY } from '../../lib/backup/backupReminder';
+import { INCOMPLETE_AUTO_BACKUP_KEY, LAST_BACKUP_KEY } from '../../lib/backup/backupReminder';
 import { BackupSheet } from './BackupSheet';
 import { Home } from '../home/Home';
 import { SettingsSheet } from './SettingsButton';
@@ -95,22 +95,28 @@ describe('home settings', () => {
 
   it('shows a persisted incomplete automatic backup warning on opening', () => {
     const localStorage = memoryStorage();
+    localStorage.setItem(LAST_BACKUP_KEY, String(Date.now()));
     localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify({ at: Date.now(), missing: 2 }));
     vi.stubGlobal('localStorage', localStorage);
     vi.stubGlobal('window', { localStorage, sessionStorage: memoryStorage() });
     const noop = () => undefined;
 
     const html = renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />);
-    expect(html).toContain('No complete backup recorded yet.');
-    expect(html).toContain('is incomplete: 2');
-    expect(html).toContain('files are missing and cannot be restored');
+    const settings = renderToStaticMarkup(<SettingsSheet onClose={noop} onStorage={noop} onAppearance={noop} onBackup={noop} />);
+    expect(html).toContain('Last backup:');
+    expect(html).toContain('was incomplete because 2');
+    expect(html).toContain('No archive was saved or uploaded');
+    expect(settings).toContain('Automatic backup incomplete');
+    expect(settings).toContain('2 files missing');
 
     localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify({ at: Date.now(), missing: 1 }));
     expect(renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />))
-      .toContain('file is missing and cannot be restored');
+      .toContain('referenced file is unavailable');
     localStorage.removeItem(INCOMPLETE_AUTO_BACKUP_KEY);
     expect(renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />))
-      .not.toContain('is incomplete:');
+      .not.toContain('was incomplete because');
+    expect(renderToStaticMarkup(<SettingsSheet onClose={noop} onStorage={noop} onAppearance={noop} onBackup={noop} />))
+      .not.toContain('Automatic backup incomplete');
   });
 
   it('offers a browser-origin recovery path without claiming it can read the old origin', () => {

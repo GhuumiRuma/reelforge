@@ -306,7 +306,7 @@ describe('Microsoft storage connections', () => {
 });
 
 describe('Azure container connections', () => {
-  it('notifies subscribers about remembered connection changes in another tab', () => {
+  it('notifies subscribers about remembered connection changes and clears in another tab', () => {
     const events = new EventTarget();
     const sessionStorage = new MemoryStorage();
     const localStorage = new MemoryStorage();
@@ -326,6 +326,12 @@ describe('Azure container connections', () => {
 
       expect(changed).toHaveBeenCalledOnce();
       expect(cloudConnectionRevision()).toBeGreaterThan(0);
+
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: null,
+        storageArea: localStorage,
+      }));
+      expect(changed).toHaveBeenCalledTimes(2);
     } finally {
       unsubscribe();
     }
@@ -351,7 +357,39 @@ describe('Azure container connections', () => {
         key: CLOUD_STORAGE_KEY,
         storageArea: sessionStorage,
       }));
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: null,
+        storageArea: sessionStorage,
+      }));
       expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('invalidates conservatively when local storage becomes inaccessible but ignores known session events', () => {
+    const events = new EventTarget();
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    Object.defineProperties(events, {
+      localStorage: { configurable: true, get: () => { throw new Error('blocked'); } },
+      sessionStorage: { configurable: true, value: sessionStorage },
+    });
+    vi.stubGlobal('window', events);
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+
+    try {
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: sessionStorage,
+      }));
+      expect(changed).not.toHaveBeenCalled();
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: localStorage,
+      }));
+      expect(changed).toHaveBeenCalledOnce();
     } finally {
       unsubscribe();
     }

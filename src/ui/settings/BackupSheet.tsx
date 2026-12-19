@@ -765,8 +765,9 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         <p className="note">{lastBackup ? <>Last backup: <b>{ago(lastBackup)}</b></> : incompleteAutoBackup ? 'No complete backup recorded yet.' : 'You haven’t made a backup yet.'}</p>
         {incompleteAutoBackup && (
           <p className="error-text" role="alert">
-            The automatic backup saved {ago(incompleteAutoBackup.at)} is incomplete: {incompleteAutoBackup.missing}{' '}
-            {incompleteAutoBackup.missing === 1 ? 'file is' : 'files are'} missing and cannot be restored.
+            The automatic backup attempt {ago(incompleteAutoBackup.at)} was incomplete because {incompleteAutoBackup.missing}{' '}
+            referenced {incompleteAutoBackup.missing === 1 ? 'file is' : 'files are'} unavailable. No archive was saved
+            or uploaded. Reelly? will retry about once an hour while automatic backups are enabled and the app is open.
           </p>
         )}
         <AutomaticBackupSettings cloud={cloud} />

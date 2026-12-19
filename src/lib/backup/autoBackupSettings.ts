@@ -152,6 +152,19 @@ export function saveAutoBackupSettings(settings: AutoBackupSettings): void {
 /** Stable React subscription snapshot for setting changes in this or another tab. */
 export const autoBackupSettingsRevision = (): number => revision;
 
+function isLocalStorageEvent(event: StorageEvent): boolean {
+  if (!event.storageArea) return true;
+  try {
+    return event.storageArea === window.localStorage;
+  } catch {
+    try {
+      return event.storageArea !== window.sessionStorage;
+    } catch {
+      return true;
+    }
+  }
+}
+
 /** Subscribes to schedule changes made here and through browser storage events. */
 export function subscribeAutoBackupSettings(listener: () => void): () => void {
   if (
@@ -163,13 +176,7 @@ export function subscribeAutoBackupSettings(listener: () => void): () => void {
   }
   const changed = (event: StorageEvent) => {
     if (event.key !== AUTO_BACKUP_SETTINGS_KEY && event.key !== null) return;
-    if (event.storageArea) {
-      try {
-        if (event.storageArea !== window.localStorage) return;
-      } catch {
-        // If local storage became inaccessible, revalidation will safely disable the schedule.
-      }
-    }
+    if (!isLocalStorageEvent(event)) return;
     revision++;
     listener();
   };

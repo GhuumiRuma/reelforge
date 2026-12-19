@@ -92,7 +92,7 @@ const liveEnv = (): ReminderEnv => ({
 
 let volatileLastBackupAt: number | null = null;
 let volatileLastAutoBackupAt: number | null = null;
-let volatileIncompleteAutoBackup: IncompleteAutoBackup | null = null;
+let volatileIncompleteAutoBackup: IncompleteAutoBackup | null | undefined;
 
 export interface IncompleteAutoBackup {
   at: number;
@@ -140,10 +140,8 @@ export function readIncompleteAutoBackup(env?: Pick<ReminderEnv, 'read'>): Incom
       stored = null;
     }
   }
-  if (env === undefined && volatileIncompleteAutoBackup !== null) {
-    return stored === null
-      ? volatileIncompleteAutoBackup
-      : (stored.at >= volatileIncompleteAutoBackup.at ? stored : volatileIncompleteAutoBackup);
+  if (env === undefined && volatileIncompleteAutoBackup !== undefined) {
+    return volatileIncompleteAutoBackup;
   }
   return stored;
 }
@@ -160,44 +158,55 @@ export function markBackedUp(env?: Pick<ReminderEnv, 'write' | 'now'>): void {
 }
 
 /**
- * Records a scheduled full backup.
- * Complete archives refresh the shared and scheduled timestamps; incomplete archives are kept
- * separately so they neither dismiss the update reminder nor postpone the next retry.
+ * Records an incomplete scheduled archive without treating it as a backup.
+ * The status remains visible and the successful-backup timestamps stay unchanged.
+ */
+export function markAutoBackupIncomplete(
+  missing: number,
+  env?: Pick<ReminderEnv, 'write' | 'now'>,
+): void {
+  const target = env ?? liveEnv();
+  const count = Math.floor(missing);
+  if (!Number.isFinite(missing) || count < 1) throw new TypeError('Missing-file count must be positive.');
+  const incomplete = { at: target.now, missing: count };
+  if (env) {
+    target.write(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify(incomplete));
+  } else {
+    try {
+      localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify(incomplete));
+      volatileIncompleteAutoBackup = undefined;
+    } catch {
+      volatileIncompleteAutoBackup = incomplete;
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(INCOMPLETE_AUTO_BACKUP_CHANGED_EVENT));
+  }
+}
+
+/**
+ * Records a successful scheduled full backup and clears any previous incomplete attempt.
  */
 export function markAutoBackedUp(
   env?: Pick<ReminderEnv, 'write' | 'now'>,
   missing = 0,
 ): void {
-  const target = env ?? liveEnv();
   if (missing > 0) {
-    const incomplete = { at: target.now, missing: Math.floor(missing) };
-    if (env) {
-      target.write(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify(incomplete));
-    } else {
-      try {
-        localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify(incomplete));
-        volatileIncompleteAutoBackup = null;
-      } catch {
-        volatileIncompleteAutoBackup = incomplete;
-      }
-    }
-    // An incomplete archive must retry on the normal schedule, so it deliberately
-    // does not update success timestamps or clear the launch reminder.
-  } else {
-    target.write(LAST_BACKUP_KEY, String(target.now));
-    target.write(LAST_AUTO_BACKUP_KEY, String(target.now));
-    target.write(INCOMPLETE_AUTO_BACKUP_KEY, '');
-    answerReminder();
-    if (env === undefined) {
-      volatileLastBackupAt = target.now;
-      volatileLastAutoBackupAt = target.now;
-      volatileIncompleteAutoBackup = null;
-    }
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
-    }
+    markAutoBackupIncomplete(missing, env);
+    return;
+  }
+  const target = env ?? liveEnv();
+  target.write(LAST_BACKUP_KEY, String(target.now));
+  target.write(LAST_AUTO_BACKUP_KEY, String(target.now));
+  target.write(INCOMPLETE_AUTO_BACKUP_KEY, '');
+  answerReminder();
+  if (env === undefined) {
+    volatileLastBackupAt = target.now;
+    volatileLastAutoBackupAt = target.now;
+    volatileIncompleteAutoBackup = null;
   }
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
     window.dispatchEvent(new Event(INCOMPLETE_AUTO_BACKUP_CHANGED_EVENT));
   }
 }
@@ -211,7 +220,9 @@ export function subscribeIncompleteAutoBackup(listener: () => void): () => void 
   if (typeof window === 'undefined') return () => {};
   const changed = () => { incompleteRevision++; listener(); };
   const stored = (event: StorageEvent) => {
-    if (event.key === INCOMPLETE_AUTO_BACKUP_KEY || event.key === null) changed();
+    if (event.key !== INCOMPLETE_AUTO_BACKUP_KEY && event.key !== null) return;
+    volatileIncompleteAutoBackup = undefined;
+    changed();
   };
   window.addEventListener(INCOMPLETE_AUTO_BACKUP_CHANGED_EVENT, changed);
   window.addEventListener('storage', stored);

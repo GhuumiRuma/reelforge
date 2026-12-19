@@ -4,6 +4,12 @@ const BACKUP_LOCK_NAME = 'reelforge-backup-activity';
 
 let owner: BackupActivityOwner | null = null;
 
+function webLocksUnavailable(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const name = (error as { name?: unknown }).name;
+  return name === 'SecurityError' || name === 'NotAllowedError' || name === 'NotSupportedError';
+}
+
 /** Reserves this page's backup/restore pipeline. The returned release is idempotent. */
 export function claimBackupActivity(next: BackupActivityOwner): (() => void) | null {
   if (owner) return null;
@@ -19,8 +25,15 @@ export async function claimBackupActivityCoordinated(next: BackupActivityOwner):
   const releaseLocal = claimBackupActivity(next);
   if (!releaseLocal) return null;
 
-  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  if (!locks) return releaseLocal;
+  let locks: LockManager | undefined;
+  try {
+    locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  } catch (error) {
+    if (webLocksUnavailable(error)) return releaseLocal;
+    releaseLocal();
+    throw error;
+  }
+  if (!locks || typeof locks.request !== 'function') return releaseLocal;
 
   let releaseLock = () => {};
   let acquired = false;
@@ -49,12 +62,13 @@ export async function claimBackupActivityCoordinated(next: BackupActivityOwner):
         await lockReleased;
       }).catch((error: unknown) => {
         if (acquired) release();
-        else releaseLocal();
         reject(error);
       });
     });
   } catch (error) {
-    releaseLocal();
+    if (!acquired && webLocksUnavailable(error)) return releaseLocal;
+    if (acquired) release();
+    else releaseLocal();
     throw error;
   }
 }

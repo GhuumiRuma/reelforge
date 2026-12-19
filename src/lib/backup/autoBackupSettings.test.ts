@@ -76,7 +76,7 @@ describe('automatic backup settings', () => {
     }
   });
 
-  it('notifies on a local storage clear but ignores session storage events', () => {
+  it('notifies on local schedule changes and clears but ignores session storage events', () => {
     const target = new EventTarget();
     const localStorage = { clear: vi.fn() };
     const sessionStorage = { clear: vi.fn() };
@@ -87,6 +87,48 @@ describe('automatic backup settings', () => {
     try {
       target.dispatchEvent(Object.assign(new Event('storage'), {
         key: null,
+        storageArea: sessionStorage,
+      }));
+      expect(listener).not.toHaveBeenCalled();
+      target.dispatchEvent(Object.assign(new Event('storage'), {
+        key: 'another-setting',
+        storageArea: localStorage,
+      }));
+      expect(listener).not.toHaveBeenCalled();
+      target.dispatchEvent(Object.assign(new Event('storage'), {
+        key: AUTO_BACKUP_SETTINGS_KEY,
+        storageArea: sessionStorage,
+      }));
+      expect(listener).not.toHaveBeenCalled();
+      target.dispatchEvent(Object.assign(new Event('storage'), {
+        key: AUTO_BACKUP_SETTINGS_KEY,
+        storageArea: localStorage,
+      }));
+      expect(listener).toHaveBeenCalledOnce();
+      target.dispatchEvent(Object.assign(new Event('storage'), {
+        key: null,
+        storageArea: localStorage,
+      }));
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('invalidates conservatively when local storage becomes inaccessible but ignores known session events', () => {
+    const target = new EventTarget();
+    const localStorage = { clear: vi.fn() };
+    const sessionStorage = { clear: vi.fn() };
+    Object.defineProperties(target, {
+      localStorage: { configurable: true, get: () => { throw new Error('blocked'); } },
+      sessionStorage: { configurable: true, value: sessionStorage },
+    });
+    vi.stubGlobal('window', target);
+    const listener = vi.fn();
+    const unsubscribe = subscribeAutoBackupSettings(listener);
+    try {
+      target.dispatchEvent(Object.assign(new Event('storage'), {
+        key: AUTO_BACKUP_SETTINGS_KEY,
         storageArea: sessionStorage,
       }));
       expect(listener).not.toHaveBeenCalled();
