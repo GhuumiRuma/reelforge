@@ -200,6 +200,39 @@ describe('editor durable saves', () => {
     await expect(flushSaveChecked()).resolves.toBeUndefined();
   });
 
+  it('drains an edit queued while a checked flush waits for an in-flight write', async () => {
+    let resolveFirst!: () => void;
+    let rejectLater!: (error: Error) => void;
+    harness.saveProject
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectLater = reject; }))
+      .mockResolvedValue();
+
+    const project = newProject('Original');
+    useEditor.getState().open(project);
+    useEditor.getState().apply((draft) => { draft.name = 'First'; });
+    flushSave();
+    await vi.waitFor(() => expect(harness.saveProject).toHaveBeenCalledTimes(1));
+
+    let finished = false;
+    const checked = flushSaveChecked().finally(() => { finished = true; });
+    const assertion = expect(checked).rejects.toThrow('later write failed');
+    await Promise.resolve();
+    expect(finished).toBe(false);
+
+    useEditor.getState().apply((draft) => { draft.name = 'Queued during flush'; });
+    resolveFirst();
+    await vi.waitFor(() => expect(harness.saveProject).toHaveBeenCalledTimes(2));
+    expect(finished).toBe(false);
+    expect(harness.saveProject.mock.calls[1][0]).toMatchObject({ name: 'Queued during flush' });
+
+    rejectLater(new Error('later write failed'));
+    await assertion;
+
+    useEditor.getState().apply((draft) => { draft.name = 'Recovered'; });
+    await expect(flushSaveChecked()).resolves.toBeUndefined();
+  });
+
   it('drains a queued save without blocking on failure so a later deletion can win', async () => {
     harness.saveProject.mockRejectedValueOnce(new Error('write failed'));
     const project = newProject('Project');
