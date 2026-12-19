@@ -128,12 +128,12 @@ const errorText = errorMessage;
 const RETRY_DELAYS_MS = [150, 600];
 
 /** Retries a flaky Documents read (Android can briefly refuse to open a file another process is scanning). */
-async function retried<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+async function retried<T>(work: () => Promise<T>, signal?: AbortSignal, retryable: (error: unknown) => boolean = () => true): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await work();
     } catch (error) {
-      if (isAbortError(error) || attempt >= RETRY_DELAYS_MS.length) throw error;
+      if (isAbortError(error) || attempt >= RETRY_DELAYS_MS.length || !retryable(error)) throw error;
       throwIfAborted(signal);
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     }
@@ -181,6 +181,11 @@ interface RecoveryRead {
   failure?: unknown;
   /** The first recovery file Android denies this app. Such files are left as they are, and so are their chunks. */
   denied?: unknown;
+  /**
+   * The newest modification time among denied files (Android still lets the app stat them). Chunks are written before
+   * any manifest that refers to them, so only unused chunks up to this time need to stay for a denied file's sake.
+   */
+  deniedAt?: number;
   aliasWarning?: unknown;
 }
 
@@ -211,11 +216,17 @@ async function readManifestGroup(
   const seen = new Set<string>();
   let failure: unknown = null;
   let denied: unknown = null;
+  let deniedAt = Number.NEGATIVE_INFINITY;
   for (let index = 0; index < paths.length; index++) {
     throwIfAborted(options.signal);
     const path = paths[index]!;
     try {
-      const text = await retried(() => nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES), options.signal);
+      // A tolerated denied file is skipped without waiting: it stays denied, and retrying would slow every sync.
+      const text = await retried(
+        () => nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES),
+        options.signal,
+        (error) => !(tolerateDenied && isDocumentsPermissionError(error)),
+      );
       if (text === null) {
         if (index >= manifestPaths.length) failure ??= new Error(`An enumerated recovery head could not be read: ${path}`);
         continue;
@@ -230,8 +241,11 @@ async function readManifestGroup(
       if (isAbortError(error)) throw error;
       // One unreadable or damaged head must not hide the others; they are merged by record version.
       console.warn(`Skipping an unreadable recovery manifest: ${path}`, error);
-      if (tolerateDenied && isDocumentsPermissionError(error)) denied ??= error;
-      else if (failure === null || isDocumentsPermissionError(error)) failure = error;
+      if (tolerateDenied && isDocumentsPermissionError(error)) {
+        denied ??= error;
+        const info = await nativeFileInfo(path).catch(() => null);
+        deniedAt = Math.max(deniedAt, info?.mtime ?? Number.POSITIVE_INFINITY);
+      } else if (failure === null || isDocumentsPermissionError(error)) failure = error;
     }
     progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
   }
@@ -240,7 +254,7 @@ async function readManifestGroup(
     ...(manifests.length ? mergeSnapshotRecords(manifests) : { records: [], settings: {}, token: '' }),
     complete: failure === null,
     ...(failure ? { failure } : {}),
-    ...(denied ? { denied } : {}),
+    ...(denied ? { denied, deniedAt } : {}),
   };
 }
 
@@ -253,7 +267,7 @@ function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
     token: [primary.token, alias.token].filter(Boolean).join('|'),
     complete: primary.complete,
     ...(primary.failure ? { failure: primary.failure } : {}),
-    ...(primary.denied ? { denied: primary.denied } : {}),
+    ...(primary.denied ? { denied: primary.denied, deniedAt: primary.deniedAt } : {}),
     ...(!alias.complete && alias.failure ? { aliasWarning: alias.failure } : {}),
   };
 }
@@ -282,11 +296,12 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<Recov
   if (!legacy) return current;
   const failure = current.failure ?? legacy.failure;
   const denied = legacy.denied ?? current.denied;
+  const deniedAt = Math.max(current.deniedAt ?? Number.NEGATIVE_INFINITY, legacy.deniedAt ?? Number.NEGATIVE_INFINITY);
   return {
     ...legacy,
     complete: current.complete && legacy.complete,
     ...(failure ? { failure } : {}),
-    ...(denied ? { denied } : {}),
+    ...(denied ? { denied, deniedAt } : {}),
   };
 }
 
@@ -585,6 +600,19 @@ async function publishJson(paths: string[], text: string): Promise<void> {
   throw failure ?? new Error(`Android denies this app every name for ${paths[0]}.`);
 }
 
+/**
+ * Publishes the canonical manifest when it can. Heads alone are enough to recover from, and every canonical name can
+ * end up denied after several reinstalls, so a canonical copy that can't be written doesn't fail the mirror.
+ */
+async function publishCanonical(text: string): Promise<void> {
+  try {
+    await publishJson(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), text);
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    console.warn('Could not publish the canonical recovery manifest.', error);
+  }
+}
+
 async function requireRecoverySpace(required: number): Promise<void> {
   if (required <= 0) return;
   const available = await nativeLibraryFreeBytes();
@@ -631,7 +659,7 @@ async function publishSnapshot(
   const manifest = await createLibraryManifest(snapshot, settings, { build: BUILD_ID, writer: actor });
   const text = JSON.stringify(manifest);
   await publishJson(recoveryFileNames(`${NATIVE_LIBRARY_HEADS}/${actor}.json`), text);
-  await publishJson(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), text);
+  await publishCanonical(text);
   progress(options, 'write', 1, 'Recovery copy updated');
   return { manifest, bytes: new TextEncoder().encode(text).byteLength };
 }
@@ -807,7 +835,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
   const actor = currentLibraryActor();
   const manifest = await createLibraryManifest(records, settings, { build: BUILD_ID, writer: actor });
   const text = JSON.stringify(manifest);
-  await publishJson(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), text);
+  await publishCanonical(text);
   return manifest;
 }
 
@@ -831,7 +859,8 @@ function referencedChunkPaths(records: LibrarySnapshotRecord[]): Set<string> {
 const leftoverChunkWrite = (entry: NativeFileEntry) =>
   entry.type === 'file' && (entry.name.startsWith('.') || entry.name.endsWith('.writing'));
 
-async function cleanupOldChunks(records: LibrarySnapshotRecord[]): Promise<void> {
+/** Removes leftover temporary files and chunks unused for a while, keeping any chunk written up to `keepUpTo`. */
+async function cleanupOldChunks(records: LibrarySnapshotRecord[], keepUpTo = Number.NEGATIVE_INFINITY): Promise<void> {
   const entries = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
   const cutoff = Date.now() - CLEANUP_AGE_MS;
   const used = referencedChunkPaths(records);
@@ -840,7 +869,7 @@ async function cleanupOldChunks(records: LibrarySnapshotRecord[]): Promise<void>
       .filter(
         (entry) =>
           leftoverChunkWrite(entry) ||
-          (entry.type === 'file' && entry.mtime < cutoff && !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`)),
+          (entry.type === 'file' && entry.mtime < cutoff && entry.mtime > keepUpTo && !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`)),
       )
       .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
   );
@@ -960,8 +989,8 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const latest = await readRecoveryManifests(options);
   if (latest?.complete !== false) {
     remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);
-    // While any recovery file is denied, chunks stay: that file may still refer to them.
-    if (latest && !latest.denied) await cleanupOldChunks(latest.records);
+    // A denied recovery file may still refer to chunks written before it, so those stay.
+    if (latest) await cleanupOldChunks(latest.records, latest.deniedAt);
   }
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
   return { restored, mirrored: true, records: records.length, ...aliasWarning, ...skippedResult, ...deniedResult };

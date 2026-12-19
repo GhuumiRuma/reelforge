@@ -299,22 +299,44 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST.replace(/\.json$/, '-1.json'));
   });
 
-  it('restores from the fresh copy that replaced a denied manifest, and keeps chunks the denied file may need', async () => {
+  it('restores from the fresh copy that replaced a denied manifest, keeping only chunks the denied file may need', async () => {
     fake.local = [localProject()];
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, '{}');
+    fake.mtimes.set(NATIVE_LIBRARY_MANIFEST, 1000);
     fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
-    const oldChunk = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks/old.bin';
-    fake.binary.set(oldChunk, new Uint8Array([1]));
-    fake.mtimes.set(oldChunk, 1);
+    const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    // Unused chunks older than the denied manifest may be ones it refers to; later ones can't be.
+    fake.binary.set(`${chunks}/before.bin`, new Uint8Array([1]));
+    fake.mtimes.set(`${chunks}/before.bin`, 500);
+    fake.binary.set(`${chunks}/after.bin`, new Uint8Array([2]));
+    fake.mtimes.set(`${chunks}/after.bin`, 2000);
 
     await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
     expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toBe('{}');
-    expect(fake.binary.has(oldChunk)).toBe(true);
+    expect(fake.binary.has(`${chunks}/before.bin`)).toBe(true);
+    expect(fake.binary.has(`${chunks}/after.bin`)).toBe(false);
 
     fake.local = [];
     values.clear();
     await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
     expect(fake.merged.map((record) => record.id)).toEqual(['p1']);
+  });
+
+  it('keeps mirroring through heads when Android denies every canonical manifest name', async () => {
+    fake.local = [localProject()];
+    for (const name of ['manifest', 'manifest-1', 'manifest-2', 'manifest-3']) {
+      const path = NATIVE_LIBRARY_MANIFEST.replace(/manifest\.json$/, `${name}.json`);
+      fake.texts.set(path, '{}');
+      fake.permissionDenied.add(path);
+    }
+
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
+    expect(fake.writes).toEqual([`${NATIVE_LIBRARY_HEADS}/${fake.actor}.json`]);
+
+    fake.revision = '2';
+    fake.local.push(localProject('p2'));
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 2 });
+    expect(JSON.parse(fake.texts.get(`${NATIVE_LIBRARY_HEADS}/${fake.actor}.json`)!).records.map((record: { id: string }) => record.id)).toEqual(['p1', 'p2']);
   });
 
   it('publishes this install’s head under a spare name when Android denies the old one', async () => {

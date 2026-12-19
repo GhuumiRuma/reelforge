@@ -327,14 +327,16 @@ and this install's head becomes `heads/<actor-id>-1.json`. Reads include those
 names.
 
 Denied files, including an older build's shared-location manifest, heads or
-single-file backup, don't stop the mirror. Unused chunks are only cleaned while
-no recovery file is denied, since a denied file may still refer to them. Home
-explains denied files only while the local library is empty: they then probably
-hold the only copy, typically after a reinstall. A damaged or vanished file
-still keeps the mirror from publishing. A recovery record that can't be
-restored, for example because its chunk is denied, is reported and carried
-unchanged into the next published copy. The mirror keeps updating, and that
-record's chunks stay referenced.
+single-file backup, don't stop the mirror, and reads don't wait on them. Unused
+chunks no newer than a denied file stay, since that file may still refer to
+them. Chunks are written before any manifest that refers to them. If every
+canonical name is denied, the heads alone carry the copy. Home explains denied
+files only while the local library is empty: they then probably hold the only
+copy, typically after a reinstall. A damaged or vanished file still keeps the
+mirror from publishing. A recovery record that can't be restored, for example
+because its chunk is denied, is reported and carried unchanged into the next
+published copy. The mirror keeps updating, and that record's chunks stay
+referenced.
 
 Each project, folder, media record and clip has a logical `(clock, actor)`
 version. Deletions have tombstones, including media collected after project
