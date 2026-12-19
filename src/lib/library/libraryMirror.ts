@@ -69,6 +69,8 @@ const LEGACY_MAGIC = new TextEncoder().encode('RFBACKUP');
 const MAX_HEADS = 256;
 const CLEANUP_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MIRROR_FREE_SPACE_RESERVE_BYTES = 64 * 1024 * 1024;
+/** Spare names for the canonical manifest and this install's head, used when Android denies the app the original. */
+const RECOVERY_FILE_SPARES = 3;
 
 export const LIBRARY_SYNC_ERROR_EVENT = 'reelforge:library-sync-error';
 export const LIBRARY_SYNC_PROGRESS_EVENT = 'reelforge:library-sync-progress';
@@ -170,29 +172,52 @@ function mergeSnapshotRecords(manifests: LibrarySnapshotManifest[]): { records: 
   return { records: sortedRecords([...records.values()]), settings, token: tokens.join('|') };
 }
 
+interface RecoveryRead {
+  records: LibrarySnapshotRecord[];
+  settings: Record<string, string>;
+  token: string;
+  /** False when a recovery file was damaged or vanished while it was read: publishing then could hide its records. */
+  complete: boolean;
+  failure?: unknown;
+  /** The first recovery file Android denies this app. Such files are left as they are, and so are their chunks. */
+  denied?: unknown;
+  aliasWarning?: unknown;
+}
+
+/** A recovery JSON file's name, then the spare names its copy moves to when Android denies this app the file. */
+function recoveryFileNames(path: string): string[] {
+  return [path, ...Array.from({ length: RECOVERY_FILE_SPARES }, (_, index) => path.replace(/\.json$/, `-${index + 1}.json`))];
+}
+
+/**
+ * Reads and merges the manifests at `manifestPaths` (absent ones are skipped) and every head in `headsPath`. With
+ * `tolerateDenied`, a file Android denies this app doesn't make the read incomplete: older builds could leave such
+ * files, and a fresh copy is published under another name instead of stopping the mirror for good.
+ */
 async function readManifestGroup(
-  manifestPath: string,
+  manifestPaths: string[],
   headsPath: string,
   options: LibrarySyncOptions,
-): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string; complete: boolean; failure?: unknown } | null> {
-  const paths = [manifestPath];
+  tolerateDenied: boolean,
+): Promise<RecoveryRead | null> {
   const heads = (await nativeDirectory(headsPath))
     .filter((entry) => entry.type === 'file' && entry.name.endsWith('.json'))
     .map((entry) => `${headsPath}/${entry.name}`)
     .sort();
   if (heads.length > MAX_HEADS) throw new Error('Too many recovery heads are present for this Reelly? installation.');
-  paths.push(...heads);
+  const paths = [...manifestPaths, ...heads];
 
   const manifests: LibrarySnapshotManifest[] = [];
   const seen = new Set<string>();
   let failure: unknown = null;
+  let denied: unknown = null;
   for (let index = 0; index < paths.length; index++) {
     throwIfAborted(options.signal);
     const path = paths[index]!;
     try {
       const text = await retried(() => nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES), options.signal);
       if (text === null) {
-        if (index > 0) failure ??= new Error(`An enumerated recovery head could not be read: ${path}`);
+        if (index >= manifestPaths.length) failure ??= new Error(`An enumerated recovery head could not be read: ${path}`);
         continue;
       }
       const manifest = await parseLibraryManifest(text);
@@ -205,25 +230,18 @@ async function readManifestGroup(
       if (isAbortError(error)) throw error;
       // One unreadable or damaged head must not hide the others; they are merged by record version.
       console.warn(`Skipping an unreadable recovery manifest: ${path}`, error);
-      if (failure === null || isDocumentsPermissionError(error)) failure = error;
+      if (tolerateDenied && isDocumentsPermissionError(error)) denied ??= error;
+      else if (failure === null || isDocumentsPermissionError(error)) failure = error;
     }
     progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
   }
-  if (!manifests.length && !failure) return null;
+  if (!manifests.length && !failure && !denied) return null;
   return {
     ...(manifests.length ? mergeSnapshotRecords(manifests) : { records: [], settings: {}, token: '' }),
     complete: failure === null,
     ...(failure ? { failure } : {}),
+    ...(denied ? { denied } : {}),
   };
-}
-
-interface RecoveryRead {
-  records: LibrarySnapshotRecord[];
-  settings: Record<string, string>;
-  token: string;
-  complete: boolean;
-  failure?: unknown;
-  aliasWarning?: unknown;
 }
 
 function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
@@ -235,36 +253,40 @@ function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
     token: [primary.token, alias.token].filter(Boolean).join('|'),
     complete: primary.complete,
     ...(primary.failure ? { failure: primary.failure } : {}),
+    ...(primary.denied ? { denied: primary.denied } : {}),
     ...(!alias.complete && alias.failure ? { aliasWarning: alias.failure } : {}),
   };
 }
 
 async function readRecoveryManifests(options: LibrarySyncOptions): Promise<RecoveryRead | null> {
-  const current = await readManifestGroup(NATIVE_LIBRARY_MANIFEST, NATIVE_LIBRARY_HEADS, options);
+  const current = await readManifestGroup(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), NATIVE_LIBRARY_HEADS, options, true);
   let alias: RecoveryRead | null = null;
   let aliasWarning: unknown;
   try {
     const root = await nativeDirectory(NATIVE_LIBRARY_LEGACY_DIRECTORY);
     if (root.some((entry) => entry.name === NATIVE_LIBRARY_ALIAS_PACKAGE && entry.type === 'directory')) {
-      alias = await readManifestGroup(NATIVE_LIBRARY_ALIAS_MANIFEST, NATIVE_LIBRARY_ALIAS_HEADS, options);
+      alias = await readManifestGroup([NATIVE_LIBRARY_ALIAS_MANIFEST], NATIVE_LIBRARY_ALIAS_HEADS, options, false);
     }
   } catch (error) {
     if (isAbortError(error)) throw error;
     aliasWarning = error;
   }
-  if (current && (current.complete || current.records.length > 0)) {
+  if (current && (current.token !== '' || current.records.length > 0)) {
     if (alias?.complete) return withAlias(current, alias);
     if (alias?.records.length) return withAlias(current, alias);
     return aliasWarning ? { ...current, aliasWarning } : current;
   }
   if (alias?.complete || alias?.records.length) return current ? withAlias(current, alias) : alias;
-  const legacy = await readManifestGroup(NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_LEGACY_HEADS, options);
+  const legacy = await readManifestGroup([NATIVE_LIBRARY_LEGACY_MANIFEST], NATIVE_LIBRARY_LEGACY_HEADS, options, true);
   if (!current) return legacy ?? (aliasWarning ? { records: [], settings: {}, token: '', complete: false, failure: aliasWarning } : null);
   if (!legacy) return current;
+  const failure = current.failure ?? legacy.failure;
+  const denied = legacy.denied ?? current.denied;
   return {
     ...legacy,
-    complete: false,
-    failure: isDocumentsPermissionError(legacy.failure) ? legacy.failure : current.failure ?? legacy.failure,
+    complete: current.complete && legacy.complete,
+    ...(failure ? { failure } : {}),
+    ...(denied ? { denied } : {}),
   };
 }
 
@@ -533,6 +555,36 @@ async function readAllowedSettings(): Promise<Record<string, string>> {
   return settings;
 }
 
+/** Whether a recovery file is there but Android denies this app access to it. */
+async function deniedFile(path: string): Promise<boolean> {
+  try {
+    const info = await nativeFileInfo(path);
+    if (info && info.size > 0) await nativeReadRange(path, 0, 1);
+    return false;
+  } catch (error) {
+    return isDocumentsPermissionError(error);
+  }
+}
+
+/**
+ * Publishes recovery JSON under the first of `paths` this app can still replace. An older build could leave a file
+ * Android now denies this app (see settleNativeFile); it is left as it is and the next name is used instead.
+ */
+async function publishJson(paths: string[], text: string): Promise<void> {
+  let failure: unknown = null;
+  for (const path of paths) {
+    if (await deniedFile(path)) continue;
+    try {
+      await nativeReplaceText(path, text);
+      return;
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      failure ??= error;
+    }
+  }
+  throw failure ?? new Error(`Android denies this app every name for ${paths[0]}.`);
+}
+
 async function requireRecoverySpace(required: number): Promise<void> {
   if (required <= 0) return;
   const available = await nativeLibraryFreeBytes();
@@ -578,8 +630,8 @@ async function publishSnapshot(
   const actor = currentLibraryActor();
   const manifest = await createLibraryManifest(snapshot, settings, { build: BUILD_ID, writer: actor });
   const text = JSON.stringify(manifest);
-  await nativeReplaceText(`${NATIVE_LIBRARY_HEADS}/${actor}.json`, text);
-  await nativeReplaceText(NATIVE_LIBRARY_MANIFEST, text);
+  await publishJson(recoveryFileNames(`${NATIVE_LIBRARY_HEADS}/${actor}.json`), text);
+  await publishJson(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), text);
   progress(options, 'write', 1, 'Recovery copy updated');
   return { manifest, bytes: new TextEncoder().encode(text).byteLength };
 }
@@ -755,7 +807,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
   const actor = currentLibraryActor();
   const manifest = await createLibraryManifest(records, settings, { build: BUILD_ID, writer: actor });
   const text = JSON.stringify(manifest);
-  await nativeReplaceText(NATIVE_LIBRARY_MANIFEST, text);
+  await publishJson(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), text);
   return manifest;
 }
 
@@ -819,9 +871,16 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   }
   let recovery = recoveryRead;
   const incomplete = recoveryRead?.complete === false;
+  let denied = recoveryRead?.denied;
   if (!incomplete && (!recovery || (!recovery.records.length && !recovery.token))) {
-    const legacy = await migrateLegacyRecovery(options);
-    if (legacy) recovery = { ...mergeSnapshotRecords([legacy]), complete: true };
+    try {
+      const legacy = await migrateLegacyRecovery(options);
+      if (legacy) recovery = { ...mergeSnapshotRecords([legacy]), complete: true, ...(denied ? { denied } : {}) };
+    } catch (error) {
+      // An older build's single-file copy that Android denies this app is left where it is, like other denied files.
+      if (isAbortError(error) || !isDocumentsPermissionError(error)) throw error;
+      denied ??= error;
+    }
   }
 
   let restored = 0;
@@ -853,14 +912,15 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   if (incomplete) {
     // A readable subset can be restored, but publishing it could erase records hidden by unreadable heads.
     const records = (await listLocalLibraryRecords()).length;
-    if (isDocumentsPermissionError(recoveryRead?.failure)) {
+    const refused = denied ?? recoveryRead?.failure;
+    if (isDocumentsPermissionError(refused)) {
       return {
         restored,
         mirrored: false,
         records,
         ...(skipped > 0 ? { skipped } : {}),
         permissionRequired: true,
-        warning: friendlyError(recoveryRead?.failure),
+        warning: friendlyError(refused),
       };
     }
     return {
@@ -877,12 +937,15 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const token = recovery?.token ?? '';
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
   const aliasWarning = recoveryRead?.aliasWarning ? { warning: friendlyError(recoveryRead.aliasWarning) } : {};
+  // Denied files don't stop the mirror. They are explained only while nothing local could be kept safe, which is
+  // when they probably hold the only copy, typically after a reinstall.
+  const deniedResult = denied && records.length === 0 ? { permissionRequired: true, warning: friendlyError(denied) } : {};
   const unchanged =
     stored(IMPORTED_SNAPSHOT_KEY) === token && stored(MIRRORED_REVISION_KEY) === (revision ?? 'untracked') && token !== '';
   if (records.length > 0 && unchanged) {
     return { restored, mirrored: false, records: records.length, ...aliasWarning, ...skippedResult };
   }
-  if (records.length === 0 && recovery === null) return { restored, mirrored: false, records: 0 };
+  if (records.length === 0 && recovery === null) return { restored, mirrored: false, records: 0, ...deniedResult };
 
   let published: Awaited<ReturnType<typeof publishSnapshot>>;
   try {
@@ -897,10 +960,11 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const latest = await readRecoveryManifests(options);
   if (latest?.complete !== false) {
     remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);
-    if (latest) await cleanupOldChunks(latest.records);
+    // While any recovery file is denied, chunks stay: that file may still refer to them.
+    if (latest && !latest.denied) await cleanupOldChunks(latest.records);
   }
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
-  return { restored, mirrored: true, records: records.length, ...aliasWarning, ...skippedResult };
+  return { restored, mirrored: true, records: records.length, ...aliasWarning, ...skippedResult, ...deniedResult };
 }
 
 /** Serializes concurrent sync requests and exposes bounded progress. */

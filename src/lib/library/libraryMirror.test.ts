@@ -75,8 +75,10 @@ vi.mock('../platform/native', () => ({
     return fake.texts.get(path) ?? null;
   },
   nativeReadRange: async (path: string, offset: number, length: number) => {
-    fake.rangeReads++;
     if (fake.permissionDenied.has(path)) throw new Error(`open failed: EACCES (Permission denied): ${path}`);
+    const text = fake.texts.get(path);
+    if (text !== undefined) return new TextEncoder().encode(text).slice(offset, offset + length);
+    fake.rangeReads++;
     const bytes = fake.binary.get(path);
     if (!bytes) throw new Error(`Missing ${path}`);
     return bytes.slice(offset, offset + length);
@@ -89,6 +91,7 @@ vi.mock('../platform/native', () => ({
     return `file://${path}`;
   },
   nativeReplaceText: async (path: string, text: string) => {
+    if (fake.permissionDenied.has(path)) throw new Error(`rename failed: EACCES (Permission denied): ${path}`);
     fake.writes.push(path);
     const hook = fake.writeHook;
     fake.writeHook = null;
@@ -165,6 +168,17 @@ describe('the chunked native recovery mirror', () => {
     fake.rangeReads = 0;
     vi.stubGlobal('localStorage', storage);
     vi.stubGlobal('navigator', { storage: {} });
+  });
+
+  const localProject = (id = 'p1'): LocalLibraryRecord => ({
+    kind: 'project',
+    id,
+    deleted: false,
+    version: { clock: 10, actor: fake.actor },
+    value: {
+      id, name: 'Kept', createdAt: 1, updatedAt: 2, version: 1, aspect: '9:16', fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [],
+    },
   });
 
   it('publishes a per-install head and an atomic canonical manifest once', async () => {
@@ -270,18 +284,60 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.writes).toEqual([]);
   });
 
-  it('requests recovery permission again when Android reports EACCES during a manifest read', async () => {
+  it('publishes a fresh copy beside a manifest Android denies, explaining it while nothing is local', async () => {
     fake.permission = 'granted';
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, '{}');
     fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
 
     await expect(syncNativeLibrary()).resolves.toMatchObject({
       restored: 0,
-      mirrored: false,
+      mirrored: true,
       permissionRequired: true,
       warning: expect.stringContaining('Documents access is denied'),
     });
-    expect(fake.writes).toEqual([]);
+    expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toBe('{}');
+    expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST.replace(/\.json$/, '-1.json'));
+  });
+
+  it('restores from the fresh copy that replaced a denied manifest, and keeps chunks the denied file may need', async () => {
+    fake.local = [localProject()];
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, '{}');
+    fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
+    const oldChunk = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks/old.bin';
+    fake.binary.set(oldChunk, new Uint8Array([1]));
+    fake.mtimes.set(oldChunk, 1);
+
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
+    expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toBe('{}');
+    expect(fake.binary.has(oldChunk)).toBe(true);
+
+    fake.local = [];
+    values.clear();
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    expect(fake.merged.map((record) => record.id)).toEqual(['p1']);
+  });
+
+  it('publishes this install’s head under a spare name when Android denies the old one', async () => {
+    const head = `${NATIVE_LIBRARY_HEADS}/${fake.actor}.json`;
+    fake.local = [localProject()];
+    fake.texts.set(head, '{}');
+    fake.permissionDenied.add(head);
+
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
+    expect(fake.texts.get(head)).toBe('{}');
+    expect(JSON.parse(fake.texts.get(`${NATIVE_LIBRARY_HEADS}/${fake.actor}-1.json`)!).records.map((record: { id: string }) => record.id)).toEqual(['p1']);
+    expect(fake.texts.has(NATIVE_LIBRARY_MANIFEST)).toBe(true);
+  });
+
+  it('keeps mirroring when Android denies an older build’s single-file recovery copy', async () => {
+    fake.local = [localProject()];
+    const backupPath = 'ReelForge/Library/ReelForge-library.rfbackup';
+    fake.binary.set(backupPath, new Uint8Array(32));
+    fake.permissionDenied.add(backupPath);
+
+    await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
+    expect(fake.binary.get(backupPath)).toEqual(new Uint8Array(32));
+    expect(fake.texts.has(NATIVE_LIBRARY_MANIFEST)).toBe(true);
   });
 
   it.each([
@@ -767,16 +823,15 @@ describe('the chunked native recovery mirror', () => {
       fake.permissionDenied.add(head);
     }
 
-    const writes = fake.writes.length;
     await expect(syncNativeLibrary()).resolves.toMatchObject({
-      restored: 0, mirrored: !denied, skipped: 1,
+      restored: 0, mirrored: true, skipped: 1,
       ...(denied ? { permissionRequired: true } : {}),
       warning: expect.stringContaining(denied ? 'Documents access is denied' : 'integrity check'),
     });
     expect(fake.merged).toEqual([]);
-    // An unreadable head may hide records, so nothing is published; otherwise the damaged record is kept as it was.
-    if (denied) expect(fake.writes.length).toBe(writes);
-    else expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records).toEqual(manifest.records);
+    // The damaged record is kept as it was, and a head Android denies is left alone without stopping the mirror.
+    expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records).toEqual(manifest.records);
+    if (denied) expect(fake.texts.get(`${NATIVE_LIBRARY_HEADS}/denied.json`)).toBe('{}');
   });
 
   it('keeps mirroring past a chunk Android denies, carrying its record and chunk forward', async () => {
@@ -1182,18 +1237,6 @@ describe('the chunked native recovery mirror', () => {
       await vi.advanceTimersByTimeAsync(1200);
       await deniedHeadsSyncCompleted;
       expect(warnings).toEqual([expect.stringContaining('Documents access is denied')]);
-
-      fake.permissionDenied.clear();
-      fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
-      const deniedManifestSyncCompleted = waitForSyncCompletion();
-      target.dispatchEvent(new Event('online'));
-      await vi.advanceTimersByTimeAsync(1950);
-      // Web Crypto verifies the readable head outside the fake timer clock.
-      await deniedManifestSyncCompleted;
-      expect(warnings).toEqual([
-        expect.stringContaining('Documents access is denied'),
-        expect.stringContaining('Documents access is denied'),
-      ]);
     } finally {
       release();
       vi.useRealTimers();
