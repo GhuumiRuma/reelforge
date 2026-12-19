@@ -587,6 +587,23 @@ describe('Azure requests', () => {
     expect(ids[0]).not.toBe(ids[1]);
   });
 
+  it('keeps fallback block IDs the same width as UUID-based IDs', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('crypto', {});
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response(null, { status: 201 });
+    }));
+
+    await uploadAzureBlobAt(parseAzureContainerUrl(SAS), new Blob(['backup']), 'backups/shared.rfbackup');
+
+    const ids = calls
+      .filter((url) => url.includes('comp=block&'))
+      .map((url) => atob(new URL(url).searchParams.get('blockid')!));
+    expect(ids).toHaveLength(1);
+    expect(ids[0]).toHaveLength(45);
+  });
+
   it('does not publish a blob when upload is cancelled between blocks', async () => {
     const calls: string[] = [];
     const controller = new AbortController();

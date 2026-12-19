@@ -601,9 +601,14 @@ function blobUrl(connection: AzureBlobConnection, name: string): URL {
 }
 
 function uniqueUploadBlockPrefix(): string {
-  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+  let value: string;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    value = crypto.randomUUID().replace(/-/g, '');
+  } else {
+    value = `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`.slice(-32);
+  }
+  const hex = value.padStart(32, '0').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function blockId(value: string): string {

@@ -172,6 +172,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       }
       throw new Error(recovery.warning || 'The recovery library could not be fully read.');
     }
+    await flushSaveChecked();
     ensureDestination();
     const sink = new BlobSink();
     const summary = await writeBackup(appStore, sink, {
