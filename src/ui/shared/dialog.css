@@ -71,6 +71,10 @@
   color: var(--accent);
 }
 
+#app-feedback {
+  display: contents;
+}
+
 .toasts {
   position: fixed;
   z-index: 70;

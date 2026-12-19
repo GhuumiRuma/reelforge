@@ -14,8 +14,12 @@
   animation: fade-in 200ms ease-out;
 }
 
-.scrim.compact {
-  background: transparent;
+.modal-layer.compact {
+  pointer-events: none;
+}
+
+.modal-layer.compact > .sheet {
+  pointer-events: auto;
 }
 
 .sheet {

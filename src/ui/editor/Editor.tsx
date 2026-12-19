@@ -243,9 +243,10 @@ function useShortcuts(active: boolean) {
     if (!active) return;
     /** Translates one unconsumed keyboard event into playback, history, or edit actions. */
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || top()?.modal) return;
+      const overlay = top();
+      if (e.defaultPrevented || e.isComposing || overlay?.modal) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (overlay?.element?.contains(target) || target?.closest('input, textarea, select, [contenteditable="true"], #app-feedback')) return;
       const s = useEditor.getState();
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key;

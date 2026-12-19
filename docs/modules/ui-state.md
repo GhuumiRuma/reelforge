@@ -279,12 +279,17 @@ performed on unmount.
 ## Sheets and heavy operations
 
 `Sheet` uses the same `Modal` as confirmations, prompts and menus. Each layer
-renders in a portal beside the app, makes the app or preceding layer inert,
-wraps Tab and Shift+Tab, and restores focus to its opener. The first enabled
-control receives focus unless the sheet specifies `initialFocus`, as the text
-editor does to keep the iOS keyboard open. Both sheet sizes are modal; the
-compact scrim is transparent so the video remains visible. The header, scrim,
-Escape and Back all honor the same busy message or close veto.
+renders in a portal beside the app. Compact editing panels have no scrim or
+Tab trap, so the preview and transport remain interactive. Tall sheets,
+busy sheets and dialogs make the screen and lower layers inert and wrap Tab
+and Shift+Tab. A stable feedback portal moves into the active modal so live
+announcements, toast dismissal and recording controls stay accessible.
+
+The first enabled control receives focus unless the sheet specifies
+`initialFocus`, as the text editor does to keep the iOS keyboard open.
+Closing restores focus to the nearest surviving opener unless focus has
+already moved outside a compact panel. The header, scrim, Escape and Back
+all honor the same busy message or close veto.
 
 `DialogHost` renders only the first request in a FIFO queue. Opening a second
 dialog does not cancel the first, reset its input or take focus. A prompt

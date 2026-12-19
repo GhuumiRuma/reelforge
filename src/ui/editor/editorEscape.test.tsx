@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 const harness = vi.hoisted(() => ({
   effects: [] as (() => void | (() => void))[],
   cleanups: [] as (() => void)[],
-  stateValues: ['ready', false, false] as unknown[],
+  stateValues: [] as unknown[],
   selectedId: 'clip' as string | null,
   undo: vi.fn(),
   select: vi.fn((id: string | null) => { harness.selectedId = id; }),
@@ -44,10 +44,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('clears selection on Escape with the Android guard, but closes a surface first', async () => {
+async function mountEditor() {
+  vi.resetModules();
+  vi.clearAllMocks();
+  harness.stateValues = ['ready', false, false];
+  harness.selectedId = 'clip';
   vi.useFakeTimers();
   vi.stubGlobal('window', new EventTarget());
-  vi.stubGlobal('Element', class {});
+  vi.stubGlobal('Element', class { closest() { return null; } });
   vi.stubGlobal('HTMLElement', class {});
   const historyBack = vi.fn();
   vi.stubGlobal('history', { pushState: vi.fn(), back: historyBack });
@@ -67,7 +71,29 @@ it('clears selection on Escape with the Android guard, but closes a surface firs
     const cleanup = effect();
     if (cleanup) harness.cleanups.push(cleanup);
   }
+  return { historyBack, pushBack, openOverlay };
+}
 
+it('keeps editor shortcuts off compact sheet controls without blocking the editor', async () => {
+  const { openOverlay } = await mountEditor();
+  const control = new Element();
+  const element = { contains: (target: Element) => target === control } as HTMLElement;
+  const release = openOverlay({ kind: 'sheet', modal: false, element, onClose: vi.fn() });
+  const keydown = (key: string, target: Element) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ctrlKey: key === 'z' });
+    Object.defineProperty(event, 'target', { value: target });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(keydown(' ', control)).toBe(false);
+  expect(keydown('ArrowLeft', control)).toBe(false);
+  expect(keydown('z', new Element())).toBe(true);
+  expect(harness.undo).toHaveBeenCalledOnce();
+  release();
+});
+
+it('clears selection on Escape with the Android guard, but closes a surface first', async () => {
+  const { historyBack, pushBack, openOverlay } = await mountEditor();
   const escape = () => {
     const event = new Event('keydown', { cancelable: true });
     Object.defineProperty(event, 'key', { value: 'Escape' });

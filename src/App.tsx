@@ -9,6 +9,7 @@ import { Camera } from './ui/camera/Camera';
 import { CloudExplorer } from './ui/cloud/explorer/CloudExplorer';
 import { Progress } from './ui/shared/common';
 import { DialogHost } from './ui/shared/dialog';
+import { FeedbackPortal } from './ui/shared/Modal';
 import { Editor } from './ui/editor/Editor';
 import { Home } from './ui/home/Home';
 import { Studio } from './ui/Studio';
@@ -35,9 +36,11 @@ export function App() {
   return (
     <>
       <Screen route={route} />
-      <ScreenRecorder />
-      <TaskPill />
-      <Toasts />
+      <FeedbackPortal>
+        <ScreenRecorder />
+        <TaskPill />
+        <Toasts />
+      </FeedbackPortal>
       <DialogHost />
     </>
   );

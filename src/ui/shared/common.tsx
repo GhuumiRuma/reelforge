@@ -60,7 +60,7 @@ interface SheetProps {
   onClose: CloseHandler;
   initialFocus?: RefObject<HTMLElement | null>;
   children: ReactNode;
-  /** Dim the background and allow a taller panel; compact tools keep the preview visible. */
+  /** Dim the background and allow a taller panel; compact tools leave the preview interactive. */
   tall?: boolean;
   /** when set, closing is blocked and this message is shown instead */
   busy?: string | false | null;
@@ -72,7 +72,7 @@ interface SheetProps {
 
 /**
  * Accessible sheet shell with focus, back-stack, scrim, and busy-close semantics.
- * Compact and tall sheets share the same close policy.
+ * A busy compact sheet temporarily blocks actions that could replace it.
  */
 export function Sheet({ title, onClose, children, tall, busy, actions, closeIcon = 'check', bodyClassName, initialFocus }: SheetProps) {
   const titleId = useId();
@@ -85,7 +85,7 @@ export function Sheet({ title, onClose, children, tall, busy, actions, closeIcon
   };
 
   return (
-    <Modal kind="sheet" titleId={titleId} compact={!tall} onClose={tryClose} initialFocus={initialFocus}>
+    <Modal kind="sheet" titleId={titleId} compact={!tall && !busy} onClose={tryClose} initialFocus={initialFocus}>
       <div className={`sheet${tall ? ' tall' : ''}`}>
         <div className="sheet-head">
           <h2 id={titleId}>{title}</h2>
