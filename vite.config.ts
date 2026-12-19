@@ -105,6 +105,20 @@ function legalFiles(): Plugin {
   };
 }
 
+/** The old GitHub Pages origin cannot serve new code; this standalone file runs there from DevTools. */
+function legacyExport(): Plugin {
+  return {
+    name: 'rf-legacy-export',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'reelforge-legacy-export.js',
+        source: readFileSync(new URL('./src/lib/legacy/legacyExport.js', import.meta.url), 'utf8'),
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   base: BASE,
   define: { __BUILD_ID__: JSON.stringify(buildId()) },
@@ -120,6 +134,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     legalFiles(),
+    legacyExport(),
     experimentalOnly(),
     privateFeaturesNotice(),
     VitePWA({

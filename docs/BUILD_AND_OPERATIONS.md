@@ -68,6 +68,17 @@ and to `privateOff.ts` second, so type-checking works with or without the clone.
 `https://localhost`. IndexedDB storage is origin-scoped, so this value is a
 backward-compatibility guarantee rather than a cosmetic URL choice.
 
+The GitHub Pages host also moved from `ghuumiruma.github.io` to
+`ghuumi.github.io`. GitHub redirects the repository, but the former Pages URL
+currently returns 404 and its browser origin cannot be read by the new site.
+`src/lib/legacy/legacyExport.js` is a standalone DevTools export for that old
+origin; Vite emits it as `reelforge-legacy-export.js`. It makes the same
+`.rfbackup` format without fetching from the new origin, including all old
+media and optional Newsroom data. It never copies Microsoft tokens or shared
+server trust, and includes a saved SAS only when explicitly requested. The
+backup sheet asks separately before importing that SAS. An installed old PWA
+that still opens offline can instead export a normal backup there.
+
 The Capacitor sync step copies `dist` into Android assets and updates generated
 plugin configuration. `android/app/src/main/.../MainActivity.java` forwards Android
 Back to React's history-backed navigation; React remains the only UI implementation.
@@ -95,6 +106,12 @@ files are additive only: missing records may be restored, but an external
 update or tombstone can never replace or delete an existing local record. A
 normal same-package update keeps access to its snapshot; Stable/Experimental
 transfers require an explicit backup restore.
+The short-lived `io.github.ghuumiruma.reelforge` and `.experimental` packages
+are read-only fallback sources for their matching current edition when their
+recovery directory is accessible. Alias chunks are copied into the current
+package before publishing, never referenced in place or deleted. Android also
+declares package visibility and can launch a still-installed matching alias from
+the backup sheet, so its older WebView data can be exported there manually.
 Capacitor's native byte-range API migrates the earlier
 `ReelForge-library.rfbackup` without loading the whole backup into the WebView.
 Mirror updates reuse version-matched chunks after integrity checking them once
@@ -180,11 +197,14 @@ behavior. Broker space limits and permission failures are shown explicitly.
 Shared library Microsoft sign-in is currently supported only in Android.
 Web/iOS do not claim this connection works; direct Azure container SAS remains
 available. Direct Azure Microsoft sign-in also remains available on Android.
-Switching to the shared library replaces the current direct connection; to
-use direct cloud backups, disconnect the shared library and connect directly
-again. Backups keep their existing direct Azure path and are never categorized
-as Reels. Public library setup details can be remembered, but they and native
-credentials are excluded from backups.
+Switching to the shared library does not delete a saved direct SAS; when both
+are present, Cloud files offers an explicit source switch and defaults to the
+old direct connection. Backups keep their existing direct Azure path and are
+never categorized as Reels. Android has one active native
+Microsoft token, so direct Microsoft setup remains saved for one-tap
+reconnection if the shared library takes that token slot. Public setup details
+can move through backups, but tokens, SAS credentials and shared server trust
+are excluded from ordinary backups.
 
 These changes do **not** deploy the broker, modify the Entra registration, or
 change storage CORS. Android uses native HTTP. Any future browser sign-in would

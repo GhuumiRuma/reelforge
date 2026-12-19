@@ -28,7 +28,12 @@ const fake = vi.hoisted(() => ({
 
 vi.mock('../platform/native', () => ({
   isNative: () => true,
+  NATIVE_LIBRARY_ALIAS_PACKAGE: 'io.github.ghuumiruma.reelforge',
+  NATIVE_LIBRARY_ALIAS_DIRECTORY: 'ReelForge/Library/io.github.ghuumiruma.reelforge',
+  NATIVE_LIBRARY_ALIAS_MANIFEST: 'ReelForge/Library/io.github.ghuumiruma.reelforge/manifest.json',
+  NATIVE_LIBRARY_ALIAS_HEADS: 'ReelForge/Library/io.github.ghuumiruma.reelforge/heads',
   NATIVE_LIBRARY_MANIFEST: 'ReelForge/Library/io.github.monicariverawork.reelforge/manifest.json',
+  NATIVE_LIBRARY_LEGACY_DIRECTORY: 'ReelForge/Library',
   NATIVE_LIBRARY_LEGACY_MANIFEST: 'ReelForge/Library/manifest.json',
   NATIVE_LIBRARY_LEGACY_FILE: 'ReelForge/Library/ReelForge-library.rfbackup',
   NATIVE_LIBRARY_HEADS: 'ReelForge/Library/io.github.monicariverawork.reelforge/heads',
@@ -38,14 +43,17 @@ vi.mock('../platform/native', () => ({
     fake.directoryReads++;
     if (fake.permissionDenied.has(path)) throw new Error(`EACCES: Could not read ${path}`);
     const prefix = `${path}/`;
-    return [...fake.texts.keys(), ...fake.binary.keys()]
-      .filter((name) => name.startsWith(prefix) && !name.slice(prefix.length).includes('/'))
-      .map((name) => ({
+    const names = [...fake.texts.keys(), ...fake.binary.keys()].filter((name) => name.startsWith(prefix));
+    const directories = [...new Set(names.filter((name) => name.slice(prefix.length).includes('/')).map((name) => name.slice(prefix.length).split('/')[0]))];
+    return [
+      ...directories.map((name) => ({ name, type: 'directory' as const, mtime: 0 })),
+      ...names.filter((name) => !name.slice(prefix.length).includes('/')).map((name) => ({
         name: name.slice(prefix.length),
         type: 'file' as const,
         size: (fake.texts.get(name) ?? fake.binary.get(name))?.length ?? 0,
         mtime: fake.mtimes.get(name) ?? 0,
-      }));
+      })),
+    ];
   },
   nativeDocumentsPermission: async () => {
     fake.permissionChecks++;
@@ -133,7 +141,7 @@ vi.mock('../build', () => ({ BUILD_ID: 'test' }));
 
 import { createLibraryManifest, LIBRARY_CHANGED_EVENT, sha256Hex } from './librarySnapshot';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, startNativeLibraryMirror, syncNativeLibrary } from './libraryMirror';
-import { NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from '../platform/native';
+import { NATIVE_LIBRARY_ALIAS_MANIFEST, NATIVE_LIBRARY_HEADS, NATIVE_LIBRARY_LEGACY_HEADS, NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_MANIFEST } from '../platform/native';
 
 describe('the chunked native recovery mirror', () => {
   const values = new Map<string, string>();
@@ -580,6 +588,47 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toContain('owned-before-scoping');
   });
 
+  it('adds missing files from the historical alias without replacing current records', async () => {
+    const project = (id: string): Project => ({
+      id, name: id, createdAt: 1, updatedAt: 2, version: 1, aspect: '9:16', fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [],
+    });
+    const current = await createLibraryManifest([
+      { kind: 'project', id: 'current', deleted: false, version: { clock: 10, actor: 'current' }, value: project('current') },
+    ], {}, { build: 'current', writer: 'current' });
+    const alias = await createLibraryManifest([
+      { kind: 'project', id: 'old', deleted: false, version: { clock: 5, actor: 'legacy' }, value: project('old') },
+      { kind: 'project', id: 'current', deleted: false, version: { clock: 1, actor: 'legacy' }, value: { ...project('current'), name: 'stale' } },
+    ], {}, { build: 'alias', writer: 'alias' });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(current));
+    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, JSON.stringify(alias));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 2, mirrored: true });
+    expect(fake.merged.find((record) => record.id === 'old')).toBeDefined();
+    expect(fake.merged.find((record) => record.id === 'current')).toMatchObject({ value: { name: 'current' } });
+    expect(fake.texts.get(NATIVE_LIBRARY_ALIAS_MANIFEST)).toBe(JSON.stringify(alias));
+  });
+
+  it('copies alias media chunks into the current package before publishing', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const digest = await sha256Hex(bytes);
+    const aliasPath = `ReelForge/Library/io.github.ghuumiruma.reelforge/chunks/${digest}.bin`;
+    const currentPath = `ReelForge/Library/io.github.monicariverawork.reelforge/chunks/${digest}.bin`;
+    fake.binary.set(aliasPath, bytes);
+    const alias = await createLibraryManifest([{
+      kind: 'media', id: 'old-media', deleted: false, version: { clock: 5, actor: 'alias' },
+      value: { id: 'old-media', name: 'clip.mp4', kind: 'video', mime: 'video/mp4', size: 4, duration: 1, width: 720, height: 1280, hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1 },
+      file: { size: 4, type: 'video/mp4', chunks: [{ path: aliasPath, size: 4, sha256: digest }] },
+    }], {}, { build: 'alias', writer: 'alias' });
+    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, JSON.stringify(alias));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    expect(fake.binary.get(currentPath)).toEqual(bytes);
+    expect(fake.binary.get(aliasPath)).toEqual(bytes);
+    const published = JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!);
+    expect(published.records[0].file.chunks[0].path).toBe(currentPath);
+  });
+
   it('merges all per-install heads by record version, not by file order', async () => {
     const base: Project = {
       id: 'p1',
@@ -795,7 +844,7 @@ describe('the chunked native recovery mirror', () => {
       audios: [],
     };
     const index = new TextEncoder().encode(JSON.stringify({
-      app: 'reelforge',
+      app: 'Reelly?',
       format: 1,
       createdAt: 3,
       build: 'legacy',
@@ -965,7 +1014,7 @@ describe('the chunked native recovery mirror', () => {
     };
     const index = new TextEncoder().encode(
       JSON.stringify({
-        app: 'reelforge',
+        app: 'Reelly?',
         format: 1,
         createdAt: 3,
         build: 'legacy',

@@ -7,7 +7,7 @@ import {
   type LibraryAsset, type LibraryConnection,
 } from './cloudLibrary';
 import { microsoftStorageHeaders, restoreMicrosoftSession, signInMicrosoft, signOutMicrosoft, supportsMicrosoftStorage } from '../authentication/azureIdentity';
-import { restoreCloudConnection } from './cloudStorage';
+import { CLOUD_STORAGE_KEY, disconnectCloudStorage, parseAzureContainerUrl, readCloudConnection, restoreCloudConnection, saveCloudConnection } from './cloudStorage';
 
 vi.mock('../authentication/azureIdentity', () => ({
   supportsMicrosoftStorage: vi.fn(() => true),
@@ -44,10 +44,13 @@ const storage = {
 const http = vi.fn<typeof fetch>();
 beforeEach(async () => {
   vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('sessionStorage', storage);
-  vi.stubGlobal('window', { localStorage: storage, sessionStorage: storage });
+  const session = new Map<string, string>();
+  const sessionStorage = { getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => { session.set(key, value); }, removeItem: (key: string) => { session.delete(key); } };
+  vi.stubGlobal('sessionStorage', sessionStorage);
+  vi.stubGlobal('window', { localStorage: storage, sessionStorage });
   vi.stubGlobal('fetch', http);
   await disconnectLibrary();
+  await disconnectCloudStorage();
   vi.clearAllMocks();
   stored.clear();
   http.mockReset();
@@ -92,6 +95,20 @@ describe('shared library setup', () => {
     await expect(connectLibrary(settings, false)).rejects.toThrow(/Android/);
     expect(signInMicrosoft).not.toHaveBeenCalled();
     expect(http).not.toHaveBeenCalled();
+  });
+  it('keeps an older direct SAS available when a shared library connects and disconnects', async () => {
+    const sas = 'https://old.blob.core.windows.net/backups?se=2099-01-01T00%3A00%3A00Z&sr=c&sp=rcwl&sig=old';
+    const direct = saveCloudConnection(parseAzureContainerUrl(sas), true);
+    trustLibrarySettings(settings);
+    http.mockResolvedValueOnce(json({ assets: [], usedBytes: 0, limitBytes: 100 }));
+
+    await connectLibrary(settings, true);
+
+    expect(readCloudConnection()).toEqual(direct);
+    expect(localStorage.getItem(CLOUD_STORAGE_KEY)).toContain('sig=old');
+    expect(signOutMicrosoft).not.toHaveBeenCalled();
+    await disconnectLibrary();
+    expect(readCloudConnection()).toEqual(direct);
   });
   it('restores a kept library sign-in without the legacy Azure restorer signing it out', async () => {
     trustLibrarySettings(settings);
