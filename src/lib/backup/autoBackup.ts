@@ -16,6 +16,7 @@ import { appStore } from './backupStore';
 import { markAutoBackedUp, readLastAutoBackup, subscribeBackupChanges } from './backupReminder';
 import {
   autoBackupDue,
+  isAutoBackupCloudApproved,
   readAutoBackupSettings,
   subscribeAutoBackupSettings,
 } from './autoBackupSettings';
@@ -31,37 +32,38 @@ const CHECK_MS = 60 * 1000;
 const UNAVAILABLE_RETRY_MS = 60 * 1000;
 const FAILURE_RETRY_MS = 60 * 60 * 1000;
 
+function waitForRecovery<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      signal.removeEventListener('abort', stop);
+      reject(abortError());
+    };
+    if (signal.aborted) {
+      stop();
+    } else {
+      signal.addEventListener('abort', stop, { once: true });
+    }
+    work.then(
+      (value) => { signal.removeEventListener('abort', stop); resolve(value); },
+      (error) => { signal.removeEventListener('abort', stop); reject(error); },
+    );
+  });
+}
+
 export type AutomaticBackupResult =
   | { kind: 'disabled' }
   | { kind: 'not-due' }
   | { kind: 'busy' }
   | { kind: 'offline' }
   | { kind: 'unavailable'; message: string }
+  | { kind: 'incomplete'; summary: BackupSummary }
   | { kind: 'saved'; where: string; summary: BackupSummary; retention?: AutomaticBackupRetentionResult };
 
 export interface AutomaticBackupOptions {
   now?: number;
   signal?: AbortSignal;
   onStart?: () => void;
-}
-
-async function syncRecoveryBeforeBackup(signal?: AbortSignal) {
-  throwIfAborted(signal);
-  const sync = syncNativeLibrary({ signal }).catch((error: unknown) => {
-    if (error instanceof LibraryMirrorPublicationError && error.recoveryComplete) return error;
-    throw error;
-  });
-  if (!signal) return sync;
-  let cancel = () => {};
-  const cancelled = new Promise<never>((_, reject) => {
-    cancel = () => reject(abortError('Automatic backup cancelled'));
-  });
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    return await Promise.race([sync, cancelled]);
-  } finally {
-    signal.removeEventListener('abort', cancel);
-  }
 }
 
 export function automaticBackupSavedMessage(
@@ -112,6 +114,12 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
           message: 'Automatic backup is waiting for a direct Azure storage connection. Reconnect it in Settings.',
         };
       }
+      if (!isAutoBackupCloudApproved(currentSettings, cloud)) {
+        return {
+          kind: 'unavailable',
+          message: 'Automatic backup is waiting for approval of this Azure destination in the backup settings.',
+        };
+      }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return { kind: 'offline' };
     } else if (!isNativeApp()) {
       return {
@@ -125,7 +133,8 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       throwIfAborted(options.signal);
       const current = readAutoBackupSettings();
       if (!current.enabled || current.destination !== settings.destination ||
-          (cloud && JSON.stringify(readCloudConnection()) !== connectionAtStart)) {
+          (cloud && (!isAutoBackupCloudApproved(current, cloud) ||
+            JSON.stringify(readCloudConnection()) !== connectionAtStart))) {
         throw abortError();
       }
     };
@@ -135,8 +144,19 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
     ensureDestination();
     // The Android startup recovery merge can add local records after the app first opens.
     // Await the same serialized mirror job so an automatic archive cannot beat that merge.
-    const recovery = await syncRecoveryBeforeBackup(options.signal);
+    const recovery = await waitForRecovery(syncNativeLibrary(), options.signal).catch((error: unknown) => {
+      if (error instanceof LibraryMirrorPublicationError && error.recoveryComplete) return error;
+      throw error;
+    });
     if (!recovery.recoveryComplete) {
+      if ('permissionRequired' in recovery && recovery.permissionRequired) {
+        return {
+          kind: 'unavailable',
+          message: recovery.warning
+            ? `Automatic backup is waiting for recovery. ${recovery.warning}`
+            : 'Automatic backup is waiting for Documents access. On Home, choose Allow recovery copy.',
+        };
+      }
       throw new Error(recovery.warning || 'The recovery library could not be fully read.');
     }
     ensureDestination();
@@ -146,6 +166,10 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       build: BUILD_ID,
       signal: options.signal,
     });
+    if (summary.missing > 0) {
+      markAutoBackedUp(undefined, summary.missing);
+      return { kind: 'incomplete', summary };
+    }
     const blob = sink.toBlob();
     const startedAt = new Date(now);
     const name = automaticBackupFileName(startedAt);
@@ -166,7 +190,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       return { kind: 'saved', where, summary, retention };
     }
     ensureDestination();
-    markAutoBackedUp();
+    markAutoBackedUp(undefined, summary.missing);
     return { kind: 'saved', where, summary };
   } finally {
     releaseWakeLock();
@@ -209,8 +233,16 @@ export function startAutomaticBackupScheduler(): () => void {
       if (result.kind === 'saved') {
         unavailableNotice = '';
         toast(
-          automaticBackupSavedMessage(result.where, result.summary.missing, result.retention),
-          result.summary.missing > 0 || result.retention?.complete === false ? 'error' : 'success',
+          automaticBackupSavedMessage(result.where, 0, result.retention),
+          result.retention?.complete === false ? 'error' : 'success',
+        );
+      } else if (result.kind === 'incomplete') {
+        unavailableNotice = '';
+        retryAt = Date.now() + FAILURE_RETRY_MS;
+        const n = result.summary.missing;
+        toast(
+          `Automatic backup was not saved because ${n} ${n === 1 ? 'file is' : 'files are'} missing. Some projects could not be restored from it.`,
+          'error',
         );
       } else if (result.kind === 'unavailable' || result.kind === 'offline') {
         retryAt = Date.now() + UNAVAILABLE_RETRY_MS;
@@ -247,7 +279,9 @@ export function startAutomaticBackupScheduler(): () => void {
   const destinationChanged = () => {
     const current = readAutoBackupSettings();
     if (controller && (!current.enabled || current.destination !== activeDestination ||
-        (activeDestination === 'cloud' && JSON.stringify(readCloudConnection()) !== activeConnection))) {
+        (activeDestination === 'cloud' &&
+          (!isAutoBackupCloudApproved(current, readCloudConnection()) ||
+            JSON.stringify(readCloudConnection()) !== activeConnection)))) {
       recheck = true;
       controller.abort();
     }

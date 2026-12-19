@@ -2,12 +2,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AUTO_BACKUP_DAY_MS,
   AUTO_BACKUP_SETTINGS_KEY,
+  autoBackupCloudTarget,
   autoBackupDue,
   autoBackupIntervalLabel,
+  isAutoBackupCloudApproved,
   parseAutoBackupSettings,
   readAutoBackupSettings,
   saveAutoBackupSettings,
 } from './autoBackupSettings';
+import { parseAzureContainerUrl, type AzureSasConnection } from '../cloud/storage/cloudStorage';
+
+const connection: AzureSasConnection = {
+  provider: 'azure-blob',
+  containerUrl: 'https://account.blob.core.windows.net/backups?sig=secret&se=2029-01-01',
+  account: 'account',
+  container: 'backups',
+  connectedAt: 1,
+  expiresAt: 2,
+  remembered: false,
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -46,6 +59,72 @@ describe('automatic backup settings', () => {
       setItem: () => undefined,
     });
     expect(readAutoBackupSettings()).toEqual({ enabled: false, intervalDays: 7, destination: 'device' });
+  });
+
+  it('defaults to off when accessing localStorage itself throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    try {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        get: () => { throw new Error('blocked'); },
+      });
+      expect(readAutoBackupSettings()).toEqual({ enabled: false, intervalDays: 7, destination: 'device' });
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  });
+
+  it('only approves the selected Azure account, cloud endpoint, and container', () => {
+    const target = autoBackupCloudTarget(connection)!;
+    const settings = { enabled: true, intervalDays: 7 as const, destination: 'cloud' as const, cloudTarget: target };
+    expect(isAutoBackupCloudApproved(settings, connection)).toBe(true);
+    expect(isAutoBackupCloudApproved(settings, { ...connection, containerUrl: connection.containerUrl.replace('secret', 'renewed') })).toBe(true);
+    expect(isAutoBackupCloudApproved(settings, { ...connection, account: 'other', containerUrl: connection.containerUrl.replace('account.', 'other.') })).toBe(false);
+    expect(isAutoBackupCloudApproved(settings, { ...connection, container: 'other', containerUrl: connection.containerUrl.replace('/backups?', '/other?') })).toBe(false);
+    expect(isAutoBackupCloudApproved(settings, { ...connection, containerUrl: connection.containerUrl.replace('windows.net', 'usgovcloudapi.net') })).toBe(false);
+    expect(isAutoBackupCloudApproved(settings, null)).toBe(false);
+    expect(isAutoBackupCloudApproved({ ...settings, cloudTarget: undefined }, connection)).toBe(false);
+  });
+
+  it('accepts existing Azure endpoint syntax and binds the non-default port', () => {
+    const url = 'https://a.blob.core.windows.net:8443/%24root/?sp=rcw&sig=secret&se=2099-01-01';
+    const azure = parseAzureContainerUrl(url);
+    const cloudTarget = autoBackupCloudTarget(azure);
+    expect(cloudTarget).toEqual({ host: 'a.blob.core.windows.net:8443', container: '$root' });
+    const settings = { enabled: true, intervalDays: 7 as const, destination: 'cloud' as const, cloudTarget: cloudTarget! };
+    expect(isAutoBackupCloudApproved(settings, azure)).toBe(true);
+    expect(isAutoBackupCloudApproved(settings, parseAzureContainerUrl(url.replace(':8443', ':8444')))).toBe(false);
+    expect(isAutoBackupCloudApproved(settings, parseAzureContainerUrl(url.replace(':8443', '')))).toBe(false);
+    expect(isAutoBackupCloudApproved(settings, parseAzureContainerUrl(url.replace('%24root/', '$root')))).toBe(true);
+  });
+
+  it('stores only the approved target without credentials, and legacy schedules are unapproved', () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    const cloudTarget = { ...autoBackupCloudTarget(connection)!, token: 'secret' };
+    saveAutoBackupSettings({ enabled: true, intervalDays: 7, destination: 'cloud', cloudTarget });
+    const raw = values.get(AUTO_BACKUP_SETTINGS_KEY)!;
+    expect(raw).not.toContain('secret');
+    expect(readAutoBackupSettings().cloudTarget).toEqual({ host: 'account.blob.core.windows.net', container: 'backups' });
+    const legacy = parseAutoBackupSettings(JSON.stringify({ version: 1, enabled: true, intervalDays: 7, destination: 'cloud' }))!;
+    expect(isAutoBackupCloudApproved(legacy, connection)).toBe(false);
+  });
+
+  it('rejects malformed or credential-bearing target identities', () => {
+    for (const host of ['account.blob.core.windows.net?sig=secret', 'evil.example', 'https://account.blob.core.windows.net']) {
+      expect(parseAutoBackupSettings(JSON.stringify({
+        version: 1, enabled: true, intervalDays: 7, destination: 'cloud',
+        cloudTarget: { host, container: 'backups' },
+      }))).toBeNull();
+    }
+    expect(autoBackupCloudTarget({ ...connection, containerUrl: 'https://account.blob.core.windows.net/other?sig=secret' })).toBeNull();
+    const hostile = parseAzureContainerUrl('https://account.blob.core.windows.net/backups%3Fsig%3Dsecret?sp=rcw&sig=secret&se=2099-01-01');
+    expect(autoBackupCloudTarget(hostile)).toBeNull();
+    expect(autoBackupCloudTarget({ ...connection, containerUrl: 'https://account.blob.core.windows.net.evil.example/backups?sig=secret' })).toBeNull();
   });
 });
 

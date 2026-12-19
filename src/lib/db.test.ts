@@ -73,6 +73,36 @@ describe('native recovery record versions', () => {
     expect(await store.getProject(project.id)).toBeUndefined();
   });
 
+  it('rejects a queued editor save after the project is deleted', async () => {
+    const store = await load();
+    const project = newProject('Open in another tab');
+    await store.saveProject(project);
+    const snapshot = await store.getProjectSnapshot(project.id);
+    expect(snapshot).toBeDefined();
+
+    await store.deleteProject(project.id);
+    await expect(
+      store.saveProjectIfVersion({ ...project, name: 'Stale editor save' }, snapshot!.version),
+    ).rejects.toMatchObject({ deleted: true });
+    expect(await store.getProject(project.id)).toBeUndefined();
+  });
+
+  it('rejects a stale rename when another project write commits first', async () => {
+    const store = await load();
+    const project = newProject('Original');
+    await store.saveProject(project);
+    const first = await store.getProjectSnapshot(project.id);
+    const stale = await store.getProjectSnapshot(project.id);
+    expect(first).toBeDefined();
+    expect(stale).toBeDefined();
+
+    await store.saveProjectIfVersion({ ...project, name: 'Renamed' }, first!.version);
+    await expect(
+      store.saveProjectIfVersion({ ...project, name: 'Stale editor save' }, stale!.version),
+    ).rejects.toMatchObject({ deleted: false });
+    expect((await store.getProject(project.id))?.name).toBe('Renamed');
+  });
+
   it('restores a newer record atomically and replaces its tombstone', async () => {
     const store = await load();
     const project = newProject('Restored');

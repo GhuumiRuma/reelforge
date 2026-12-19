@@ -179,14 +179,59 @@ export async function getProject(id: string): Promise<Project | undefined> {
   return (await db()).get('projects', id);
 }
 
+/** Reads a project and its recovery version atomically for editor optimistic concurrency. */
+export async function getProjectSnapshot(id: string): Promise<{ project: Project; version: LibraryVersion } | undefined> {
+  const d = await db();
+  const tx = d.transaction(['projects', 'libraryChanges'], 'readonly');
+  const [project, change] = await Promise.all([
+    tx.objectStore('projects').get(id),
+    tx.objectStore('libraryChanges').get(libraryRecordKey('project', id)),
+  ]);
+  await tx.done;
+  return project
+    ? { project, version: change?.version ?? legacyLibraryVersion(project.updatedAt) }
+    : undefined;
+}
+
 /** Inserts or replaces a complete project document using its `id` key path. */
 export async function saveProject(p: Project): Promise<void> {
+  await writeProject(p);
+}
+
+/** Replaces a project only if its durable version still matches the editor's snapshot. */
+export async function saveProjectIfVersion(p: Project, expectedVersion: LibraryVersion): Promise<LibraryVersion> {
+  return writeProject(p, expectedVersion);
+}
+
+class ProjectSaveConflictError extends Error {
+  constructor(readonly deleted: boolean) {
+    super(deleted ? 'Project was deleted in another context' : 'Project changed in another context');
+    this.name = 'ProjectSaveConflictError';
+  }
+}
+
+export { ProjectSaveConflictError };
+
+async function writeProject(p: Project, expectedVersion?: LibraryVersion): Promise<LibraryVersion> {
   const d = await db();
   const tx = d.transaction(['projects', 'libraryChanges'], 'readwrite');
-  await tx.objectStore('projects').put(p);
-  await tx.objectStore('libraryChanges').put(changeOf('project', p.id, false));
+  const projectStore = tx.objectStore('projects');
+  const changes = tx.objectStore('libraryChanges');
+  if (expectedVersion) {
+    const key = libraryRecordKey('project', p.id);
+    const [existing, change] = await Promise.all([projectStore.get(p.id), changes.get(key)]);
+    const currentVersion = change?.version ?? (existing ? legacyLibraryVersion(existing.updatedAt) : null);
+    if (!currentVersion || compareLibraryVersions(currentVersion, expectedVersion) !== 0) {
+      await tx.done;
+      throw new ProjectSaveConflictError(!!change?.deleted);
+    }
+  }
+  const change = changeOf('project', p.id, false);
+  await projectStore.put(p);
+  await changes.put(change);
   await tx.done;
   markLibraryChanged();
+  return change.version;
 }
 
 /**

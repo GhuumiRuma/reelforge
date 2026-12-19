@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLOUD_STORAGE_KEY, parseAzureContainerUrl } from '../../lib/cloud/storage/cloudStorage';
 import { AUTO_BACKUP_SETTINGS_KEY } from '../../lib/backup/autoBackupSettings';
+import { INCOMPLETE_AUTO_BACKUP_KEY } from '../../lib/backup/backupReminder';
 import { BackupSheet } from './BackupSheet';
 import { Home } from '../home/Home';
 import { SettingsSheet } from './SettingsButton';
@@ -90,6 +91,26 @@ describe('home settings', () => {
     expect(html).toContain('Every 3 days');
     expect(html).toContain('Connected Azure storage');
     expect(settings).toContain('Every 3 days');
+  });
+
+  it('shows a persisted incomplete automatic backup warning on opening', () => {
+    const localStorage = memoryStorage();
+    localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify({ at: Date.now(), missing: 2 }));
+    vi.stubGlobal('localStorage', localStorage);
+    vi.stubGlobal('window', { localStorage, sessionStorage: memoryStorage() });
+    const noop = () => undefined;
+
+    const html = renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />);
+    expect(html).toContain('No complete backup recorded yet.');
+    expect(html).toContain('is incomplete: 2');
+    expect(html).toContain('files are missing and cannot be restored');
+
+    localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify({ at: Date.now(), missing: 1 }));
+    expect(renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />))
+      .toContain('file is missing and cannot be restored');
+    localStorage.removeItem(INCOMPLETE_AUTO_BACKUP_KEY);
+    expect(renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />))
+      .not.toContain('is incomplete:');
   });
 
   it('offers a browser-origin recovery path without claiming it can read the old origin', () => {

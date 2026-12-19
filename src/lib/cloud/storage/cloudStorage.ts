@@ -70,8 +70,24 @@ export function subscribeCloudConnection(listener: () => void): () => void {
   ) {
     return () => {};
   }
+  const stored = (event: StorageEvent) => {
+    if (event.key !== CLOUD_STORAGE_KEY && event.key !== null) return;
+    if (event.storageArea) {
+      try {
+        if (event.storageArea !== window.localStorage) return;
+      } catch {
+        return;
+      }
+    }
+    connectionRevision++;
+    listener();
+  };
   window.addEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
-  return () => window.removeEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
+  window.addEventListener('storage', stored);
+  return () => {
+    window.removeEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
+    window.removeEventListener('storage', stored);
+  };
 }
 
 interface StoredConnection {

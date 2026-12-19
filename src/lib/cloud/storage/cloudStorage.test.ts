@@ -306,6 +306,86 @@ describe('Microsoft storage connections', () => {
 });
 
 describe('Azure container connections', () => {
+  it('notifies subscribers about remembered connection changes in another tab', () => {
+    const events = new EventTarget();
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    Object.assign(events, { sessionStorage, localStorage });
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+
+    try {
+      const event = Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: localStorage,
+      });
+      events.dispatchEvent(event);
+
+      expect(changed).toHaveBeenCalledOnce();
+      expect(cloudConnectionRevision()).toBeGreaterThan(0);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('ignores unrelated and session storage events', () => {
+    const events = new EventTarget();
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    Object.assign(events, { sessionStorage, localStorage });
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+
+    try {
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: 'another-setting',
+        storageArea: localStorage,
+      }));
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: sessionStorage,
+      }));
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('does not disturb a session-only Microsoft connection for remembered SAS storage events', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    vi.stubGlobal('window', { sessionStorage, localStorage });
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+    const connection = await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY);
+    const events = new EventTarget();
+    Object.assign(events, {
+      sessionStorage,
+      localStorage,
+    });
+    vi.stubGlobal('window', events);
+
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+    try {
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: localStorage,
+      }));
+      expect(changed).toHaveBeenCalledOnce();
+      expect(readCloudConnection()).toEqual(connection);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('extracts an account and container from a limited container SAS', () => {
     const connection = parseAzureContainerUrl(SAS);
 

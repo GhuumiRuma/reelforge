@@ -24,13 +24,15 @@ import {
   type RestoreSummary,
 } from '../../lib/backup/backup';
 import { isAbortError } from '../../lib/shared/abort';
-import { backupChangeRevision, markBackedUp, readLastBackup, subscribeBackupChanges } from '../../lib/backup/backupReminder';
+import { backupChangeRevision, incompleteAutoBackupRevision, markBackedUp, readIncompleteAutoBackup, readLastBackup, subscribeBackupChanges, subscribeIncompleteAutoBackup } from '../../lib/backup/backupReminder';
 import { appStore } from '../../lib/backup/backupStore';
 import { claimBackupActivityCoordinated } from '../../lib/backup/backupActivity';
 import {
   AUTO_BACKUP_INTERVALS,
+  autoBackupCloudTarget,
   autoBackupIntervalLabel,
   autoBackupSettingsRevision,
+  isAutoBackupCloudApproved,
   readAutoBackupSettings,
   saveAutoBackupSettings,
   subscribeAutoBackupSettings,
@@ -44,6 +46,7 @@ import {
   saveCloudConnection,
   subscribeCloudConnection,
   uploadAzureBlob,
+  type AzureBlobConnection,
 } from '../../lib/cloud/storage/cloudStorage';
 import { holdWakeLock, pickFiles } from '../../lib/platform/device';
 import { errorMessage } from '../../lib/shared/errors';
@@ -95,10 +98,12 @@ interface JobContext {
 }
 
 /** Device-local cadence and destination controls for the foreground automatic scheduler. */
-function AutomaticBackupSettings({ cloudAvailable }: { cloudAvailable: boolean }) {
+function AutomaticBackupSettings({ cloud }: { cloud: AzureBlobConnection | null }) {
   useSyncExternalStore(subscribeAutoBackupSettings, autoBackupSettingsRevision, autoBackupSettingsRevision);
   const native = isNativeApp();
   const settings = readAutoBackupSettings();
+  const cloudTarget = autoBackupCloudTarget(cloud);
+  const cloudAvailable = !!cloudTarget;
   const hasDestination = native || cloudAvailable;
 
   const save = (next: typeof settings) => {
@@ -126,9 +131,11 @@ function AutomaticBackupSettings({ cloudAvailable }: { cloudAvailable: boolean }
       : native
         ? 'device'
         : 'cloud';
-    save({ ...settings, enabled: true, destination });
+    save({ ...settings, enabled: true, destination, cloudTarget: destination === 'cloud' ? cloudTarget ?? undefined : undefined });
   };
   const waitingForDestination = settings.enabled && !destinationAvailable(settings.destination);
+  const needsCloudApproval = settings.enabled && settings.destination === 'cloud' &&
+    cloudAvailable && !isAutoBackupCloudApproved(settings, cloud);
   const showSchedule = settings.enabled || hasDestination;
 
   return (
@@ -164,7 +171,10 @@ function AutomaticBackupSettings({ cloudAvailable }: { cloudAvailable: boolean }
             <select
               className="input"
               value={displayedDestination}
-              onChange={(event) => save({ ...settings, destination: event.target.value as AutoBackupDestination })}
+              onChange={(event) => {
+                const destination = event.target.value as AutoBackupDestination;
+                save({ ...settings, destination, cloudTarget: destination === 'cloud' && settings.enabled ? cloudTarget ?? undefined : undefined });
+              }}
             >
               <option value="device" disabled={!native}>Documents on this device</option>
               <option value="cloud" disabled={!cloudAvailable}>Connected Azure storage</option>
@@ -180,11 +190,23 @@ function AutomaticBackupSettings({ cloudAvailable }: { cloudAvailable: boolean }
           backups are never removed by this cleanup.
         </p>
       )}
+      {showSchedule && cloudTarget && (
+        <p className="note">
+          Connected Azure destination: {cloudTarget.host}/{cloud?.container}. Enabling or selecting Azure
+          for automatic backups approves this destination.
+        </p>
+      )}
       {waitingForDestination && (
         <p className="error-text" role="alert">
           {settings.destination === 'cloud'
             ? 'Reconnect the direct Azure storage account to continue automatic backups.'
             : 'Automatic backups to device storage need the Android app. Choose Azure or turn automatic backups off.'}
+        </p>
+      )}
+      {needsCloudApproval && cloudTarget && (
+        <p className="error-text" role="alert">
+          Automatic backups are paused. Approve {cloudTarget.host}/{cloud?.container} before uploads resume.{' '}
+          <button type="button" onClick={() => save({ ...settings, cloudTarget })}>Approve this Azure destination</button>
         </p>
       )}
     </section>
@@ -302,6 +324,8 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
   const [estimate, setEstimate] = useState<BackupEstimate | 'unreadable' | null>(null);
   const [lastBackup, setLastBackup] = useState<number | null>(() => readLastBackup());
   const backupRevision = useSyncExternalStore(subscribeBackupChanges, backupChangeRevision, backupChangeRevision);
+  useSyncExternalStore(subscribeIncompleteAutoBackup, incompleteAutoBackupRevision, incompleteAutoBackupRevision);
+  const incompleteAutoBackup = readIncompleteAutoBackup();
   // Only one job at a time. It stays set until the job has finished, even after Cancel, so a new one
   // can't start while the old one is still tidying up after itself.
   const ctl = useRef<AbortController | null>(null);
@@ -738,8 +762,14 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         <p className="note">
           A backup is one file with your projects, media and library assets. Keep it safe and you can bring everything back after a reinstall, or on a new phone.
         </p>
-        <p className="note">{lastBackup ? <>Last backup: <b>{ago(lastBackup)}</b></> : 'You haven’t made a backup yet.'}</p>
-        <AutomaticBackupSettings cloudAvailable={!!cloud} />
+        <p className="note">{lastBackup ? <>Last backup: <b>{ago(lastBackup)}</b></> : incompleteAutoBackup ? 'No complete backup recorded yet.' : 'You haven’t made a backup yet.'}</p>
+        {incompleteAutoBackup && (
+          <p className="error-text" role="alert">
+            The automatic backup saved {ago(incompleteAutoBackup.at)} is incomplete: {incompleteAutoBackup.missing}{' '}
+            {incompleteAutoBackup.missing === 1 ? 'file is' : 'files are'} missing and cannot be restored.
+          </p>
+        )}
+        <AutomaticBackupSettings cloud={cloud} />
         <Toggle checked={withFiles} onChange={setWithFiles} label="Include media and library assets" hint="Turn off to save only your project layouts and settings." />
         {estimate === null ? (
           <p className="note">Counting what’s on this phone…</p>

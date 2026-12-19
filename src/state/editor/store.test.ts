@@ -1,21 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newProject } from '../../lib/editor/defaults';
+import type { LibraryVersion } from '../../lib/library/librarySnapshot';
 
 const harness = vi.hoisted(() => ({
   saveProject: vi.fn<(project: unknown) => Promise<void>>(),
+  saveProjectIfVersion: vi.fn<(project: unknown, version: LibraryVersion) => Promise<LibraryVersion>>(),
   getChange: vi.fn<(store: string, key: string) => Promise<{ deleted: boolean; version: { clock: number; actor: string } } | undefined>>(),
+  ProjectSaveConflictError: class ProjectSaveConflictError extends Error {
+    constructor(readonly deleted: boolean) {
+      super('Project save conflict');
+    }
+  },
 }));
 
 vi.mock('../../lib/db', () => ({
   saveProject: harness.saveProject,
+  saveProjectIfVersion: harness.saveProjectIfVersion,
+  ProjectSaveConflictError: harness.ProjectSaveConflictError,
   db: async () => ({ get: harness.getChange }),
 }));
 
-const { flushSave, flushSaveChecked, useEditor } = await import('./store');
+const { drainEditorSaveQueue, flushProjectSaveChecked, flushSave, flushSaveChecked, useEditor } = await import('./store');
 
 beforeEach(() => {
   vi.useFakeTimers();
   harness.saveProject.mockReset();
+  harness.saveProjectIfVersion.mockReset();
   harness.getChange.mockReset();
   harness.getChange.mockResolvedValue(undefined);
   useEditor.getState().close();
@@ -50,6 +60,102 @@ describe('editor durable saves', () => {
 
     expect(harness.saveProject).toHaveBeenCalledTimes(2);
     expect(harness.saveProject.mock.calls[1][0]).toMatchObject({ name: 'Later' });
+  });
+
+  it('advances the editor save version between serialized writes', async () => {
+    const first = { clock: 10, actor: 'test' };
+    const second = { clock: 11, actor: 'test' };
+    const third = { clock: 12, actor: 'test' };
+    harness.saveProjectIfVersion.mockResolvedValueOnce(second).mockResolvedValueOnce(third);
+    const project = newProject('Versioned');
+    useEditor.getState().open(project, first);
+    useEditor.getState().apply((draft) => { draft.name = 'First write'; });
+    flushSave();
+    useEditor.getState().apply((draft) => { draft.name = 'Second write'; });
+    flushSave();
+
+    await vi.waitFor(() => expect(harness.saveProjectIfVersion).toHaveBeenCalledTimes(2));
+    expect(harness.saveProjectIfVersion.mock.calls.map((call) => call[1])).toEqual([first, second]);
+  });
+
+  it('advances a queued project session even after opening another project', async () => {
+    const first = { clock: 10, actor: 'test' };
+    const second = { clock: 11, actor: 'test' };
+    const third = { clock: 12, actor: 'test' };
+    harness.saveProjectIfVersion.mockResolvedValueOnce(second).mockResolvedValueOnce(third);
+    const projectA = newProject('Project A');
+    useEditor.getState().open(projectA, first);
+    useEditor.getState().apply((draft) => { draft.name = 'A first edit'; });
+    flushSave();
+    useEditor.getState().apply((draft) => { draft.name = 'A second edit'; });
+    flushSave();
+    useEditor.getState().open(newProject('Project B'), { clock: 20, actor: 'test' });
+
+    await vi.waitFor(() => expect(harness.saveProjectIfVersion).toHaveBeenCalledTimes(2));
+    expect(harness.saveProjectIfVersion.mock.calls.map((call) => call[1])).toEqual([first, second]);
+  });
+
+  it('keeps queued snapshots bound to the version of the editor session that created them', async () => {
+    const oldVersion = { clock: 10, actor: 'test' };
+    const reopenedVersion = { clock: 20, actor: 'test' };
+    harness.saveProjectIfVersion
+      .mockResolvedValueOnce({ clock: 11, actor: 'test' })
+      .mockResolvedValueOnce({ clock: 21, actor: 'test' });
+    const project = newProject('Reopened');
+    useEditor.getState().open(project, oldVersion);
+    useEditor.getState().apply((draft) => { draft.name = 'Queued before reopen'; });
+    flushSave();
+
+    useEditor.getState().open(project, reopenedVersion);
+    useEditor.getState().apply((draft) => { draft.name = 'Edited after reopen'; });
+    flushSave();
+
+    await vi.waitFor(() => expect(harness.saveProjectIfVersion).toHaveBeenCalledTimes(2));
+    expect(harness.saveProjectIfVersion.mock.calls.map((call) => call[1])).toEqual([oldVersion, reopenedVersion]);
+  });
+
+  it('notifies and invalidates the active editor when a save confirms project deletion', async () => {
+    const version = { clock: 10, actor: 'test' };
+    harness.saveProjectIfVersion.mockRejectedValueOnce(new harness.ProjectSaveConflictError(true));
+    const project = newProject('Deleted elsewhere');
+    useEditor.getState().open(project, version);
+    useEditor.getState().apply((draft) => { draft.name = 'Unsaved edit'; });
+    flushSave();
+
+    await vi.waitFor(() => expect(useEditor.getState().deletedProjectId).toBe(project.id));
+    expect(useEditor.getState().project).toBeNull();
+    expect(useEditor.getState().toasts).toContainEqual(expect.objectContaining({
+      text: expect.stringContaining('deleted elsewhere'),
+      kind: 'error',
+    }));
+    await expect(flushSaveChecked()).resolves.toBeUndefined();
+    await vi.runAllTimersAsync();
+    expect(harness.saveProjectIfVersion).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let an old deletion conflict invalidate a reopened session with the same project ID', async () => {
+    let rejectOld!: (error: Error) => void;
+    const oldVersion = { clock: 10, actor: 'test' };
+    const reopenedVersion = { clock: 20, actor: 'test' };
+    harness.saveProjectIfVersion
+      .mockImplementationOnce(() => new Promise<LibraryVersion>((_, reject) => { rejectOld = reject; }))
+      .mockResolvedValueOnce({ clock: 21, actor: 'test' });
+    const project = newProject('Recreated');
+    useEditor.getState().open(project, oldVersion);
+    useEditor.getState().apply((draft) => { draft.name = 'Old session edit'; });
+    flushSave();
+    await vi.waitFor(() => expect(rejectOld).toBeDefined());
+
+    useEditor.getState().open(project, reopenedVersion);
+    useEditor.getState().apply((draft) => { draft.name = 'Restored project edit'; });
+    flushSave();
+    rejectOld(new harness.ProjectSaveConflictError(true));
+
+    await vi.waitFor(() => expect(harness.saveProjectIfVersion).toHaveBeenCalledTimes(2));
+    expect(useEditor.getState().project?.name).toBe('Restored project edit');
+    expect(useEditor.getState().deletedProjectId).toBeNull();
+    expect(harness.saveProjectIfVersion.mock.calls.map((call) => call[1])).toEqual([oldVersion, reopenedVersion]);
+    expect(useEditor.getState().toasts).toHaveLength(0);
   });
 
   it('clears an older failure when the newer queued save of the same project succeeds', async () => {
@@ -91,6 +197,39 @@ describe('editor durable saves', () => {
     expect(harness.saveProject).toHaveBeenCalledTimes(1);
 
     useEditor.getState().apply((draft) => { draft.name = 'Recovered'; });
+    await expect(flushSaveChecked()).resolves.toBeUndefined();
+  });
+
+  it('drains a queued save without blocking on failure so a later deletion can win', async () => {
+    harness.saveProject.mockRejectedValueOnce(new Error('write failed'));
+    const project = newProject('Project');
+    useEditor.getState().open(project);
+    useEditor.getState().apply((draft) => { draft.name = 'Unsaved'; });
+
+    await expect(drainEditorSaveQueue()).resolves.toBeUndefined();
+    expect(harness.saveProject).toHaveBeenCalledTimes(1);
+
+    useEditor.getState().close();
+    harness.getChange.mockResolvedValue({ deleted: true, version: { clock: 1, actor: 'test' } });
+    await expect(flushSaveChecked()).resolves.toBeUndefined();
+    expect(harness.saveProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks only the target project when draining writes before a library update', async () => {
+    harness.saveProject.mockRejectedValueOnce(new Error('A failed')).mockResolvedValueOnce();
+    const projectA = newProject('Project A');
+    const projectB = newProject('Project B');
+    useEditor.getState().open(projectA);
+    useEditor.getState().apply((draft) => { draft.name = 'Unsaved A'; });
+    await expect(flushProjectSaveChecked(projectA.id)).rejects.toThrow('A failed');
+
+    useEditor.getState().open(projectB);
+    useEditor.getState().apply((draft) => { draft.name = 'Saved B'; });
+    await expect(flushProjectSaveChecked(projectB.id)).resolves.toBeUndefined();
+    await expect(flushSaveChecked()).rejects.toThrow('A failed');
+
+    useEditor.getState().open(projectA);
+    useEditor.getState().apply((draft) => { draft.name = 'Recovered A'; });
     await expect(flushSaveChecked()).resolves.toBeUndefined();
   });
 

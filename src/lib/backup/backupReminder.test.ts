@@ -3,12 +3,16 @@ import {
   LAST_BACKUP_KEY,
   LAST_AUTO_BACKUP_KEY,
   LAST_BUILD_KEY,
+  INCOMPLETE_AUTO_BACKUP_KEY,
   RECENT_BACKUP_MS,
   checkReminder,
   markBackedUp,
   markAutoBackedUp,
+  readIncompleteAutoBackup,
   readLastBackup,
   readLastAutoBackup,
+  subscribeBackupChanges,
+  subscribeIncompleteAutoBackup,
   shouldRemind,
   type ReminderEnv,
   type ReminderInput,
@@ -126,6 +130,25 @@ describe('checkReminder', () => {
 });
 
 describe('the last backup', () => {
+  it('clears a cached launch reminder only after a complete scheduled backup', async () => {
+    vi.resetModules();
+    vi.doMock('../shared/util', () => ({ isNativeApp: () => true }));
+    vi.doMock('../db', () => ({ listProjects: async () => [{ id: 'one' }], listClipIds: async () => [] }));
+    try {
+      const reminder = await import('./backupReminder');
+      expect(await reminder.reminderForThisLaunch()).toBe(true);
+      const { env } = fakeEnv();
+      reminder.markAutoBackedUp(env, 1);
+      expect(await reminder.reminderForThisLaunch()).toBe(true);
+      reminder.markAutoBackedUp(env);
+      expect(await reminder.reminderForThisLaunch()).toBe(false);
+    } finally {
+      vi.doUnmock('../shared/util');
+      vi.doUnmock('../db');
+      vi.resetModules();
+    }
+  });
+
   it('reads what markBackedUp wrote', () => {
     const { env, store } = fakeEnv();
     expect(readLastBackup(env)).toBeNull();
@@ -160,6 +183,49 @@ describe('the last backup', () => {
       expect(readLastAutoBackup()).toBe(NOW);
     } finally {
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('tracks an incomplete scheduled archive without advancing success timestamps', () => {
+    const { env, store } = fakeEnv();
+    markAutoBackedUp(env, 3);
+    expect(store[LAST_BACKUP_KEY]).toBeUndefined();
+    expect(store[LAST_AUTO_BACKUP_KEY]).toBeUndefined();
+    expect(readLastBackup(env)).toBeNull();
+    expect(readLastAutoBackup(env)).toBeNull();
+    expect(JSON.parse(store[INCOMPLETE_AUTO_BACKUP_KEY])).toEqual({ at: NOW, missing: 3 });
+    expect(readIncompleteAutoBackup(env)).toEqual({ at: NOW, missing: 3 });
+  });
+
+  it('clears the incomplete warning after a later complete scheduled archive', () => {
+    const { env } = fakeEnv();
+    markAutoBackedUp(env, 2);
+    expect(readIncompleteAutoBackup(env)).toEqual({ at: NOW, missing: 2 });
+    markAutoBackedUp(env);
+    expect(readIncompleteAutoBackup(env)).toBeNull();
+    expect(readLastAutoBackup(env)).toBe(NOW);
+  });
+
+  it('notifies incomplete-status subscribers without announcing a successful backup', () => {
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    const incompleteChanged = vi.fn();
+    const backupChanged = vi.fn();
+    const stopIncomplete = subscribeIncompleteAutoBackup(incompleteChanged);
+    const stopBackup = subscribeBackupChanges(backupChanged);
+    try {
+      markAutoBackedUp(fakeEnv().env, 2);
+      expect(incompleteChanged).toHaveBeenCalledOnce();
+      expect(backupChanged).not.toHaveBeenCalled();
+      const event = new Event('storage');
+      Object.defineProperty(event, 'key', { value: INCOMPLETE_AUTO_BACKUP_KEY });
+      target.dispatchEvent(event);
+      expect(incompleteChanged).toHaveBeenCalledTimes(2);
+      expect(backupChanged).not.toHaveBeenCalled();
+    } finally {
+      stopIncomplete();
+      stopBackup();
       vi.unstubAllGlobals();
     }
   });
