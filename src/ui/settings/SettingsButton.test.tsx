@@ -5,6 +5,7 @@ import { CLOUD_STORAGE_KEY, parseAzureContainerUrl } from '../../lib/cloud/stora
 import { BackupSheet } from './BackupSheet';
 import { Home } from '../home/Home';
 import { SettingsSheet } from './SettingsButton';
+import { LegacyBrowserHelp } from './LegacyBrowserHelp';
 
 const URL = 'https://reelforge.blob.core.windows.net/backups?se=2099-01-01T00%3A00%3A00Z&sr=c&sp=rcw&sig=test';
 
@@ -67,5 +68,14 @@ describe('home settings', () => {
 
     expect(html).toContain('Upload a backup');
     expect(html).toContain('Also download a copy');
+  });
+
+  it('offers a browser-origin recovery path without claiming it can read the old origin', () => {
+    const html = renderToStaticMarkup(<LegacyBrowserHelp />);
+    expect(html).toContain('https://ghuumiruma.github.io/reelforge/');
+    expect(html).toContain('cannot read its files or settings directly');
+    expect(html).toContain('Copy legacy export script');
+    expect(html).toContain('Download export script');
+    expect(html).toContain('Microsoft tokens and shared-library trust are never exported');
   });
 });

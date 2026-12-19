@@ -13,6 +13,7 @@ import { canEncodeVideo } from '../../lib/platform/device';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../../lib/library/libraryMirror';
 import type { LibrarySyncProgress } from '../../lib/library/libraryMirror';
 import { LIBRARY_CHANGED_EVENT } from '../../lib/library/librarySnapshot';
+import { isCurrentMovedWebOrigin } from '../../lib/legacy/legacy';
 import { projectDuration } from '../../lib/editor/layout';
 import { ensureThumbs, getThumbStrip, mediaEvents } from '../../lib/media';
 import { requestNativeDocumentsPermission } from '../../lib/platform/native';
@@ -387,6 +388,9 @@ export function Home() {
                   ? 'Tap New project to pick clips from your phone, or the camera button to film something new. Everything is saved on this device as you edit.'
                   : 'Move a project here from its options, or choose All to see the rest of your projects.'}
               </span>
+              {projects.length === 0 && isCurrentMovedWebOrigin() && (
+                <button className="text-btn accent" onClick={() => setBackupOpen(true)}>Bring back files from ReelForge</button>
+              )}
             </div>
           )}
         </>

@@ -49,8 +49,8 @@ import {
 import type { CloudEntry, CloudFile } from '../../../lib/cloud/storage/cloudStorage';
 import { cloudActivityKey, readCloudActivity, recordCloudActivity, type CloudActivity } from '../../../lib/cloud/transfers/cloudActivity';
 import {
-  canBrowse, listCloudFiles, readBrowseConnection, restoreBrowseConnection,
-  signedCloudUrl, connectionLabel, type CloudConnection,
+  availableBrowseConnections, canBrowse, listCloudFiles, readBrowseConnection, restoreBrowseConnection,
+  selectCloudBrowseSource, signedCloudUrl, connectionLabel, type CloudConnection,
 } from '../../../lib/cloud/authentication/cloudAccess';
 import { downloadSummary, downloadToDevice, fetchAsFiles, overallFraction, type TransferProgress } from '../../../lib/cloud/transfers/cloudTransfer';
 import { plural } from '../../../lib/shared/format';
@@ -262,6 +262,19 @@ export function CloudExplorer() {
     }
     setConn(now);
     setConnecting(false);
+  };
+
+  const sources = availableBrowseConnections();
+  const switchSource = (source: 'direct' | 'library') => {
+    selectCloudBrowseSource(source);
+    const next = readBrowseConnection();
+    if (targetOf(next) !== targetOf(conn)) {
+      setPrefix('');
+      setScope('folder');
+      setSelected(new Set());
+      setQuery('');
+    }
+    setConn(next);
   };
 
   const loadMore = async () => {
@@ -630,6 +643,17 @@ export function CloudExplorer() {
           <Settings2 size={22} />
         </button>
       </header>
+
+      {sources.direct && sources.library && (
+        <label className="cx-source">
+          <span>Cloud source</span>
+          <select className="input" value={conn?.provider === 'streamstudio-library' ? 'library' : 'direct'}
+            onChange={(event) => switchSource(event.target.value === 'library' ? 'library' : 'direct')}>
+            <option value="direct">Direct Azure: {connectionLabel(sources.direct)}</option>
+            <option value="library">Shared library: {connectionLabel(sources.library)}</option>
+          </select>
+        </label>
+      )}
 
       {conn && canList && (
         <>

@@ -116,6 +116,16 @@ describe('Android data origin', () => {
     expect(system).toContain('getContext().getPackageName()');
   });
 
+  it('can open only the matching historical public-alias install for a manual backup', () => {
+    const manifest = read('android/app/src/main/AndroidManifest.xml');
+    const system = read(`${JAVA_DIR}/ReelForgeSystemPlugin.java`);
+    expect(manifest).toContain('<package android:name="io.github.ghuumiruma.reelforge"');
+    expect(manifest).toContain('<package android:name="io.github.ghuumiruma.reelforge.experimental"');
+    expect(system).toContain('if ("io.github.monicariverawork.reelforge".equals(current)) return "io.github.ghuumiruma.reelforge"');
+    expect(system).toContain('if ("io.github.monicariverawork.reelforge.experimental".equals(current)) return "io.github.ghuumiruma.reelforge.experimental"');
+    expect(system).toContain('getLaunchIntentForPackage(legacy)');
+  });
+
   it('supports Documents access on Android 10 while retaining the old-storage prompt only on older Android', () => {
     const manifest = read('android/app/src/main/AndroidManifest.xml');
     expect(manifest).toContain('android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"');

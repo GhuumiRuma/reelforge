@@ -50,6 +50,11 @@
         </receiver>
     </application>
 
+    <queries>
+        <package android:name="io.github.ghuumiruma.reelforge" />
+        <package android:name="io.github.ghuumiruma.reelforge.experimental" />
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

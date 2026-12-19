@@ -4,6 +4,9 @@ import {
   NATIVE_LIBRARY_FILE,
   NATIVE_MAX_RANGE_BYTES,
   nativeLibraryDirectoryForMode,
+  nativeLegacyRecoveryPackage,
+  nativeLegacyAppAvailable,
+  openNativeLegacyApp,
   nativeFetch,
   nativeFetchLimited,
   nativeFileInfo,
@@ -37,6 +40,8 @@ const fake = vi.hoisted(() => ({
   permissionRequestResult: 'granted' as 'granted' | 'prompt' | 'denied',
   permissionRequests: 0,
   available: 10 * 1024 * 1024,
+  legacyAvailable: true,
+  legacyOpened: true,
   requests: [] as { url: string; headers: Record<string, string>; method?: string; data?: unknown; dataType?: string; disableRedirects?: boolean }[],
   limitedRequests: [] as { url: string; headers: Record<string, string>; maxBytes: number }[],
   limitedReply: null as null | { status: number; headers: Record<string, string>; url: string; data: string; tooLarge: boolean },
@@ -59,6 +64,8 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
       return { data: btoa('wide') };
     },
     storageInfo: async () => ({ available: fake.available }),
+    legacyAppAvailable: async () => ({ available: fake.legacyAvailable }),
+    openLegacyApp: async () => ({ opened: fake.legacyOpened }),
   }),
   CapacitorHttp: {
     request: async (o: { url: string; headers: Record<string, string> }) => {
@@ -176,6 +183,17 @@ describe('sharing a file from the Android app', () => {
       fake.available = 123_456;
       await expect(nativeLibraryFreeBytes()).resolves.toBe(123_456);
     });
+
+    it('checks and opens only the matching legacy alias when Android reports it', async () => {
+      fake.legacyAvailable = true;
+      fake.legacyOpened = true;
+      await expect(nativeLegacyAppAvailable()).resolves.toBe(true);
+      await expect(openNativeLegacyApp()).resolves.toBe(true);
+      fake.legacyAvailable = false;
+      fake.legacyOpened = false;
+      await expect(nativeLegacyAppAvailable()).resolves.toBe(false);
+      await expect(openNativeLegacyApp()).resolves.toBe(false);
+    });
   });
 
   it('still shares when nothing has been shared before', async () => {
@@ -213,6 +231,8 @@ describe('checking for a file already saved on the phone', () => {
       expect(nativeLibraryDirectoryForMode('experimental')).toBe(
         'ReelForge/Library/io.github.monicariverawork.reelforge.experimental',
       );
+      expect(nativeLegacyRecoveryPackage('production')).toBe('io.github.ghuumiruma.reelforge');
+      expect(nativeLegacyRecoveryPackage('experimental')).toBe('io.github.ghuumiruma.reelforge.experimental');
       fake.saved = [NATIVE_LIBRARY_FILE];
       fake.contents[NATIVE_LIBRARY_FILE] = btoa('x');
       await expect(nativeFileInfo(NATIVE_LIBRARY_FILE)).resolves.toEqual({ size: 1, mtime: 0 });

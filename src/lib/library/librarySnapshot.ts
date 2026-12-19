@@ -1,7 +1,8 @@
 import type { ClipFolder, ClipMeta, MediaAsset, Project } from '../../types';
 import { isAsset, isClipMeta, isFolder, isProject, normalizeProjectMakeup, SETTING_KEYS } from '../backup/backup';
+import { portableSetting } from '../cloud/authentication/connectionSettings';
 import { bytesToHex } from '../shared/bytes';
-import { NATIVE_LIBRARY_CHUNK_PREFIX, NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX } from '../platform/nativePaths';
+import { NATIVE_LIBRARY_ALIAS_CHUNK_PREFIX, NATIVE_LIBRARY_CHUNK_PREFIX, NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX } from '../platform/nativePaths';
 
 export const LIBRARY_SNAPSHOT_VERSION = 2;
 export const LIBRARY_MANIFEST_MAX_BYTES = 32 * 1024 * 1024;
@@ -115,7 +116,8 @@ function validBlob(value: unknown): value is LibraryBlobRef {
     }
     const expected = `${LIBRARY_CHUNK_PREFIX}${raw.sha256}.bin`;
     const legacy = `${NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX}${raw.sha256}.bin`;
-    if (raw.path !== expected && raw.path !== legacy) return false;
+    const alias = `${NATIVE_LIBRARY_ALIAS_CHUNK_PREFIX}${raw.sha256}.bin`;
+    if (raw.path !== expected && raw.path !== legacy && raw.path !== alias) return false;
     bytes += raw.size as number;
   }
   return bytes === value.size;
@@ -182,7 +184,10 @@ export async function parseLibraryManifest(text: string): Promise<LibrarySnapsho
   if (records.length !== raw.records.length) throw new Error('The recovery manifest contains an invalid record.');
   const settings: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw.settings)) {
-    if (SETTING_KEYS.some((allowed) => allowed === key) && typeof value === 'string') settings[key] = value;
+    if (!SETTING_KEYS.some((allowed) => allowed === key) || typeof value !== 'string') continue;
+    const safe = portableSetting(key, value);
+    if (safe !== value) throw new Error('The recovery manifest contains an invalid setting.');
+    settings[key] = value;
   }
   if (Object.keys(settings).length !== Object.keys(raw.settings).length) throw new Error('The recovery manifest contains an invalid setting.');
   const actualHash = await sha256Hex(new TextEncoder().encode(JSON.stringify({ records, settings })));
