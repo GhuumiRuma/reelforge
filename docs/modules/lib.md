@@ -301,7 +301,8 @@ component is the Stable or Experimental Android package ID:
 - `Documents/ReelForge/Library/<package>/heads/<actor-id>.json`, one independently
   published view per Stable/Experimental install; and
 - `Documents/ReelForge/Library/<package>/chunks/<sha256>.bin`, content-addressed binary
-  slices of at most 3 MiB.
+  slices of at most 3 MiB. A chunk Android denies this app (see below) is written
+  under a spare name instead, `<sha256>-1.bin` to `<sha256>-3.bin`.
 
 The manifest carries an integrity hash over all records/settings and each chunk
 is checked again before IndexedDB use. Startup reconciles interrupted
@@ -309,9 +310,21 @@ is checked again before IndexedDB use. Startup reconciles interrupted
 replacement deletes either fallback. Reads use Capacitor Filesystem's native
 `offset`/`length` range API, and restored blobs are assembled through OPFS when
 available so a complete multi-gigabyte library is not held in JavaScript at
-once. An interrupted chunk write leaves its unique `.writing` file unreferenced; a
-stopped manifest rename is recovered from `.previous` or a complete initial
-`.writing` file.
+once. Chunks are written in place rather than renamed into place: a torn write
+fails its size or hash check and is written again. A stopped manifest rename is
+recovered from `.previous` or a complete initial `.writing` file.
+
+Capacitor starts a media scan after every Documents write and doesn't wait for
+it. On Android 11+, renaming a file while that scan still runs can point
+MediaStore's row back at the old name. The renamed file then has no row owned by
+the app, and every later open fails with `EACCES`. The app can't read, replace
+or delete such a file. Recovery writes therefore wait for Android to finish
+indexing a written file (`ReelForgeLibrary.indexFile`, which Android runs after
+Capacitor's scan) before it is renamed or deleted. Older builds renamed chunks
+into place without that wait, so a chunk that is now denied gets a spare name.
+A recovery record that can't be restored, for example because its chunk is
+denied, is reported and carried unchanged into the next published copy. The
+mirror keeps updating, and that record's chunks stay referenced.
 
 Each project, folder, media record and clip has a logical `(clock, actor)`
 version. Deletions have tombstones, including media collected after project
@@ -332,7 +345,7 @@ changes made while Home remains mounted are included. Version-matched media and
 clip references reuse their content-addressed chunks instead of hashing every
 blob after each project autosave. New chunks are planned first and written only
 after the shared volume passes a free-space check that keeps 64 MiB in reserve;
-interrupted `.writing` chunks are removed before each sync. A project is restored
+`.writing` chunk files left by earlier builds are removed before each sync. A project is restored
 even if one of its source media files is absent, and later records continue.
 Android 7–10 defers its storage permission prompt until the user chooses the
 Home recovery action, while Android 11+ does not need that permission.

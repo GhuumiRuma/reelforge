@@ -14,7 +14,6 @@ const fake = vi.hoisted(() => ({
   mtimes: new Map<string, number>(),
   nextMtime: 1,
   writes: [] as string[],
-  moves: [] as Array<{ from: string; to: string }>,
   directoryReads: 0,
   recordLists: 0,
   writeHook: null as null | ((path: string) => Promise<void>),
@@ -77,11 +76,13 @@ vi.mock('../platform/native', () => ({
   },
   nativeReadRange: async (path: string, offset: number, length: number) => {
     fake.rangeReads++;
+    if (fake.permissionDenied.has(path)) throw new Error(`open failed: EACCES (Permission denied): ${path}`);
     const bytes = fake.binary.get(path);
     if (!bytes) throw new Error(`Missing ${path}`);
     return bytes.slice(offset, offset + length);
   },
   nativeWriteFile: async (blob: Blob, path: string) => {
+    if (fake.permissionDenied.has(path)) throw new Error(`open failed: EACCES (Permission denied): ${path}`);
     fake.writes.push(path);
     fake.binary.set(path, new Uint8Array(await blob.arrayBuffer()));
     fake.mtimes.set(path, fake.nextMtime++);
@@ -94,15 +95,6 @@ vi.mock('../platform/native', () => ({
     if (hook) await hook(path);
     fake.texts.set(path, text);
     fake.mtimes.set(path, fake.nextMtime++);
-  },
-  nativeMove: async (from: string, to: string) => {
-    const bytes = fake.binary.get(from);
-    if (!bytes) throw new Error(`Missing ${from}`);
-    fake.moves.push({ from, to });
-    fake.binary.delete(from);
-    fake.mtimes.delete(from);
-    fake.binary.set(to, bytes);
-    fake.mtimes.set(to, fake.nextMtime++);
   },
   nativeRemoveFile: async (path: string) => {
     fake.texts.delete(path);
@@ -162,7 +154,6 @@ describe('the chunked native recovery mirror', () => {
     fake.mtimes.clear();
     fake.nextMtime = 1;
     fake.writes.length = 0;
-    fake.moves.length = 0;
     fake.directoryReads = 0;
     fake.recordLists = 0;
     fake.writeHook = null;
@@ -400,12 +391,12 @@ describe('the chunked native recovery mirror', () => {
 
     fake.binary.set(path, new Uint8Array([9, 9, 9, 9]));
     fake.mtimes.set(path, fake.nextMtime++);
-    fake.moves.length = 0;
+    fake.writes.length = 0;
     fake.revision = '2';
     fake.rangeReads = 0;
 
     await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true });
-    expect(fake.moves.filter((move) => move.to === path)).toHaveLength(1);
+    expect(fake.writes.filter((write) => write === path)).toHaveLength(1);
     expect(fake.binary.get(path)).toEqual(bytes);
     expect(fake.rangeReads).toBeGreaterThan(0);
   });
@@ -778,12 +769,73 @@ describe('the chunked native recovery mirror', () => {
 
     const writes = fake.writes.length;
     await expect(syncNativeLibrary()).resolves.toMatchObject({
-      restored: 0, mirrored: false, skipped: 1,
+      restored: 0, mirrored: !denied, skipped: 1,
       ...(denied ? { permissionRequired: true } : {}),
       warning: expect.stringContaining(denied ? 'Documents access is denied' : 'integrity check'),
     });
     expect(fake.merged).toEqual([]);
-    expect(fake.writes.length).toBe(writes);
+    // An unreadable head may hide records, so nothing is published; otherwise the damaged record is kept as it was.
+    if (denied) expect(fake.writes.length).toBe(writes);
+    else expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records).toEqual(manifest.records);
+  });
+
+  it('keeps mirroring past a chunk Android denies, carrying its record and chunk forward', async () => {
+    const bytes = new Uint8Array([8, 7, 6, 5]);
+    const digest = await sha256Hex(bytes);
+    const path = `ReelForge/Library/io.github.monicariverawork.reelforge/chunks/${digest}.bin`;
+    fake.binary.set(path, bytes);
+    fake.mtimes.set(path, 1);
+    fake.permissionDenied.add(path);
+    const project: Project = {
+      id: 'p1', name: 'Restored', createdAt: 1, updatedAt: 2, version: 1, aspect: '9:16', fps: 30,
+      background: { mode: 'blur', color: '#000000', blur: 0.6 }, main: [], overlays: [], texts: [], audios: [],
+    };
+    const manifest = await createLibraryManifest([
+      { kind: 'project', id: 'p1', deleted: false, version: { clock: 10, actor: 'old' }, value: project },
+      {
+        kind: 'media', id: 'm1', deleted: false, version: { clock: 20, actor: 'old' },
+        value: { id: 'm1', name: 'clip.mp4', kind: 'video', mime: 'video/mp4', size: 4, duration: 1, width: 720, height: 1280, hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1 },
+        file: { size: 4, type: 'video/mp4', chunks: [{ path, size: 4, sha256: digest }] },
+      },
+    ], {}, { build: 'old', writer: 'old' });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    const publishedIds = () => JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records.map((record: { id: string }) => record.id);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      restored: 1, mirrored: true, skipped: 1, warning: expect.stringContaining('Documents access is denied'),
+    });
+    expect(publishedIds()).toEqual(['m1', 'p1']);
+    expect(fake.binary.has(path)).toBe(true);
+
+    fake.revision = '2';
+    fake.local.push({ kind: 'project', id: 'p2', deleted: false, version: { clock: 30, actor: fake.actor }, value: { ...project, id: 'p2', name: 'Later' } });
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, skipped: 1 });
+    expect(publishedIds()).toEqual(['m1', 'p1', 'p2']);
+  });
+
+  it('writes a chunk under a spare name when Android denies this app its canonical file', async () => {
+    const bytes = new Uint8Array([4, 3, 2, 1]);
+    const digest = await sha256Hex(bytes);
+    const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    const canonical = `${chunks}/${digest}.bin`;
+    const version = { clock: 10, actor: fake.actor };
+    const value = { id: 'm1', name: 'clip.mp4', kind: 'video' as const, mime: 'video/mp4', size: 4, duration: 1, width: 720, height: 1280, hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1 };
+    fake.local = [{ kind: 'media', id: 'm1', deleted: false, version, value, blob: new Blob([bytes], { type: 'video/mp4' }) }];
+    // An earlier build's rename left the canonical chunk without this app's ownership record.
+    fake.binary.set(canonical, bytes);
+    fake.mtimes.set(canonical, fake.nextMtime++);
+    fake.permissionDenied.add(canonical);
+    const previous = await createLibraryManifest(
+      [{ kind: 'media', id: 'm1', deleted: false, version, value, file: { size: 4, type: 'video/mp4', chunks: [{ path: canonical, size: 4, sha256: digest }] } }],
+      {},
+      { build: 'old', writer: fake.actor },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(previous));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true, records: 1 });
+    const published = JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!);
+    expect(published.records[0].file.chunks[0].path).toBe(`${chunks}/${digest}-1.bin`);
+    expect(fake.binary.get(`${chunks}/${digest}-1.bin`)).toEqual(bytes);
   });
 
   it('restores readable records but does not publish or clean chunks when a head is unreadable', async () => {
@@ -981,8 +1033,8 @@ describe('the chunked native recovery mirror', () => {
     fake.freeBytes = 64 * 1024 * 1024 + missing.byteLength;
 
     await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 3, mirrored: true, records: 3 });
-    expect(fake.moves.filter((move) => move.to === existingPath)).toHaveLength(0);
-    expect(fake.moves.filter((move) => move.to === missingPath)).toHaveLength(1);
+    expect(fake.writes.filter((write) => write === existingPath)).toHaveLength(0);
+    expect(fake.writes.filter((write) => write === missingPath)).toHaveLength(1);
     expect(fake.binary.get(missingPath)).toEqual(missing);
   });
 

@@ -15,7 +15,6 @@ import {
   nativePut,
   nativeReadRange,
   nativeReadText,
-  nativeMove,
   nativeReplaceText,
   nativeSavedFileExists,
   nativeShare,
@@ -57,6 +56,7 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
       return fake.limitedReply ?? { status: 200, headers: {}, url: o.url, data: '', tooLarge: false };
     },
     indexFile: async ({ path }: { path: string }) => {
+      fake.log.push(`index ${path}`);
       fake.indexedPaths.push(path);
     },
     readRange: async (options: { path: string; offset: number; length: number }) => {
@@ -256,19 +256,28 @@ describe('checking for a file already saved on the phone', () => {
       expect(fake.log).toContain(`rename ${NATIVE_LIBRARY_FILE}.writing ${NATIVE_LIBRARY_FILE}`);
       expect(fake.log.at(-1)).toBe(`delete ${NATIVE_LIBRARY_FILE}.previous`);
       expect(fake.saved).toContain(NATIVE_LIBRARY_FILE);
-      expect(fake.indexedPaths).toEqual([NATIVE_LIBRARY_FILE]);
+      expect(fake.indexedPaths.at(-1)).toBe(NATIVE_LIBRARY_FILE);
       expect(atob(fake.contents[NATIVE_LIBRARY_FILE]!)).toBe('new');
     });
 
-    it('indexes renamed binary chunks at their final public path', async () => {
-      const from = `${NATIVE_LIBRARY_DIRECTORY}/chunks/.pending`;
-      const to = `${NATIVE_LIBRARY_DIRECTORY}/chunks/complete.bin`;
-      fake.saved = [from];
+    // Capacitor scans each write without waiting. A rename while that scan still runs can leave the renamed file
+    // without the app's ownership record, and every later read of it fails with EACCES.
+    it('lets Android finish indexing a new manifest before renaming it into place', async () => {
+      const writing = `${NATIVE_LIBRARY_FILE}.writing`;
+      await nativeReplaceText(NATIVE_LIBRARY_FILE, '{"snapshot":"new"}');
 
-      await nativeMove(from, to);
+      const indexed = fake.log.indexOf(`index ${writing}`);
+      expect(indexed).toBeGreaterThan(fake.log.indexOf(`write ${writing}`));
+      expect(indexed).toBeLessThan(fake.log.indexOf(`rename ${writing} ${NATIVE_LIBRARY_FILE}`));
+    });
 
-      expect(fake.saved).toEqual([to]);
-      expect(fake.indexedPaths).toEqual([to]);
+    it('lets Android finish indexing a part-written recovery file before deleting it', async () => {
+      const path = 'ReelForge/Library/partial.bin';
+      const stop = new AbortController();
+      const blob = new Blob([new Uint8Array(3 * 1024 * 1024 + 1)]);
+
+      await expect(nativeWriteFile(blob, path, { signal: stop.signal, onProgress: () => stop.abort() })).rejects.toThrow();
+      expect(fake.log).toEqual([`write ${path}`, `index ${path}`, `delete ${path}`]);
     });
 
     it('writes an empty file once instead of appending an unbounded stream of empty chunks', async () => {
@@ -277,7 +286,7 @@ describe('checking for a file already saved on the phone', () => {
       await expect(nativeWriteFile(blob, 'ReelForge/Library/empty.bin')).resolves.toBe(
         'file:///cache/ReelForge/Library/empty.bin',
       );
-      expect(fake.log).toEqual(['write ReelForge/Library/empty.bin']);
+      expect(fake.log).toEqual(['write ReelForge/Library/empty.bin', 'index ReelForge/Library/empty.bin']);
       expect(slice).not.toHaveBeenCalled();
       expect(atob(fake.contents['ReelForge/Library/empty.bin']!)).toBe('');
     });

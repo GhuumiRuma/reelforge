@@ -21,14 +21,17 @@ import { errorMessage } from '../shared/errors';
 import {
   LIBRARY_CHANGED_EVENT,
   LIBRARY_CHUNK_BYTES,
+  LIBRARY_CHUNK_SPARES,
   LIBRARY_MANIFEST_MAX_BYTES,
   compareLibraryVersions,
   createLibraryManifest,
   legacyLibraryVersion,
+  libraryChunkPath,
   libraryRecordKey,
   parseLibraryManifest,
   sha256Hex,
   type LibraryBlobRef,
+  type LibraryChunk,
   type LibrarySnapshotManifest,
   type LibrarySnapshotRecord,
   type LocalLibraryRecord,
@@ -49,12 +52,12 @@ import {
   nativeFileInfo,
   nativeDocumentsPermission,
   nativeLibraryFreeBytes,
-  nativeMove,
   nativeReadRange,
   nativeReadText,
   nativeRemoveFile,
   nativeReplaceText,
   nativeWriteFile,
+  type NativeFileEntry,
 } from '../platform/native';
 
 const MIRRORED_REVISION_KEY = 'rf-library-mirror-revision-v2';
@@ -356,48 +359,86 @@ function rememberVerifiedChunk(path: string, expectedHash: string, info: { size:
   verifiedChunks.set(path, `${expectedHash}:${info.size}:${info.mtime}`);
 }
 
-async function verifyExistingChunk(path: string, size: number, expectedHash: string): Promise<boolean> {
-  const info = await nativeFileInfo(path);
-  if (!info || info.size !== size || size > LIBRARY_CHUNK_BYTES) {
+/**
+ * Checks one chunk file. `blocked` means Android denies this app a file that is there: an earlier build's rename
+ * could leave a chunk without this app's ownership record (see settleNativeFile), and then the app can neither read,
+ * replace nor delete it.
+ */
+async function chunkState(path: string, size: number, expectedHash: string): Promise<'valid' | 'missing' | 'invalid' | 'blocked'> {
+  try {
+    const info = await nativeFileInfo(path);
+    if (!info || info.size !== size || size > LIBRARY_CHUNK_BYTES) {
+      verifiedChunks.delete(path);
+      return info ? 'invalid' : 'missing';
+    }
+    const identity = `${expectedHash}:${info.size}:${info.mtime}`;
+    if (verifiedChunks.get(path) === identity) return 'valid';
+    if ((await sha256Hex(await nativeReadRange(path, 0, size))) === expectedHash) {
+      rememberVerifiedChunk(path, expectedHash, info);
+      return 'valid';
+    }
     verifiedChunks.delete(path);
-    return false;
+    return 'invalid';
+  } catch (error) {
+    if (!isDocumentsPermissionError(error)) throw error;
+    verifiedChunks.delete(path);
+    return 'blocked';
   }
-  const identity = `${expectedHash}:${info.size}:${info.mtime}`;
-  if (verifiedChunks.get(path) === identity) return true;
-  const valid = (await sha256Hex(await nativeReadRange(path, 0, size))) === expectedHash;
-  if (valid) rememberVerifiedChunk(path, expectedHash, info);
-  else verifiedChunks.delete(path);
-  return valid;
 }
 
+async function verifyExistingChunk(path: string, size: number, expectedHash: string): Promise<boolean> {
+  return (await chunkState(path, size, expectedHash)) === 'valid';
+}
+
+/** Finds a verified copy of a chunk, under its canonical name or a spare taken because the canonical file is blocked. */
+async function findChunk(sha256: string, size: number): Promise<string | null> {
+  for (let spare = 0; spare <= LIBRARY_CHUNK_SPARES; spare++) {
+    const path = libraryChunkPath(sha256, spare);
+    const state = await chunkState(path, size, sha256);
+    if (state === 'valid') return path;
+    if (state !== 'blocked') return null;
+  }
+  return null;
+}
+
+/**
+ * Writes a chunk under the first name Android lets this app use and returns its path. Chunks are written in place,
+ * not renamed into place: they are content-addressed and verified before use, so a torn write is only rewritten,
+ * and a rename racing Android's media scan is what leaves files blocked.
+ */
 async function ensureChunk(bytes: Uint8Array<ArrayBuffer>, digest = ''): Promise<string> {
   digest ||= await sha256Hex(bytes);
-  const path = `${NATIVE_LIBRARY_CHUNKS}/${digest}.bin`;
-  if (await verifyExistingChunk(path, bytes.byteLength, digest)) return path;
-  verifiedChunks.delete(path);
-  const temporary = `${NATIVE_LIBRARY_CHUNKS}/.${digest}-${crypto.randomUUID()}.writing`;
-  try {
-    await nativeWriteFile(new Blob([bytes]), temporary);
-    await nativeRemoveFile(path);
-    await nativeMove(temporary, path);
-    const info = await nativeFileInfo(path);
-    if (info?.size === bytes.byteLength) rememberVerifiedChunk(path, digest, info);
-    else verifiedChunks.delete(path);
-    return path;
-  } catch (error) {
-    if (await verifyExistingChunk(path, bytes.byteLength, digest)) return path;
-    throw error;
-  } finally {
-    await nativeRemoveFile(temporary).catch(() => undefined);
+  let failure: unknown = null;
+  for (let spare = 0; spare <= LIBRARY_CHUNK_SPARES; spare++) {
+    const path = libraryChunkPath(digest, spare);
+    const state = await chunkState(path, bytes.byteLength, digest);
+    if (state === 'valid') return path;
+    if (state === 'blocked') continue;
+    try {
+      await nativeWriteFile(new Blob([bytes]), path);
+      const info = await nativeFileInfo(path);
+      if (info?.size === bytes.byteLength) {
+        rememberVerifiedChunk(path, digest, info);
+        return path;
+      }
+      verifiedChunks.delete(path);
+      failure ??= new Error(`The recovery chunk ${path} was not written completely.`);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      if (await verifyExistingChunk(path, bytes.byteLength, digest).catch(() => false)) return path;
+      failure ??= error;
+    }
   }
+  throw failure ?? new Error(`Android denies access to every recovery copy of chunk ${digest}.`);
 }
 
 interface PendingChunk {
-  path: string;
   sha256: string;
   size: number;
   blob: Blob;
   offset: number;
+  /** Every reference to this chunk, each given the path it is finally written to. */
+  refs: LibraryChunk[];
 }
 
 async function planBlobReference(
@@ -405,17 +446,22 @@ async function planBlobReference(
   options: LibrarySyncOptions,
   pending: Map<string, PendingChunk>,
 ): Promise<LibraryBlobRef> {
-  const chunks: LibraryBlobRef['chunks'] = [];
+  const chunks: LibraryChunk[] = [];
   for (let offset = 0; offset < blob.size; offset += LIBRARY_CHUNK_BYTES) {
     throwIfAborted(options.signal);
     const end = Math.min(blob.size, offset + LIBRARY_CHUNK_BYTES);
     const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer());
     const sha256 = await sha256Hex(bytes);
-    const path = `${NATIVE_LIBRARY_CHUNKS}/${sha256}.bin`;
-    chunks.push({ path, size: bytes.byteLength, sha256 });
-    if (!(await verifyExistingChunk(path, bytes.byteLength, sha256)) && !pending.has(path)) {
-      pending.set(path, { path, sha256, size: bytes.byteLength, blob, offset });
+    const chunk: LibraryChunk = { path: libraryChunkPath(sha256), size: bytes.byteLength, sha256 };
+    chunks.push(chunk);
+    const waiting = pending.get(sha256);
+    if (waiting) {
+      waiting.refs.push(chunk);
+      continue;
     }
+    const found = await findChunk(sha256, chunk.size);
+    if (found) chunk.path = found;
+    else pending.set(sha256, { sha256, size: chunk.size, blob, offset, refs: [chunk] });
   }
   return { size: blob.size, type: blob.type, chunks };
 }
@@ -502,6 +548,7 @@ async function publishSnapshot(
   records: LocalLibraryRecord[],
   previousRecords: LibrarySnapshotRecord[],
   options: LibrarySyncOptions,
+  unrestored: LibrarySnapshotRecord[] = [],
 ): Promise<{ manifest: LibrarySnapshotManifest; bytes: number }> {
   const previous = new Map(previousRecords.map((record) => [recordKey(record), record]));
   const pending = new Map<string, PendingChunk>();
@@ -512,13 +559,17 @@ async function publishSnapshot(
     const record = records[index]!;
     snapshot.push(await snapshotRecord(record, previous.get(recordKey(record)), options, pending));
   }
+  // Records that could not be restored stay in the recovery copy as they were, so a later sync can try again.
+  const local = new Set(snapshot.map(recordKey));
+  for (const record of unrestored) if (!local.has(recordKey(record))) snapshot.push(record);
   const required = [...pending.values()].reduce((total, chunk) => total + chunk.size, 0);
   await requireRecoverySpace(required);
   for (const chunk of pending.values()) {
     throwIfAborted(options.signal);
     const bytes = new Uint8Array(await chunk.blob.slice(chunk.offset, chunk.offset + chunk.size).arrayBuffer());
     if ((await sha256Hex(bytes)) !== chunk.sha256) throw new Error('A library file changed while the recovery copy was being prepared.');
-    await ensureChunk(bytes, chunk.sha256);
+    const path = await ensureChunk(bytes, chunk.sha256);
+    for (const ref of chunk.refs) ref.path = path;
     copied += chunk.size;
     progress(options, 'write', copied / Math.max(1, required), 'Updating the recovery copy…');
   }
@@ -558,11 +609,12 @@ async function readRangeText(path: string, offset: number, size: number): Promis
 }
 
 interface LegacyPlannedChunk {
-  path: string;
   sha256: string;
   size: number;
   offset: number;
   missing: boolean;
+  /** Every reference to this chunk, each given the path it is finally written to. */
+  refs: LibraryChunk[];
 }
 
 async function planLegacyBlob(
@@ -571,7 +623,7 @@ async function planLegacyBlob(
   options: LibrarySyncOptions,
   planned: Map<string, LegacyPlannedChunk>,
 ): Promise<LibraryBlobRef> {
-  const chunks: LibraryBlobRef['chunks'] = [];
+  const chunks: LibraryChunk[] = [];
   for (let offset = 0; offset < ref.size; offset += LIBRARY_CHUNK_BYTES) {
     throwIfAborted(options.signal);
     const size = Math.min(LIBRARY_CHUNK_BYTES, ref.size - offset);
@@ -579,19 +631,18 @@ async function planLegacyBlob(
     const bytes = await nativeReadRange(path, sourceOffset, size);
     if (bytes.byteLength !== size) throw new Error('The previous recovery file is incomplete.');
     const sha256 = await sha256Hex(bytes);
-    const chunkPath = `${NATIVE_LIBRARY_CHUNKS}/${sha256}.bin`;
-    const existing = planned.get(chunkPath);
+    const chunk: LibraryChunk = { path: libraryChunkPath(sha256), size, sha256 };
+    const existing = planned.get(sha256);
     if (existing && existing.size !== size) throw new Error('The previous recovery file contains a chunk hash collision.');
-    if (!existing) {
-      planned.set(chunkPath, {
-        path: chunkPath,
-        sha256,
-        size,
-        offset: sourceOffset,
-        missing: !(await verifyExistingChunk(chunkPath, size, sha256)),
-      });
+    if (existing) {
+      chunk.path = existing.refs[0]!.path;
+      existing.refs.push(chunk);
+    } else {
+      const found = await findChunk(sha256, size);
+      if (found) chunk.path = found;
+      planned.set(sha256, { sha256, size, offset: sourceOffset, missing: !found, refs: [chunk] });
     }
-    chunks.push({ path: chunkPath, size, sha256 });
+    chunks.push(chunk);
     progress(options, 'read', (offset + size) / Math.max(1, ref.size), 'Migrating the previous recovery file…');
   }
   return { size: ref.size, type: ref.type, chunks };
@@ -685,7 +736,8 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
     if (bytes.byteLength !== chunk.size || (await sha256Hex(bytes)) !== chunk.sha256) {
       throw new Error('A previous recovery file changed while its chunks were being prepared.');
     }
-    await ensureChunk(bytes, chunk.sha256);
+    const path = await ensureChunk(bytes, chunk.sha256);
+    for (const ref of chunk.refs) ref.path = path;
     copied += chunk.size;
     progress(options, 'write', copied / Math.max(1, requiredBytes), 'Migrating the previous recovery file…');
   }
@@ -723,6 +775,10 @@ function referencedChunkPaths(records: LibrarySnapshotRecord[]): Set<string> {
   return paths;
 }
 
+/** Temporary chunk files earlier builds wrote before renaming them into place; chunks are now written in place. */
+const leftoverChunkWrite = (entry: NativeFileEntry) =>
+  entry.type === 'file' && (entry.name.startsWith('.') || entry.name.endsWith('.writing'));
+
 async function cleanupOldChunks(records: LibrarySnapshotRecord[]): Promise<void> {
   const entries = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
   const cutoff = Date.now() - CLEANUP_AGE_MS;
@@ -731,10 +787,8 @@ async function cleanupOldChunks(records: LibrarySnapshotRecord[]): Promise<void>
     entries
       .filter(
         (entry) =>
-          entry.type === 'file' &&
-          (entry.name.startsWith('.') ||
-            entry.name.endsWith('.writing') ||
-            (entry.mtime < cutoff && !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`))),
+          leftoverChunkWrite(entry) ||
+          (entry.type === 'file' && entry.mtime < cutoff && !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`)),
       )
       .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
   );
@@ -759,7 +813,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     const interrupted = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
     await Promise.all(
       interrupted
-        .filter((entry) => entry.type === 'file' && (entry.name.startsWith('.') || entry.name.endsWith('.writing')))
+        .filter(leftoverChunkWrite)
         .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
     );
   }
@@ -771,7 +825,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   }
 
   let restored = 0;
-  let skipped = 0;
+  const unrestored: LibrarySnapshotRecord[] = [];
   let firstSkip: unknown = null;
   if (recovery) {
     const local = new Map((await listLocalLibraryRecords()).map((record) => [recordKey(record), record]));
@@ -783,9 +837,9 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
         if (await mergeSnapshotRecord(record, options)) restored++;
       } catch (error) {
         if (isAbortError(error)) throw error;
-        // A damaged file costs only its own record; everything else is still restored.
+        // A damaged or unreadable file costs only its own record; everything else is still restored.
         console.warn(`Could not restore ${record.kind} ${record.id}`, error);
-        skipped++;
+        unrestored.push(record);
         firstSkip ??= error;
       }
     }
@@ -793,15 +847,8 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
       if ((await appStore.getSetting(key)) === null) await appStore.setSetting(key, value);
     }
   }
-
-  if (skipped > 0) {
-    // Publishing now would drop the unrestored records from the manifest and eventually delete their chunks.
-    const records = (await listLocalLibraryRecords()).length;
-    if (incomplete && isDocumentsPermissionError(recoveryRead?.failure)) {
-      return { restored, mirrored: false, records, skipped, permissionRequired: true, warning: friendlyError(recoveryRead?.failure) };
-    }
-    return { restored, mirrored: false, records, skipped, warning: friendlyError(firstSkip) };
-  }
+  const skipped = unrestored.length;
+  const skippedResult = skipped > 0 ? { skipped, warning: friendlyError(firstSkip) } : {};
 
   if (incomplete) {
     // A readable subset can be restored, but publishing it could erase records hidden by unreadable heads.
@@ -811,6 +858,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
         restored,
         mirrored: false,
         records,
+        ...(skipped > 0 ? { skipped } : {}),
         permissionRequired: true,
         warning: friendlyError(recoveryRead?.failure),
       };
@@ -820,6 +868,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
       mirrored: false,
       records,
       warning: recoveryRead?.failure ? friendlyError(recoveryRead.failure) : 'Some recovery manifests could not be read.',
+      ...skippedResult,
     };
   }
 
@@ -827,20 +876,22 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const records = (await listLocalLibraryRecords()).sort((a, b) => recordKey(a).localeCompare(recordKey(b)));
   const token = recovery?.token ?? '';
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
+  const aliasWarning = recoveryRead?.aliasWarning ? { warning: friendlyError(recoveryRead.aliasWarning) } : {};
   const unchanged =
     stored(IMPORTED_SNAPSHOT_KEY) === token && stored(MIRRORED_REVISION_KEY) === (revision ?? 'untracked') && token !== '';
   if (records.length > 0 && unchanged) {
-    return { restored, mirrored: false, records: records.length, ...(recoveryRead?.aliasWarning ? { warning: friendlyError(recoveryRead.aliasWarning) } : {}) };
+    return { restored, mirrored: false, records: records.length, ...aliasWarning, ...skippedResult };
   }
   if (records.length === 0 && recovery === null) return { restored, mirrored: false, records: 0 };
 
   let published: Awaited<ReturnType<typeof publishSnapshot>>;
   try {
-    published = await publishSnapshot(records, recovery?.records ?? [], options);
+    // Unrestored records are carried into the new copy, so they neither stop it updating nor lose their chunks.
+    published = await publishSnapshot(records, recovery?.records ?? [], options, unrestored);
   } catch (error) {
-    if (isAbortError(error) || restored === 0) throw error;
+    if (isAbortError(error) || (restored === 0 && skipped === 0)) throw error;
     console.error('Could not refresh the recovery copy after restoring from it.', error);
-    return { restored, mirrored: false, records: records.length, warning: friendlyError(error) };
+    return { restored, mirrored: false, records: records.length, ...(skipped > 0 ? { skipped } : {}), warning: friendlyError(error) };
   }
   remember(MIRRORED_REVISION_KEY, revision ?? 'untracked');
   const latest = await readRecoveryManifests(options);
@@ -849,7 +900,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     if (latest) await cleanupOldChunks(latest.records);
   }
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
-  return { restored, mirrored: true, records: records.length, ...(recoveryRead?.aliasWarning ? { warning: friendlyError(recoveryRead.aliasWarning) } : {}) };
+  return { restored, mirrored: true, records: records.length, ...aliasWarning, ...skippedResult };
 }
 
 /** Serializes concurrent sync requests and exposes bounded progress. */

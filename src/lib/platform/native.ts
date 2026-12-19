@@ -342,7 +342,9 @@ async function writeNative(blob: Blob, path: string, directory: 'cache' | 'docum
     }
     throwIfAborted(opts.signal);
   } catch (e) {
-    // A file that stops part-way would sit there looking like a finished one.
+    // A file that stops part-way would sit there looking like a finished one. Android must finish indexing the
+    // part first, or a scan still running could leave a record behind that blocks creating this name again.
+    if (directory === 'documents') await settleNativeFile(path);
     await Filesystem.deleteFile({ path, directory: dir }).catch(() => undefined);
     throw e;
   }
@@ -477,9 +479,14 @@ export async function nativeReadText(path: string, maxBytes: number): Promise<st
   return readNativeTextFile(path, maxBytes);
 }
 
-/** Writes one bounded blob to Documents, retaining the same chunked bridge behavior as normal saves. */
+/**
+ * Writes one bounded blob to Documents for the recovery mirror and returns once Android has finished indexing it,
+ * so the file can safely be renamed or deleted next (see settleNativeFile).
+ */
 export async function nativeWriteFile(blob: Blob, path: string, opts: WriteOptions = {}): Promise<string> {
-  return writeNative(blob, path, 'documents', opts);
+  const uri = await writeNative(blob, path, 'documents', opts);
+  await settleNativeFile(path);
+  return uri;
 }
 
 async function readNativeTextFile(path: string, maxBytes: number): Promise<string | null> {
@@ -498,6 +505,18 @@ async function readNativeTextFile(path: string, maxBytes: number): Promise<strin
 async function indexNativeFile(path: string): Promise<void> {
   // Capacitor scans writes, but not the final name after our atomic temp-file rename.
   if (isNative()) await libraryPlugin.indexFile({ path });
+}
+
+/**
+ * Waits until Android has finished indexing a Documents file this app just wrote. Capacitor starts a media scan
+ * after every Documents write without waiting for it. If the file is renamed while that scan is still running, the
+ * scan can point Android's record of the file back at the old name. The renamed file is then left without this
+ * app's ownership record, and opening it fails with EACCES from then on. Android runs an app's scans one at a time
+ * on a shared background thread, so our own scan of the same file finishes only after Capacitor's has. The wait is
+ * what matters here; an indexing failure doesn't stop the file from being used.
+ */
+async function settleNativeFile(path: string): Promise<void> {
+  await indexNativeFile(path).catch(() => undefined);
 }
 
 /**
@@ -539,7 +558,7 @@ export async function nativeReplaceText(path: string, text: string): Promise<voi
   await remove(temp);
   let movedOld = false;
   try {
-    await writeNative(new Blob([text]), temp, 'documents');
+    await nativeWriteFile(new Blob([text]), temp);
     await remove(previous);
     try {
       await Filesystem.rename({ from: path, to: previous, directory });
@@ -578,13 +597,6 @@ export async function nativeDirectory(path: string): Promise<NativeFileEntry[]> 
     if (missingFile(error)) return [];
     throw error;
   }
-}
-
-/** Moves one Documents file, for example a completed content-hash chunk into its final path. */
-export async function nativeMove(from: string, to: string): Promise<void> {
-  const { Filesystem, Directory } = await import('@capacitor/filesystem');
-  await Filesystem.rename({ from, to, directory: Directory.Documents });
-  await indexNativeFile(to);
 }
 
 /** Removes a known Documents file; absence is a successful idempotent cleanup. */
