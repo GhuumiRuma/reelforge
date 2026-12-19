@@ -502,14 +502,19 @@ one a replace would take, so callers close sheets and await `afterClosing()`
 before navigating.
 
 `navigation/overlay.ts` keeps one history marker per stack level, independent of
-route hashes. A programmatic close rewinds one level at a time, reconciling the
+route hashes. Dialogs sit above sheets, sheets above screen handlers and screen
+handlers above native Back guards, even when effects register out of order.
+A programmatic close rewinds one level at a time, reconciling the
 latest stack depth after each `popstate` before pushing any new markers.
 `afterClosed` (`afterClosing` in `navigation/back.ts`) waits for React cleanup
 and those rewinds. A close handler returning or resolving to `false` keeps its
 place below any confirmation it opened; a released entry is never re-registered.
 Escape requests dismissal before rewinding, so a busy sheet can decline without
-consuming a history entry. On reload or Forward, markers without a corresponding
-overlay are unwound. `whenBackStackClear` defers a callback until all targets
+consuming a history entry. On reload or Forward, orphaned markers are unwound
+before new targets are armed, even if a guard mounts during cleanup. If Back is
+unavailable or no `popstate` arrives within 1.5 seconds, the stack checks the
+current entry and removes only `rfBack` if the entry is still stranded.
+`whenBackStackClear` defers a callback until all targets
 have closed and history has settled, without closing anything itself. Its
 return value cancels the pending callback.
 

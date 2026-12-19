@@ -2,6 +2,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const pop = () => window.dispatchEvent(new Event('popstate'));
 
+function historyAt(state: unknown) {
+  const browser = {
+    state,
+    length: 4,
+    back: vi.fn(),
+    pushState: vi.fn((next: unknown) => { browser.state = next; }),
+    replaceState: vi.fn((next: unknown) => { browser.state = next; }),
+  };
+  vi.stubGlobal('history', browser);
+  Object.assign(window, { history: browser });
+  return browser;
+}
+
 beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal('window', new EventTarget());
@@ -9,7 +22,10 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frame(0));
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it('asks only the active modal to close on Escape, even if the screen registered later', async () => {
   const { openOverlay, handleEscape, top } = await import('./overlay');
@@ -37,10 +53,22 @@ it('asks only the active modal to close on Escape, even if the screen registered
   expect(leave).not.toHaveBeenCalled();
 });
 
+it('closes a compact panel before a screen handler that mounted later', async () => {
+  const { openOverlay, closeTop } = await import('./overlay');
+  const closePanel = vi.fn();
+  const closeScreen = vi.fn();
+  openOverlay({ kind: 'sheet', modal: false, onClose: closePanel });
+  openOverlay({ kind: 'surface', modal: false, onClose: closeScreen });
+  await closeTop();
+  pop();
+  expect(closePanel).toHaveBeenCalledOnce();
+  expect(closeScreen).not.toHaveBeenCalled();
+  pop();
+  expect(closeScreen).toHaveBeenCalledOnce();
+});
+
 it('drains orphaned markers on reload and Forward, stopping at the route', async () => {
-  const browser = { state: { rfBack: 7 } as { rfBack: number } | null, length: 4, back: vi.fn() };
-  vi.stubGlobal('history', browser);
-  Object.assign(window, { history: browser });
+  const browser = historyAt({ rfBack: 7 });
   const { settled, rewinding } = await import('./overlay');
   expect(browser.back).toHaveBeenCalledOnce();
   browser.state = { rfBack: 3 };
@@ -53,6 +81,81 @@ it('drains orphaned markers on reload and Forward, stopping at the route', async
   browser.state = { rfBack: 3 };
   pop();
   expect(browser.back).toHaveBeenCalledTimes(3);
+  browser.state = null;
+  pop();
+  expect(rewinding()).toBe(false);
+});
+
+it('finishes draining legacy IDs before arming a guard mounted during reload', async () => {
+  const browser = historyAt({ rfBack: 22 });
+  const { openOverlay, settled } = await import('./overlay');
+  const leave = vi.fn();
+  openOverlay({ kind: 'guard', modal: false, onClose: leave });
+  for (const rfBack of [21, 20]) {
+    browser.state = { rfBack };
+    pop();
+  }
+  expect(browser.back).toHaveBeenCalledTimes(3);
+  expect(browser.pushState).not.toHaveBeenCalled();
+  browser.state = null;
+  pop();
+  await settled();
+  expect(browser.state).toEqual({ rfBack: 1 });
+  expect(leave).not.toHaveBeenCalled();
+  browser.state = null;
+  pop();
+  expect(leave).toHaveBeenCalledOnce();
+});
+
+it('clears a stranded first marker when only Forward entries remain and unblocks handoffs', async () => {
+  vi.useFakeTimers();
+  const browser = historyAt({ rfBack: 21, route: 'camera' });
+  const { openOverlay, rewinding, afterClosed, whenBackStackClear } = await import('./overlay');
+  const ready = vi.fn();
+  whenBackStackClear(ready);
+  const closed = afterClosed();
+  expect(rewinding()).toBe(true);
+  await vi.runAllTimersAsync();
+  expect(rewinding()).toBe(false);
+  await closed;
+  expect(browser.state).toEqual({ route: 'camera' });
+  expect(browser.back).toHaveBeenCalledOnce();
+  expect(ready).toHaveBeenCalledOnce();
+
+  const close = vi.fn();
+  openOverlay({ kind: 'sheet', modal: true, onClose: close });
+  browser.state = { route: 'camera' };
+  pop();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.each([1, 4])('removes only the marker at a known Back boundary (length %i)', async (length) => {
+  const browser = historyAt({ rfBack: 8, route: 'editor' });
+  browser.length = length;
+  if (length > 1) Object.assign(window, { navigation: { canGoBack: false } });
+  const { rewinding } = await import('./overlay');
+  expect(browser.state).toEqual({ route: 'editor' });
+  expect(browser.back).not.toHaveBeenCalled();
+  expect(rewinding()).toBe(false);
+});
+
+it('reconciles a silent traversal without letting its late pop close a replacement', async () => {
+  vi.useFakeTimers();
+  const browser = historyAt(null);
+  const { openOverlay, rewinding } = await import('./overlay');
+  const close = vi.fn();
+  const sheet = { kind: 'sheet', modal: true, onClose: close } as const;
+  const release = openOverlay(sheet);
+  release();
+  browser.state = null;
+  const releaseReplacement = openOverlay(sheet);
+  await vi.runAllTimersAsync();
+  expect(rewinding()).toBe(false);
+  expect(browser.state).toEqual({ rfBack: 1 });
+  window.dispatchEvent(Object.assign(new Event('popstate'), { state: null }));
+  expect(close).not.toHaveBeenCalled();
+  releaseReplacement();
+  expect(rewinding()).toBe(true);
   browser.state = null;
   pop();
   expect(rewinding()).toBe(false);

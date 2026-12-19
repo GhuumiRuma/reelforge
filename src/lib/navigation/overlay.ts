@@ -18,20 +18,47 @@ const stack: Entry[] = [];
 const waitingForClear = new Set<() => void>();
 let markers = 0;
 let rewind: Promise<void> | undefined;
-let finishRewind: (() => void) | undefined;
+let finishRewind: ((level: number) => void) | undefined;
+
+function marker(state: { rfBack?: number } | null | undefined) {
+  const level = state?.rfBack ?? 0;
+  return Number.isSafeInteger(level) && level > 0 ? level : 0;
+}
+
+function rewindOne(from: number) {
+  const browser = history;
+  const recover = () => {
+    // A traversal may have moved silently, or length may count only Forward entries.
+    let current = marker(browser.state);
+    if (current === from) {
+      const { rfBack, ...route } = browser.state;
+      browser.replaceState(route, '');
+      current = 0;
+    }
+    finishRewind?.(current);
+  };
+  rewind = new Promise((resolve) => {
+    const timer = setTimeout(recover, 1500);
+    finishRewind = (current) => {
+      if (current === from) return;
+      clearTimeout(timer);
+      rewind = undefined;
+      finishRewind = undefined;
+      resolve();
+      markers = Math.min(markers, current);
+      syncHistory(current);
+    };
+  });
+  if (browser.length === 1 || window.navigation?.canGoBack === false) recover();
+  else browser.back();
+}
 
 // History markers represent levels, not components. Removing a lower layer or
 // replacing a sheet during a rewind only changes the desired number of levels.
-function syncHistory() {
+function syncHistory(current = markers) {
   if (rewind) return;
-  // Reload and Forward can land on a marker whose component no longer exists.
-  // Inspect one entry at a time: older builds used IDs rather than levels.
-  if (!markers && window.history?.state?.rfBack && history.length > 1) markers = 1;
-  if (markers > stack.length) {
-    rewind = new Promise((resolve) => { finishRewind = resolve; });
-    history.back();
-    return;
-  }
+  // Drain reload/Forward entries before arming new targets. Legacy IDs are not levels.
+  if (current > markers || markers > stack.length) return rewindOne(current);
   while (markers < stack.length) {
     history.pushState({ rfBack: markers + 1 }, '');
     markers++;
@@ -48,12 +75,17 @@ function release(entry: Entry) {
   syncHistory();
 }
 
+// Screen effects can register late, and a compact sheet can become busy under a dialog.
+function priority({ kind, modal }: Overlay) {
+  if (kind === 'guard') return 0;
+  if (kind === 'surface') return 1;
+  if (kind === 'sheet') return modal ? 3 : 2;
+  return 4;
+}
+
 export function openOverlay(overlay: Overlay) {
   const entry = { ...overlay, closing: false };
-  // A screen's passive effect can register after a child's modal layout effect.
-  const above = stack.findIndex((item) =>
-    entry.kind === 'guard' ? item.kind !== 'guard' : !entry.modal && item.modal,
-  );
+  const above = stack.findIndex((item) => priority(item) > priority(entry));
   if (above >= 0) stack.splice(above, 0, entry);
   else stack.push(entry);
   syncHistory();
@@ -114,24 +146,17 @@ export async function closeAll() {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', (event) => {
-    if (!markers) return syncHistory();
-    if (!rewind && event.state?.rfBack > markers) {
-      // Forward into a dismissed child must not close its still-open parent.
-      markers = event.state.rfBack;
-      return syncHistory();
-    }
-    markers = 'state' in event ? Math.min(markers - 1, event.state?.rfBack ?? 0) : markers - 1;
-    if (rewind) {
-      finishRewind?.();
-      rewind = undefined;
-      finishRewind = undefined;
-    } else {
-      const entry = stack.at(-1);
-      if (entry) void dismiss(entry);
-    }
+    // A delayed event may describe a state already replaced after timeout.
+    const current = window.history ? marker(history.state)
+      : 'state' in event ? marker(event.state) : Math.max(0, markers - 1);
+    if (finishRewind) return finishRewind(current);
+    if (current >= markers) return syncHistory(current);
+    markers = current;
+    const entry = stack.at(-1);
+    if (entry) void dismiss(entry);
     syncHistory();
   });
-  syncHistory();
+  syncHistory(marker(window.history?.state));
 }
 
 export function rewinding() {
