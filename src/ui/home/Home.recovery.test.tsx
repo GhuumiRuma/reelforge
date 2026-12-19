@@ -73,6 +73,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('shows a startup warning and persistent guidance for inaccessible recovery files', async () => {
   vi.mocked(syncNativeLibrary).mockResolvedValueOnce({
+    recoveryComplete: false, mirrorPublication: 'not-attempted',
     restored: 1, mirrored: false, records: 1, skipped: 1, permissionRequired: true, warning: 'Documents access is denied.',
   });
   render();
@@ -87,8 +88,14 @@ it('shows a startup warning and persistent guidance for inaccessible recovery fi
 
 it('shows a warning returned after the permission request', async () => {
   vi.mocked(syncNativeLibrary)
-    .mockResolvedValueOnce({ restored: 0, mirrored: false, records: 0, permissionRequired: true })
-    .mockResolvedValueOnce({ restored: 0, mirrored: false, records: 0, permissionRequired: true, warning: 'Documents access is denied.' });
+    .mockResolvedValueOnce({
+      recoveryComplete: false, mirrorPublication: 'not-attempted',
+      restored: 0, mirrored: false, records: 0, permissionRequired: true,
+    })
+    .mockResolvedValueOnce({
+      recoveryComplete: false, mirrorPublication: 'not-attempted',
+      restored: 0, mirrored: false, records: 0, permissionRequired: true, warning: 'Documents access is denied.',
+    });
   vi.mocked(requestNativeDocumentsPermission).mockResolvedValueOnce(true);
   render();
   await vi.waitFor(() => {

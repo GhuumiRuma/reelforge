@@ -240,7 +240,12 @@ the current candidate and the legacy commit
 the legacy Experimental APK, seeds IndexedDB with a project and source asset,
 installs the candidate with `adb install -r`, and verifies the retained records.
 It then clears only the WebView origin storage and verifies that the chunked
-recovery directory restores the same project and asset.
+recovery directory restores the same project and asset. Every DevTools wait in
+`scripts/android-upgrade-e2e.mjs` has a time limit, and the socket is reopened
+if the WebView drops it, so a lost connection is retried instead of ending the
+run (a wait that never settled made Node exit with code 13). Like the `apk`
+job, both Gradle builds retry up to three times when Maven Central answers
+`429 Too Many Requests`.
 
 When `android-latest` is replaced, the workflow carries its previous counted
 downloads into an invisible `rf-banked-downloads` release-note marker. That marker

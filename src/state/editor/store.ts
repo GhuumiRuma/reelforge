@@ -7,7 +7,8 @@ import { create } from 'zustand';
 import { produce, setAutoFreeze, type Draft } from 'immer';
 import type { Project } from '../../types';
 import { findItem, normalize, projectDuration } from '../../lib/editor/layout';
-import { saveProject } from '../../lib/db';
+import { db, saveProject } from '../../lib/db';
+import { libraryRecordKey } from '../../lib/library/librarySnapshot';
 import { debounce } from '../../lib/shared/util';
 
 // The preview/export engines only read projects; skipping deep-freeze keeps big edits fast.
@@ -116,23 +117,39 @@ let mergeAt = 0;
 let toastSeq = 0;
 
 let pending: Project | null = null;
+// A whole-library backup must not overlook a failed write to another project.
+const saveFailures = new Map<string, { error: unknown; priorDeletion: string | null | undefined }>();
 let saving: Promise<void> | null = null;
+
+function deletionVersion(change: { deleted: boolean; version: { clock: number; actor: string } } | undefined): string | null {
+  return change?.deleted ? JSON.stringify(change.version) : null;
+}
 
 /** Writes the newest pending debounce snapshot, adding the last-save timestamp. */
 function saveNow() {
   const p = pending;
   if (!p) return;
   pending = null;
-  const write = saveProject({ ...p, updatedAt: Date.now() }).catch((error) => {
+  const baseline = db()
+    .then((database) => database.get('libraryChanges', libraryRecordKey('project', p.id)))
+    .then(deletionVersion, () => undefined);
+  const previous = saving ? saving.catch(() => undefined) : Promise.resolve();
+  let priorDeletion: string | null | undefined;
+  const write = previous.then(async () => {
+    priorDeletion = await baseline;
+    await saveProject({ ...p, updatedAt: Date.now() });
+  }).then(() => {
+    saveFailures.delete(p.id);
+  }).catch((error) => {
     console.error('save failed', error);
     useEditor.getState().toast('Could not save: device storage may be full', 'error');
+    saveFailures.set(p.id, { error, priorDeletion });
     throw error;
   });
   saving = write;
   void write.then(
     () => { if (saving === write) saving = null; },
-    // Retain the current rejection so checked flushes cannot miss a failed latest save.
-    () => {},
+    () => { if (saving === write) saving = null; },
   );
 }
 
@@ -152,7 +169,25 @@ export function flushSave() {
 /** Flushes and waits for the editor's durable save before a whole-library operation. */
 export async function flushSaveChecked(): Promise<void> {
   saveNow();
-  if (saving) await saving;
+  const write = saving;
+  if (write) await write.catch(() => undefined);
+  if (saveFailures.size) {
+    try {
+      const database = await db();
+      for (const [id, failure] of saveFailures) {
+        const change = await database.get('libraryChanges', libraryRecordKey('project', id));
+        if (change?.deleted && failure.priorDeletion !== undefined &&
+            deletionVersion(change) !== failure.priorDeletion &&
+            saveFailures.get(id) === failure && !saving &&
+            pending?.id !== id && useEditor.getState().project?.id !== id) {
+          saveFailures.delete(id);
+        }
+      }
+    } catch {
+      // Without a confirmed tombstone, retain the original save failure.
+    }
+  }
+  if (saveFailures.size) throw saveFailures.values().next().value!.error;
 }
 
 /** Rejects stale item selections after an edit, undo, redo, or project replacement. */
