@@ -53,7 +53,7 @@ import { errorMessage } from '../../lib/shared/errors';
 import { haptic } from '../../lib/platform/haptics';
 import { nativeLegacyAppAvailable, openNativeLegacyApp } from '../../lib/platform/native';
 import { ago, downloadBlob, formatBytes, isNativeApp } from '../../lib/shared/util';
-import { toast } from '../../state/editor/store';
+import { flushSaveChecked, toast } from '../../state/editor/store';
 import { Progress, Sheet, Toggle } from '../shared/common';
 import { LegacyBrowserHelp } from './LegacyBrowserHelp';
 
@@ -452,6 +452,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
       const files = withFiles;
       let built: { summary: BackupSummary; blob: Blob; name: string } | null = null;
       try {
+        await flushSaveChecked();
         const sink = new BlobSink();
         const summary = await writeBackup(appStore, sink, { files, build: BUILD_ID, signal, onProgress: (_, text) => show(null, text) });
         const blob = sink.toBlob();

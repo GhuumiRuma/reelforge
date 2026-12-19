@@ -85,7 +85,7 @@ export function Home() {
 
   /** Reloads the independent IndexedDB project list and device storage estimate. */
   const refresh = () => {
-    void Promise.all([listProjects(), listFolders()])
+    void drainEditorSaveQueue().then(() => Promise.all([listProjects(), listFolders()]))
       .then(([nextProjects, nextFolders]) => {
         setProjects(nextProjects);
         setFolders(nextFolders);
