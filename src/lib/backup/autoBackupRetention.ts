@@ -2,6 +2,7 @@ import type { AutoBackupIntervalDays } from './autoBackupSettings';
 import { AUTO_BACKUP_DAY_MS } from './autoBackupSettings';
 import { bytesToHex } from '../shared/bytes';
 import { backupFileName } from './backup';
+import { NATIVE_BACKUP_DIRECTORY } from '../platform/nativePaths';
 
 /** Full automatic archives are kept to three; the archive that just succeeded is always one of them. */
 export const AUTOMATIC_BACKUP_KEEP_COUNT = 3;
@@ -9,9 +10,10 @@ export const AUTOMATIC_BACKUP_FILE_PREFIX = 'ReelForge-automatic-backup-';
 
 const MANUAL_BACKUP_FILE_PREFIX = 'ReelForge-backup-';
 const AUTOMATIC_BACKUP_FILE = /^ReelForge-automatic-backup-\d{4}-\d{2}-\d{2}-\d{4}(?:-[0-9a-f]{32})?\.rfbackup$/;
+const OWNED_AUTOMATIC_BACKUP_FILE = /^ReelForge-automatic-backup-\d{4}-\d{2}-\d{2}-\d{4}-[0-9a-f]{32}\.rfbackup$/;
 const AUTOMATIC_CLOUD_BLOB_FILE = /^slot-[0-2]\.rfbackup$/;
 export const AUTOMATIC_BACKUP_CLOUD_PREFIX = 'reelforge/backups/automatic/';
-export const AUTOMATIC_BACKUP_NATIVE_DIRECTORY = 'Backups';
+export const AUTOMATIC_BACKUP_NATIVE_DIRECTORY = NATIVE_BACKUP_DIRECTORY.slice('ReelForge/'.length);
 
 export type AutomaticBackupDestination = 'azure' | 'device';
 
@@ -50,16 +52,18 @@ export function automaticBackupFileName(at = new Date()): string {
 }
 
 /**
- * Fixed Azure slot names give automatic cloud backups a hard rolling bound without
- * requiring List or Delete permission. Block Blob commit is atomic, so an overwrite
- * only replaces the prior slot after the new archive has completed.
+ * Fixed Azure slots under a durable installation actor give each install a hard
+ * rolling bound without requiring List or Delete permission. Block Blob commit is
+ * atomic, so an overwrite only replaces the prior slot after the new archive completes.
  */
 export function automaticBackupCloudPath(
   at: Date,
   intervalDays: AutoBackupIntervalDays,
+  actor: string,
 ): string {
   const slot = Math.floor(at.getTime() / (intervalDays * AUTO_BACKUP_DAY_MS)) % AUTOMATIC_BACKUP_KEEP_COUNT;
-  return `${AUTOMATIC_BACKUP_CLOUD_PREFIX}slot-${slot}.rfbackup`;
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(actor)) throw new Error('Automatic cloud backup needs a durable installation identity.');
+  return `${AUTOMATIC_BACKUP_CLOUD_PREFIX}${actor}/slot-${slot}.rfbackup`;
 }
 
 export function isAutomaticBackupFileName(name: string): boolean {
@@ -70,10 +74,9 @@ export function isAutomaticBackupFileName(name: string): boolean {
 export function isOwnedAutomaticBackupPath(destination: AutomaticBackupDestination, path: string): boolean {
   if (destination === 'device') {
     const prefix = `ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/`;
-    return path.startsWith(prefix) && isAutomaticBackupFileName(path.slice(prefix.length));
+    return path.startsWith(prefix) && OWNED_AUTOMATIC_BACKUP_FILE.test(path.slice(prefix.length));
   }
-  return path.startsWith(AUTOMATIC_BACKUP_CLOUD_PREFIX)
-    && AUTOMATIC_CLOUD_BLOB_FILE.test(path.slice(AUTOMATIC_BACKUP_CLOUD_PREFIX.length));
+  return cloudActorScope(path) !== null;
 }
 
 function compareText(left: string, right: string): number {
@@ -102,6 +105,15 @@ function oldestFirst(left: AutomaticBackupArchive, right: AutomaticBackupArchive
   return difference || compareText(left.path, right.path);
 }
 
+function cloudActorScope(path: string): string | null {
+  if (!path.startsWith(AUTOMATIC_BACKUP_CLOUD_PREFIX)) return null;
+  const relative = path.slice(AUTOMATIC_BACKUP_CLOUD_PREFIX.length);
+  const separator = relative.indexOf('/');
+  if (separator <= 0 || !AUTOMATIC_CLOUD_BLOB_FILE.test(relative.slice(separator + 1))) return null;
+  const actor = relative.slice(0, separator);
+  return /^[A-Za-z0-9_-]{1,128}$/.test(actor) ? actor : null;
+}
+
 /**
  * Keeps the protected archive plus the newest owned archives. A timestamp in the ownership marker is
  * the fallback for a missing mtime; ties and cleanup order use the path for a stable sequence.
@@ -114,10 +126,13 @@ export function planAutomaticBackupRetention(
   if (!isOwnedAutomaticBackupPath(destination, protectedPath)) {
     return { keptPaths: [], deletePaths: [] };
   }
+  const protectedActor = destination === 'azure' ? cloudActorScope(protectedPath) : null;
 
   const unique = new Map<string, AutomaticBackupArchive>();
   for (const archive of archives) {
-    if (!isOwnedAutomaticBackupPath(destination, archive.path) || archive.path === protectedPath) continue;
+    if (!isOwnedAutomaticBackupPath(destination, archive.path)
+      || (destination === 'azure' && cloudActorScope(archive.path) !== protectedActor)
+      || archive.path === protectedPath) continue;
     const current = unique.get(archive.path);
     if (!current || modifiedTime(archive) > modifiedTime(current)) unique.set(archive.path, archive);
   }
@@ -216,23 +231,29 @@ function failureResult(
   };
 }
 
-/** Prunes only the marked files in Documents/ReelForge/Backups using the existing native helpers. */
+/** Prunes only marked archives in this edition's package-scoped Documents directory. */
 export async function retainNativeAutomaticBackups(
   fileName: string,
 ): Promise<AutomaticBackupRetentionResult> {
   const destination = 'device' as const;
+  const directory = `ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}`;
+  const protectedPath = `${directory}/${fileName}`;
+  if (!isOwnedAutomaticBackupPath(destination, protectedPath)) {
+    return failureResult(destination, protectedPath, [{
+      operation: 'ownership',
+      path: protectedPath,
+      message: 'Automatic backup cleanup refused a filename without its automatic ownership marker.',
+    }]);
+  }
   try {
-    const { nativeDirectory, nativeRemoveFile, NATIVE_STORAGE_ROOT } = await import('../platform/native');
-    const directory = `${NATIVE_STORAGE_ROOT}/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}`;
-    const protectedPath = `${directory}/${fileName}`;
+    const { nativeDirectory, nativeRemoveFile } = await import('../platform/native');
     return await enforceAutomaticBackupRetention(destination, protectedPath, {
       list: async () => (await nativeDirectory(directory))
-        .filter((entry) => entry.type === 'file')
+        .filter((entry) => entry.type === 'file' && isAutomaticBackupFileName(entry.name))
         .map((entry) => ({ path: `${directory}/${entry.name}`, modified: entry.mtime })),
       remove: nativeRemoveFile,
     });
   } catch (error) {
-    const protectedPath = `ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/${fileName}`;
     return failureResult(destination, protectedPath, [{ operation: 'list', ...describeError(error) }]);
   }
 }

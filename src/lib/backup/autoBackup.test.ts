@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_BACKUP_SETTINGS_KEY, type AutoBackupSettings } from './autoBackupSettings';
 import { CLOUD_STORAGE_KEY } from '../cloud/storage/cloudStorage';
-import { automaticBackupCloudPath } from './autoBackupRetention';
+import { AUTOMATIC_BACKUP_NATIVE_DIRECTORY, automaticBackupCloudPath } from './autoBackupRetention';
 
 const harness = vi.hoisted(() => ({
   settings: {
@@ -12,6 +12,7 @@ const harness = vi.hoisted(() => ({
   lastBackupAt: null as number | null,
   incomplete: null as null | { at: number; missing: number },
   native: true,
+  actor: 'stable-install' as string | null,
   connection: null as null | { account: string; container: string; containerUrl: string },
   writeBackup: vi.fn(),
   upload: vi.fn(),
@@ -41,6 +42,10 @@ vi.mock('./backupReminder', () => ({
   subscribeIncompleteAutoBackup: () => () => {},
 }));
 vi.mock('./backupStore', () => ({ appStore: {} }));
+vi.mock('../db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../db')>()),
+  currentDurableBackupActor: async () => harness.actor,
+}));
 vi.mock('./backup', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./backup')>()),
   BlobSink: class {
@@ -90,6 +95,7 @@ const cloudConnection = {
   containerUrl: 'https://account.blob.core.windows.net/container?sig=example',
 };
 const cloudTarget = { host: 'account.blob.core.windows.net', container: 'container' };
+const escapedBackupDirectory = AUTOMATIC_BACKUP_NATIVE_DIRECTORY.replaceAll('.', '\\.');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -97,13 +103,14 @@ beforeEach(() => {
   harness.lastBackupAt = null;
   harness.incomplete = null;
   harness.native = true;
+  harness.actor = 'stable-install';
   harness.connection = null;
   harness.writeBackup.mockResolvedValue(summary);
   harness.save.mockImplementation(async (_blob: Blob, name: string) => `Documents/ReelForge/${name}`);
   harness.upload.mockImplementation(async (_connection: unknown, _blob: Blob, name: string) => ({ blobName: name, size: 6 }));
   harness.retain.mockResolvedValue({
     destination: 'device',
-    protectedPath: 'ReelForge/Backups/ReelForge-automatic-backup-2026-12-18-2300.rfbackup',
+    protectedPath: `ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/ReelForge-automatic-backup-2026-12-18-2300.rfbackup`,
     complete: true,
     keptPaths: [],
     deletedPaths: [],
@@ -162,7 +169,9 @@ describe('running an automatic backup', () => {
 
     expect(result).toMatchObject({
       kind: 'saved',
-      where: expect.stringMatching(/^Documents\/ReelForge\/Backups\/ReelForge-automatic-backup-.+\.rfbackup$/),
+      where: expect.stringMatching(new RegExp(
+        `^Documents/ReelForge/${escapedBackupDirectory}/ReelForge-automatic-backup-.+\\.rfbackup$`,
+      )),
       summary,
     });
     expect(harness.claim).toHaveBeenCalledWith('automatic');
@@ -170,7 +179,11 @@ describe('running an automatic backup', () => {
     expect(harness.flush).toHaveBeenCalledTimes(2);
     expect(harness.sync).toHaveBeenCalledWith();
     expect(harness.writeBackup).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ files: true }));
-    expect(harness.save).toHaveBeenCalledWith(expect.any(Blob), expect.stringMatching(/^Backups\/ReelForge-automatic-backup-.+\.rfbackup$/), expect.objectContaining({ signal: undefined }));
+    expect(harness.save).toHaveBeenCalledWith(
+      expect.any(Blob),
+      expect.stringMatching(new RegExp(`^${escapedBackupDirectory}/ReelForge-automatic-backup-.+\\.rfbackup$`)),
+      expect.objectContaining({ signal: undefined }),
+    );
     expect(harness.retain).toHaveBeenCalledWith(expect.stringMatching(/^ReelForge-automatic-backup-.+\.rfbackup$/));
     expect(harness.mark).toHaveBeenCalledWith();
     expect(harness.releaseWake).toHaveBeenCalledOnce();
@@ -184,7 +197,7 @@ describe('running an automatic backup', () => {
     const first = harness.save.mock.calls[0][1] as string;
     const second = harness.save.mock.calls[1][1] as string;
     expect(first).not.toBe(second);
-    expect(harness.retain.mock.calls.map(([name]) => `Backups/${name}`)).toEqual([first, second]);
+    expect(harness.retain.mock.calls.map(([name]) => `${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/${name}`)).toEqual([first, second]);
   });
 
   it('does not mark or prune backups when device publication fails', async () => {
@@ -201,16 +214,27 @@ describe('running an automatic backup', () => {
 
     await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({
       kind: 'saved',
-      where: `account/container/${automaticBackupCloudPath(new Date(NOW), 7)}`,
+      where: `account/container/${automaticBackupCloudPath(new Date(NOW), 7, 'stable-install')}`,
     });
     expect(harness.upload).toHaveBeenCalledWith(
       harness.connection,
       expect.any(Blob),
-      expect.stringMatching(/^reelforge\/backups\/automatic\/slot-[0-2]\.rfbackup$/),
+      expect.stringMatching(/^reelforge\/backups\/automatic\/stable-install\/slot-[0-2]\.rfbackup$/),
       expect.objectContaining({ signal: undefined }),
     );
     expect(harness.save).not.toHaveBeenCalled();
     expect(harness.retain).not.toHaveBeenCalled();
+  });
+
+  it('does not upload when no durable installation identity can be verified', async () => {
+    harness.settings.destination = 'cloud';
+    harness.settings.cloudTarget = cloudTarget;
+    harness.connection = cloudConnection;
+    harness.actor = null;
+
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({ kind: 'unavailable' });
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+    expect(harness.upload).not.toHaveBeenCalled();
   });
 
   it('reports unavailable destinations without assembling an archive', async () => {
@@ -395,9 +419,9 @@ describe('automatic scheduler', () => {
     installEvents();
     harness.retain.mockResolvedValue({
       destination: 'device',
-      protectedPath: 'ReelForge/Backups/new.rfbackup',
+      protectedPath: `ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/new.rfbackup`,
       complete: false,
-      keptPaths: ['ReelForge/Backups/new.rfbackup'],
+      keptPaths: [`ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/new.rfbackup`],
       deletedPaths: [],
       issues: [],
     });
@@ -409,14 +433,19 @@ describe('automatic scheduler', () => {
   });
 
   it('describes cleanup failures without hiding the saved archive', () => {
-    expect(automaticBackupSavedMessage('Documents/ReelForge/Backups/new.rfbackup', 0, {
+    expect(automaticBackupSavedMessage(`Documents/ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/new.rfbackup`, 0, {
       destination: 'device',
-      protectedPath: 'ReelForge/Backups/new.rfbackup',
+      protectedPath: `ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/new.rfbackup`,
       complete: false,
       keptPaths: [],
       deletedPaths: [],
       issues: [],
     })).toMatch(/new backup was preserved/i);
+  });
+
+  it('describes missing files generically when a saved archive is incomplete', () => {
+    expect(automaticBackupSavedMessage(`Documents/ReelForge/${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/new.rfbackup`, 1))
+      .toMatch(/1 file is missing, so some content may not fully restore/i);
   });
 
   it('aborts an active run when the schedule is disabled', async () => {

@@ -403,7 +403,17 @@ export async function nativeSaveAtomic(blob: Blob, name: string, opts: WriteOpti
     await nativeWriteFile(blob, temp, opts);
     throwIfAborted(opts.signal);
     await Filesystem.rename({ from: temp, to: path, directory: Directory.Documents });
-    await indexNativeFile(path);
+    try {
+      await indexNativeFile(path);
+    } catch (error) {
+      try {
+        const info = await nativeFileInfo(path);
+        if (!info || info.size !== blob.size) throw error;
+        if (info.size > 0 && (await nativeReadRange(path, 0, 1)).byteLength !== 1) throw error;
+      } catch {
+        throw error;
+      }
+    }
   } catch (error) {
     await Filesystem.deleteFile({ path: temp, directory: Directory.Documents }).catch(() => undefined);
     throw error;

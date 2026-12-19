@@ -312,9 +312,14 @@ can advance the queue and resolve its promise. Cancel returns
   cadence and a currently available Android/Azure destination; the user is told
   that due jobs run only while Reelly? is open. A shared page/Web Lock claim
   keeps manual jobs from overlapping automatic writes in this tab or another
-  same-origin tab. Android retains three marked automatic archives; Azure uses
-  three fixed overwrite slots so manual backups are untouched. Partial restores
-  are retained and Home is refreshed from `finally`.
+  same-origin tab. Android retains three marked automatic archives under the
+  installed package's Documents backup directory; Azure uses three fixed overwrite
+  slots under a durably stored per-install actor, so package variants and installs
+  do not overwrite one another. The old shared Android backup folder and old
+  unscoped Azure slots are not pruned. `.writing` files are left untouched:
+  timestamps and same-origin Web Locks cannot prove that a writer in another
+  process or origin has stopped. Partial restores are retained and Home is refreshed
+  from `finally`.
 - **CaptionsSheet** derives source eligibility from audible video/voice/music,
   generates locally with progress/cancel, and atomically adds or replaces
   caption text. Existing placement/style survives regeneration.

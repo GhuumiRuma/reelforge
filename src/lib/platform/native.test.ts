@@ -48,6 +48,8 @@ const fake = vi.hoisted(() => ({
   limitedReply: null as null | { status: number; headers: Record<string, string>; url: string; data: string; tooLarge: boolean },
   reply: null as null | { status: number; headers: Record<string, string>; data: unknown },
   indexGate: null as null | Promise<void>,
+  indexFailurePath: null as string | null,
+  unreadablePath: null as string | null,
 }));
 
 vi.mock('@capacitor/core', async (importOriginal) => ({
@@ -62,6 +64,7 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
       fake.log.push(`index ${path}`);
       fake.indexedPaths.push(path);
       if (fake.indexGate) await fake.indexGate;
+      if (fake.indexFailurePath === path) throw new Error('Could not index');
     },
     readRange: async (options: { path: string; offset: number; length: number }) => {
       fake.longRanges.push(options);
@@ -113,6 +116,7 @@ vi.mock('@capacitor/filesystem', () => ({
       return { type: 'file', size, mtime: 0, uri: `file:///documents/${path}` };
     },
     readFile: async ({ path, offset = 0, length = -1 }: { path: string; offset?: number; length?: number }) => {
+      if (fake.unreadablePath === path) throw new Error('Permission denied');
       if (!fake.saved.includes(path)) throw new Error('File does not exist');
       const bytes = Uint8Array.from(atob(fake.contents[path] ?? ''), (char) => char.charCodeAt(0));
       const end = length > 0 ? Math.min(bytes.byteLength, offset + length) : bytes.byteLength;
@@ -147,10 +151,16 @@ describe('publishing an automatic backup', () => {
     fake.saved = [];
     fake.contents = {};
     fake.indexGate = null;
+    fake.indexFailurePath = null;
+    fake.unreadablePath = null;
     fake.deleteFails = false;
     fake.renameFails = false;
   });
-  afterEach(() => { fake.renameFails = false; });
+  afterEach(() => {
+    fake.renameFails = false;
+    fake.indexFailurePath = null;
+    fake.unreadablePath = null;
+  });
 
   it('indexes the temporary file before publishing the complete archive', async () => {
     let finish!: () => void;
@@ -185,6 +195,19 @@ describe('publishing an automatic backup', () => {
     await expect(nativeSaveAtomic(new Blob(['backup']), name)).rejects.toThrow('Could not rename');
     expect(fake.saved).not.toContain(path);
     expect(fake.saved).not.toContain(temp);
+  });
+
+  it('accepts a failed final index only when the published file is readable and complete', async () => {
+    fake.indexFailurePath = path;
+    await expect(nativeSaveAtomic(new Blob(['backup']), name)).resolves.toBe(`Documents/${path}`);
+    expect(fake.saved).toContain(path);
+  });
+
+  it('reports final indexing failure if the published file cannot be read', async () => {
+    fake.indexFailurePath = path;
+    fake.unreadablePath = path;
+    await expect(nativeSaveAtomic(new Blob(['backup']), name)).rejects.toThrow('Could not index');
+    expect(fake.saved).toContain(path);
   });
 });
 

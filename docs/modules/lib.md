@@ -59,7 +59,9 @@ describes how those contracts cooperate.
   `putThumbs`, `getPeaks`, `putPeaks`, `listClips`, `listClipIds`, `getClip`,
   `putClip`, `updateClipMeta`, `deleteClip`, `listFolders`, `putFolder`,
   `deleteFolder`, `projectMediaIds`, `gcMedia`, `storageInfo`,
-  `requestPersistence`, plus `ThumbRecord`, `PeakRecord` and `ClipRecord`.
+  `requestPersistence`, `currentLibraryActor`, and `currentDurableBackupActor`
+  (a separate identity initialized under Web Locks and verified in localStorage),
+  plus `ThumbRecord`, `PeakRecord` and `ClipRecord`.
 - **`backup/backupStore.ts`** — `appStore`, the production `BackupStore` bridge from
   abstract backup operations to IndexedDB and localStorage, with immediate
   application of restored theme/look preferences. Its `extras` is
@@ -131,15 +133,19 @@ describes how those contracts cooperate.
   and page-local otherwise.
 - **`backup/autoBackup.ts`** — validates a due schedule before building a full
   `BlobSink` backup, first awaiting pending editor and Android recovery-library
-  writes, saves to `Documents/ReelForge/Backups` on Android or uploads to direct
-  Azure, records scheduled success independently of manual backups, and starts
+  writes, saves to a package-scoped `Documents/ReelForge/Backups/<package>` folder
+  on Android or uploads to three direct-Azure slots scoped by the durably persisted
+  installation actor, records scheduled success independently of manual backups, and starts
   one foreground scheduler. Cross-tab Web Locks serialize work, active runs
   abort when destinations change, and recovery merge completion is checked
   separately from mirror-publication maintenance. `autoBackupRetention.ts`
   keeps three marked Android archives with collision-resistant per-run names,
-  publishing them only after a temporary write completes (including previously
-  created names in cleanup), and uses three fixed atomic Azure
-  overwrite slots, without requiring List or Delete permission. Startup,
+  publishing them only after a temporary write completes, and uses three fixed
+  atomic Azure overwrite slots, without requiring List or Delete permission.
+  Legacy/unscoped Android archives and Azure slots are preserved. Automatic
+  `.writing` temp files are not reclaimed: the public Documents filesystem exposes
+  no cross-origin/process writer lock, and age cannot establish that a writer is
+  inactive. Startup,
   resume, connectivity, cloud-connection and setting changes can trigger a
   check; hidden pages and unavailable destinations wait, and failures back off
   without silently retrying in a loop.

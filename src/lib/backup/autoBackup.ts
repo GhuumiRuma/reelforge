@@ -4,6 +4,7 @@
  * upload to direct Azure; device-file destinations are available in the Android app.
  */
 import { BUILD_ID } from '../build';
+import { currentDurableBackupActor } from '../db';
 import { readCloudConnection, subscribeCloudConnection, uploadAzureBlobAt } from '../cloud/storage/cloudStorage';
 import { LibraryMirrorPublicationError, syncNativeLibrary } from '../library/libraryMirror';
 import { holdWakeLock } from '../platform/device';
@@ -29,6 +30,7 @@ import {
 } from './autoBackupSettings';
 import { claimBackupActivityCoordinated } from './backupActivity';
 import {
+  AUTOMATIC_BACKUP_NATIVE_DIRECTORY,
   automaticBackupCloudPath,
   automaticBackupFileName,
   retainNativeAutomaticBackups,
@@ -87,7 +89,7 @@ export function automaticBackupSavedMessage(
   const warnings: string[] = [];
   if (missing > 0) {
     warnings.push(
-      `${missing} ${missing === 1 ? 'file is' : 'files are'} missing, so some projects may not fully restore`,
+      `${missing} ${missing === 1 ? 'file is' : 'files are'} missing, so some content may not fully restore`,
     );
   }
   if (retention && !retention.complete) {
@@ -119,6 +121,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       return { kind: 'not-due' };
     }
     let cloud = null;
+    let cloudActor: string | null = null;
     if (settings.destination === 'cloud') {
       cloud = readCloudConnection(now);
       if (!cloud) {
@@ -134,6 +137,13 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
         };
       }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return { kind: 'offline' };
+      cloudActor = await currentDurableBackupActor();
+      if (!cloudActor) {
+        return {
+          kind: 'unavailable',
+          message: 'Automatic Azure backup is waiting for durable local storage so it can keep this installation’s backup slots isolated.',
+        };
+      }
     } else if (!isNativeApp()) {
       return {
         kind: 'unavailable',
@@ -189,15 +199,20 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
     let where: string;
     ensureDestination();
     if (cloud) {
-      const result = await uploadAzureBlobAt(cloud, blob, automaticBackupCloudPath(startedAt, settings.intervalDays), {
-        signal: options.signal,
-      });
+      const result = await uploadAzureBlobAt(
+        cloud,
+        blob,
+        automaticBackupCloudPath(startedAt, settings.intervalDays, cloudActor!),
+        {
+          signal: options.signal,
+        },
+      );
       where = `${cloud.account}/${cloud.container}/${result.blobName}`;
     } else {
       const { nativeSaveAtomic } = await import('../platform/native');
       ensureDestination();
       const name = automaticBackupFileName(startedAt);
-      where = await nativeSaveAtomic(blob, `Backups/${name}`, { signal: options.signal });
+      where = await nativeSaveAtomic(blob, `${AUTOMATIC_BACKUP_NATIVE_DIRECTORY}/${name}`, { signal: options.signal });
       ensureDestination();
       markAutoBackedUp();
       const retention = await retainNativeAutomaticBackups(name);

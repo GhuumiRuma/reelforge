@@ -294,7 +294,7 @@ function MissingNote({ n }: { n: number }) {
   if (n <= 0) return null;
   return (
     <p className="note">
-      {n} {n === 1 ? 'file' : 'files'} your projects use {n === 1 ? 'isn’t' : 'aren’t'} on this phone any more, so {n === 1 ? 'it' : 'they'} can’t be backed up.
+      {n} referenced {n === 1 ? 'file isn’t' : 'files aren’t'} on this phone any more, so {n === 1 ? 'it' : 'they'} can’t be backed up.
     </p>
   );
 }

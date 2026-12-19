@@ -20,6 +20,7 @@ import {
   type LocalLibraryRecord,
 } from './library/librarySnapshot';
 import { isNativeApp } from './shared/util';
+import { bytesToHex } from './shared/bytes';
 
 /** Cached timeline thumbnail strip, keyed by the source media ID. */
 export interface ThumbRecord {
@@ -61,6 +62,7 @@ let dbp: Promise<IDBPDatabase<RFSchema>> | null = null;
 const LIBRARY_REVISION_KEY = 'rf-library-revision';
 const LIBRARY_CLOCK_KEY = 'rf-library-clock';
 const LIBRARY_ACTOR_KEY = 'rf-library-actor';
+const AUTO_BACKUP_ACTOR_KEY = 'rf-auto-backup-actor';
 let memoryClock = 0;
 let memoryActor = '';
 
@@ -83,6 +85,36 @@ function actor(): string {
 
 export function currentLibraryActor(): string {
   return actor();
+}
+
+/**
+ * Returns a dedicated cloud-backup identity only when localStorage proves it can survive a
+ * reload. Keeping it separate prevents actor()'s synchronous library fallback from racing its
+ * initialization; Web Locks serialize first creation across same-origin tabs.
+ */
+export async function currentDurableBackupActor(): Promise<string | null> {
+  try {
+    const saved = localStorage.getItem(AUTO_BACKUP_ACTOR_KEY);
+    if (saved) {
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(saved)) return null;
+      return saved;
+    }
+
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    if (!locks || typeof locks.request !== 'function') return null;
+    return await locks.request('reelforge-auto-backup-actor-identity', async () => {
+      const current = localStorage.getItem(AUTO_BACKUP_ACTOR_KEY);
+      if (current) {
+        return /^[A-Za-z0-9_-]{1,128}$/.test(current) ? current : null;
+      }
+      const candidate = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+      localStorage.setItem(AUTO_BACKUP_ACTOR_KEY, candidate);
+      if (localStorage.getItem(AUTO_BACKUP_ACTOR_KEY) !== candidate) return null;
+      return candidate;
+    });
+  } catch {
+    return null;
+  }
 }
 
 function observeLibraryVersion(version: LibraryVersion): void {

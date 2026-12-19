@@ -26,6 +26,78 @@ afterEach(() => {
   close?.();
   close = null;
   vi.resetModules();
+  vi.unstubAllGlobals();
+});
+
+describe('durable cloud-backup installation identity', () => {
+  it('uses the actor only when localStorage can read it back', async () => {
+    const values = new Map<string, string>([['rf-auto-backup-actor', 'persisted-install-1']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    const store = await load();
+
+    await expect(store.currentDurableBackupActor()).resolves.toBe('persisted-install-1');
+  });
+
+  it('does not expose a volatile actor when localStorage is inaccessible', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('storage is disabled'); },
+      setItem: () => { throw new Error('storage is disabled'); },
+    });
+    const store = await load();
+    await expect(store.currentDurableBackupActor()).resolves.toBeNull();
+  });
+
+  it('creates a durable actor from empty storage under Web Locks', async () => {
+    const values = new Map<string, string>();
+    const request = vi.fn(async (_name: string, work: () => Promise<unknown>) => work());
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    vi.stubGlobal('navigator', { userAgent: '', locks: { request } });
+    const store = await load();
+
+    const actor = await store.currentDurableBackupActor();
+    expect(actor).toMatch(/^[a-f0-9]{32}$/);
+    expect(values.get('rf-auto-backup-actor')).toBe(actor);
+    expect(request).toHaveBeenCalledWith('reelforge-auto-backup-actor-identity', expect.any(Function));
+  });
+
+  it('does not race the synchronous library actor because its backup identity is separate', async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    vi.stubGlobal('navigator', {
+      userAgent: '',
+      locks: {
+        request: async (_name: string, work: () => Promise<unknown>) => work(),
+      },
+    });
+    const store = await load();
+    const libraryActor = store.currentLibraryActor();
+    expect(await store.currentDurableBackupActor()).toMatch(/^[a-f0-9]{32}$/);
+
+    expect(values.get('rf-library-actor')).toBe(libraryActor);
+    expect(values.get('rf-auto-backup-actor')).toMatch(/^[a-f0-9]{32}$/);
+  });
+
+  it('does not create an installation identity without cross-tab initialization locking', async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    });
+    vi.stubGlobal('navigator', { userAgent: '' });
+    const store = await load();
+
+    await expect(store.currentDurableBackupActor()).resolves.toBeNull();
+    expect(values.has('rf-auto-backup-actor')).toBe(false);
+  });
 });
 
 describe('native recovery record versions', () => {
