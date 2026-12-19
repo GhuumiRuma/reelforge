@@ -60,6 +60,7 @@ describe('automatic backup ownership', () => {
     const cloud = cloudPath(1);
 
     expect(isOwnedAutomaticBackupPath('device', device)).toBe(true);
+    expect(isOwnedAutomaticBackupPath('device', `${device}.writing`)).toBe(false);
     expect(isOwnedAutomaticBackupPath('device', 'ReelForge/Backups/ReelForge-backup-2026-12-18-2305.rfbackup')).toBe(false);
     expect(isOwnedAutomaticBackupPath('device', `ReelForge/Elsewhere/${deviceName('18-2305')}`)).toBe(false);
     expect(isOwnedAutomaticBackupPath('azure', cloud)).toBe(true);
@@ -204,6 +205,8 @@ describe('automatic backup storage adapters', () => {
       { name: deviceName('18-0003'), type: 'file', mtime: 3 },
       { name: deviceName('18-0002'), type: 'file', mtime: 2 },
       { name: deviceName('18-0001'), type: 'file', mtime: 1 },
+      { name: `${deviceName('18-0005')}.writing`, type: 'file', mtime: 5 },
+      { name: `${deviceName('18-0006')}.writing`, type: 'file', mtime: 6 },
       { name: 'ReelForge-backup-2026-12-18-2304.rfbackup', type: 'file', mtime: 99 },
       { name: 'folder', type: 'directory', mtime: 100 },
     ];

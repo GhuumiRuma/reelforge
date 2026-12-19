@@ -54,7 +54,7 @@ vi.mock('../cloud/storage/cloudStorage', async (importOriginal) => ({
   uploadAzureBlobAt: harness.upload,
 }));
 vi.mock('../platform/device', () => ({ holdWakeLock: harness.hold }));
-vi.mock('../platform/native', () => ({ nativeSave: harness.save }));
+vi.mock('../platform/native', () => ({ nativeSaveAtomic: harness.save }));
 vi.mock('../library/libraryMirror', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../library/libraryMirror')>()),
   syncNativeLibrary: harness.sync,
@@ -185,6 +185,13 @@ describe('running an automatic backup', () => {
     const second = harness.save.mock.calls[1][1] as string;
     expect(first).not.toBe(second);
     expect(harness.retain.mock.calls.map(([name]) => `Backups/${name}`)).toEqual([first, second]);
+  });
+
+  it('does not mark or prune backups when device publication fails', async () => {
+    harness.save.mockRejectedValueOnce(new Error('rename failed'));
+    await expect(runAutomaticBackupIfDue({ now: NOW })).rejects.toThrow('rename failed');
+    expect(harness.mark).not.toHaveBeenCalled();
+    expect(harness.retain).not.toHaveBeenCalled();
   });
 
   it('uploads to connected direct Azure storage instead of a local file', async () => {

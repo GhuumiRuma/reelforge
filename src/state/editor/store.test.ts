@@ -378,7 +378,9 @@ describe('editor durable saves', () => {
 
     harness.getChange.mockImplementationOnce(() => new Promise((resolve) => { resolveLookup = resolve; }));
     const checked = flushSaveChecked();
-    const assertion = expect(checked).rejects.toThrow('first failed');
+    const assertion = expect(checked).rejects.toThrow('later failed');
+    let finished = false;
+    void checked.then(() => { finished = true; }, () => { finished = true; });
     await vi.waitFor(() => expect(resolveLookup).toBeDefined());
 
     harness.getChange.mockResolvedValue({ deleted: true, version: { clock: 1, actor: 'test' } });
@@ -387,12 +389,43 @@ describe('editor durable saves', () => {
     useEditor.getState().close();
     await vi.waitFor(() => expect(harness.saveProject).toHaveBeenCalledTimes(2));
     resolveLookup({ deleted: true, version: { clock: 1, actor: 'test' } });
-    await assertion;
+    await Promise.resolve();
+    expect(harness.saveProject).toHaveBeenCalledTimes(2);
+    expect(finished).toBe(false);
     rejectLater(new Error('later failed'));
-    await expect(flushSaveChecked()).rejects.toThrow('later failed');
+    await assertion;
     harness.saveProject.mockResolvedValue();
     useEditor.getState().open(project);
     useEditor.getState().apply((draft) => { draft.name = 'Recovered'; });
     await expect(flushSaveChecked()).resolves.toBeUndefined();
+  });
+
+  it('drains a save queued during tombstone lookup before returning', async () => {
+    let resolveLookup!: (value: { deleted: boolean; version: { clock: number; actor: string } }) => void;
+    let resolveLater!: () => void;
+    harness.saveProject
+      .mockRejectedValueOnce(new Error('first failed'))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveLater = resolve; }));
+    const project = newProject('Project');
+    useEditor.getState().open(project);
+    useEditor.getState().apply((draft) => { draft.name = 'First'; });
+    await expect(flushSaveChecked()).rejects.toThrow('first failed');
+    useEditor.getState().close();
+
+    harness.getChange.mockImplementationOnce(() => new Promise((resolve) => { resolveLookup = resolve; }));
+    let finished = false;
+    const checked = flushSaveChecked().then(() => { finished = true; });
+    await vi.waitFor(() => expect(resolveLookup).toBeDefined());
+
+    useEditor.getState().open(newProject('Other project'));
+    useEditor.getState().apply((draft) => { draft.name = 'Queued during lookup'; });
+    resolveLookup({ deleted: true, version: { clock: 1, actor: 'test' } });
+    await vi.waitFor(() => expect(harness.saveProject).toHaveBeenCalledTimes(2));
+    expect(harness.saveProject.mock.calls[1][0]).toMatchObject({ name: 'Queued during lookup' });
+    expect(finished).toBe(false);
+
+    resolveLater();
+    await checked;
+    expect(finished).toBe(true);
   });
 });

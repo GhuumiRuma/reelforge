@@ -194,10 +194,10 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       });
       where = `${cloud.account}/${cloud.container}/${result.blobName}`;
     } else {
-      const { nativeSave } = await import('../platform/native');
+      const { nativeSaveAtomic } = await import('../platform/native');
       ensureDestination();
       const name = automaticBackupFileName(startedAt);
-      where = await nativeSave(blob, `Backups/${name}`, { signal: options.signal });
+      where = await nativeSaveAtomic(blob, `Backups/${name}`, { signal: options.signal });
       ensureDestination();
       markAutoBackedUp();
       const retention = await retainNativeAutomaticBackups(name);

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NATIVE_LIBRARY_DIRECTORY,
   NATIVE_LIBRARY_FILE,
@@ -16,6 +16,7 @@ import {
   nativeReadRange,
   nativeReadText,
   nativeReplaceText,
+  nativeSaveAtomic,
   nativeSavedFileExists,
   nativeShare,
   nativeWriteFile,
@@ -35,6 +36,7 @@ const fake = vi.hoisted(() => ({
   indexedPaths: [] as string[],
   listFails: false,
   deleteFails: false,
+  renameFails: false,
   permission: 'granted' as 'granted' | 'prompt' | 'denied',
   permissionRequestResult: 'granted' as 'granted' | 'prompt' | 'denied',
   permissionRequests: 0,
@@ -120,6 +122,7 @@ vi.mock('@capacitor/filesystem', () => ({
     },
     rename: async ({ from, to }: { from: string; to: string }) => {
       fake.log.push(`rename ${from} ${to}`);
+      if (fake.renameFails) throw new Error('Could not rename');
       if (!fake.saved.includes(from)) throw new Error('File does not exist');
       fake.saved = fake.saved.filter((item) => item !== from && item !== to);
       fake.saved.push(to);
@@ -133,6 +136,57 @@ vi.mock('@capacitor/filesystem', () => ({
 vi.mock('@capacitor/share', () => ({
   Share: { share: async ({ files }: { files: string[] }) => void fake.log.push(`share ${files[0]}`) },
 }));
+
+describe('publishing an automatic backup', () => {
+  const name = 'Backups/ReelForge-automatic-backup-2026-12-18-2305-0123456789abcdef0123456789abcdef.rfbackup';
+  const path = `ReelForge/${name}`;
+  const temp = `${path}.writing`;
+
+  beforeEach(() => {
+    fake.log.length = 0;
+    fake.saved = [];
+    fake.contents = {};
+    fake.indexGate = null;
+    fake.deleteFails = false;
+    fake.renameFails = false;
+  });
+  afterEach(() => { fake.renameFails = false; });
+
+  it('indexes the temporary file before publishing the complete archive', async () => {
+    let finish!: () => void;
+    fake.indexGate = new Promise<void>((resolve) => { finish = resolve; });
+    const saving = nativeSaveAtomic(new Blob(['backup']), name);
+    await vi.waitFor(() => expect(fake.log).toContain(`index ${temp}`));
+    expect(fake.saved).toContain(temp);
+    expect(fake.saved).not.toContain(path);
+    finish();
+    await expect(saving).resolves.toBe(`Documents/${path}`);
+    expect(fake.log.indexOf(`index ${temp}`)).toBeLessThan(fake.log.indexOf(`rename ${temp} ${path}`));
+    expect(fake.saved).toContain(path);
+    expect(fake.saved).not.toContain(temp);
+    expect(atob(fake.contents[path]!)).toBe('backup');
+    expect(fake.log).toContain(`index ${path}`);
+  });
+
+  it('does not publish an aborted write', async () => {
+    const controller = new AbortController();
+    const blob = new Blob([new Uint8Array(3 * 1024 * 1024 + 1)]);
+    await expect(nativeSaveAtomic(blob, name, {
+      signal: controller.signal,
+      onProgress: () => controller.abort(),
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fake.saved).not.toContain(path);
+    expect(fake.saved).not.toContain(temp);
+    expect(fake.log).not.toContain(`rename ${temp} ${path}`);
+  });
+
+  it('cleans up the temporary file when publication fails', async () => {
+    fake.renameFails = true;
+    await expect(nativeSaveAtomic(new Blob(['backup']), name)).rejects.toThrow('Could not rename');
+    expect(fake.saved).not.toContain(path);
+    expect(fake.saved).not.toContain(temp);
+  });
+});
 
 describe('sharing a file from the Android app', () => {
   const file = () => new File(['backup'], 'new.rfbackup');

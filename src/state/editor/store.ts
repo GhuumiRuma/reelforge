@@ -128,6 +128,7 @@ interface EditorSaveSession {
 let editorSession: EditorSaveSession | null = null;
 
 let pending: { project: Project; session: EditorSaveSession | null } | null = null;
+let saveQueueRevision = 0;
 // A whole-library backup must not overlook a failed write to another project.
 const saveFailures = new Map<string, { error: unknown; priorDeletion: string | null | undefined }>();
 let saving: Promise<void> | null = null;
@@ -191,6 +192,7 @@ const saveLater = debounce(saveNow, 600);
 /** Coalesces rapid project edits into a single delayed IndexedDB save. */
 function persist(p: Project) {
   pending = { project: p, session: editorSession?.id === p.id ? editorSession : null };
+  saveQueueRevision += 1;
   saveLater();
 }
 
@@ -221,24 +223,29 @@ export async function flushProjectSaveChecked(id: string): Promise<void> {
 
 /** Flushes and waits for the editor's durable save before a whole-library operation. */
 export async function flushSaveChecked(): Promise<void> {
-  await drainEditorSaveQueue();
-  if (saveFailures.size) {
-    try {
-      const database = await db();
-      for (const [id, failure] of saveFailures) {
-        const change = await database.get('libraryChanges', libraryRecordKey('project', id));
-        if (change?.deleted && failure.priorDeletion !== undefined &&
-            deletionVersion(change) !== failure.priorDeletion &&
-            saveFailures.get(id) === failure && !saving &&
-            pending?.project.id !== id && useEditor.getState().project?.id !== id) {
-          saveFailures.delete(id);
+  while (true) {
+    await drainEditorSaveQueue();
+    const revision = saveQueueRevision;
+    if (saveFailures.size) {
+      try {
+        const database = await db();
+        for (const [id, failure] of saveFailures) {
+          const change = await database.get('libraryChanges', libraryRecordKey('project', id));
+          if (change?.deleted && failure.priorDeletion !== undefined &&
+              deletionVersion(change) !== failure.priorDeletion &&
+              saveFailures.get(id) === failure && !saving &&
+              pending?.project.id !== id && useEditor.getState().project?.id !== id) {
+            saveFailures.delete(id);
+          }
         }
+      } catch {
+        // Without a confirmed tombstone, retain the original save failure.
       }
-    } catch {
-      // Without a confirmed tombstone, retain the original save failure.
     }
+    if (revision !== saveQueueRevision || pending || saving) continue;
+    if (saveFailures.size) throw saveFailures.values().next().value!.error;
+    return;
   }
-  if (saveFailures.size) throw saveFailures.values().next().value!.error;
 }
 
 /** Rejects stale item selections after an edit, undo, redo, or project replacement. */
