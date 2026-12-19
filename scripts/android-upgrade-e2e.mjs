@@ -130,6 +130,8 @@ export class DevTools {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
         reject(new Error(`DevTools ${method} got no answer within ${timeoutMs} ms.`));
+        // A socket that stops answering may never close by itself; closing it makes the next attempt reconnect.
+        this.close();
       }, timeoutMs);
       const settle = (finish) => (value) => {
         clearTimeout(timer);

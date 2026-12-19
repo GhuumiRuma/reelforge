@@ -543,6 +543,8 @@ async function recoverInterruptedTextReplacement(path: string, maxBytes: number)
   } catch {
     return;
   }
+  // The process that wrote it may have stopped before Android finished indexing it (see settleNativeFile).
+  await settleNativeFile(writing);
   await Filesystem.rename({ from: writing, to: path, directory });
   await indexNativeFile(path);
 }

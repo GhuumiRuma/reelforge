@@ -63,12 +63,15 @@ import {
 const MIRRORED_REVISION_KEY = 'rf-library-mirror-revision-v2';
 const IMPORTED_SNAPSHOT_KEY = 'rf-library-imported-snapshot-v2';
 const IMPORTED_LEGACY_FILE_KEY = 'rf-library-imported-legacy-file-v2';
+const DENIED_SINCE_KEY = 'rf-library-denied-since-v2';
 const LEGACY_INDEX_MAX_BYTES = 64 * 1024 * 1024;
 const LEGACY_HEAD = 12;
 const LEGACY_TAIL = 12;
 const LEGACY_MAGIC = new TextEncoder().encode('RFBACKUP');
 const MAX_HEADS = 256;
 const CLEANUP_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long a file Android denies in this package's own folder keeps unused chunks from being cleaned up. */
+const DENIED_HOLD_MS = 90 * 24 * 60 * 60 * 1000;
 const MIRROR_FREE_SPACE_RESERVE_BYTES = 64 * 1024 * 1024;
 /** Spare names for the canonical manifest and this install's head, used when Android denies the app the original. */
 const RECOVERY_FILE_SPARES = 3;
@@ -190,14 +193,9 @@ interface RecoveryRead {
   /** False when a recovery file was damaged or vanished while it was read: publishing then could hide its records. */
   complete: boolean;
   failure?: unknown;
-  /** The first recovery file Android denies this app. Such files are left as they are, and so are their chunks. */
+  /** The first recovery file Android denies this app. Such files are left as they are (see holdCleanupFor for chunks). */
   denied?: unknown;
   deniedPaths?: string[];
-  /**
-   * The newest modification time among denied files, when stat is allowed. It is not a safe cleanup boundary because
-   * repairing a content-addressed chunk in place can give it a newer mtime than the unreadable manifest that uses it.
-   */
-  deniedAt?: number;
   aliasWarning?: unknown;
 }
 
@@ -207,19 +205,27 @@ function recoveryFileNames(path: string): string[] {
 }
 
 /**
- * Reads and merges the manifests at `manifestPaths` (absent ones are skipped) and every head in `headsPath`. With
- * `tolerateDenied`, a file Android denies this app doesn't make the read incomplete: older builds could leave such
- * files, and a fresh copy is published under another name instead of stopping the mirror for good.
+ * Reads and merges the manifests at `manifestPaths` (absent ones are skipped) and every head in `headsPath`. A file
+ * Android denies this app doesn't make the read incomplete: older builds could leave such files, and a fresh copy is
+ * published under another name instead of stopping the mirror for good. For a read-only `fallback` source (the
+ * historical alias or the legacy shared location), a heads directory Android won't list is treated the same way.
  */
 async function readManifestGroup(
   manifestPaths: string[],
   headsPath: string,
   options: LibrarySyncOptions,
-  tolerateDenied: boolean,
+  fallback: boolean,
 ): Promise<RecoveryRead | null> {
+  let listed: NativeFileEntry[] = [];
+  let listingDenied: unknown = null;
+  try {
+    listed = await nativeDirectory(headsPath);
+  } catch (error) {
+    if (!fallback || !isDocumentsPermissionError(error)) throw error;
+    listingDenied = error;
+  }
   // Include replacement fallbacks, which otherwise do not end in `.json`.
-  const headEntries = (await nativeDirectory(headsPath))
-    .filter((entry) => entry.type === 'file' && /\.json(?:\.(?:previous|writing))?$/.test(entry.name));
+  const headEntries = listed.filter((entry) => entry.type === 'file' && /\.json(?:\.(?:previous|writing))?$/.test(entry.name));
   const headNames = new Set(headEntries.map((entry) => entry.name.replace(/\.(?:previous|writing)$/, '')));
   const headFiles = new Set(headEntries.map((entry) => entry.name));
   const heads = [...headNames].map((name) => `${headsPath}/${name}`).sort();
@@ -229,18 +235,17 @@ async function readManifestGroup(
   const manifests: LibrarySnapshotManifest[] = [];
   const seen = new Map<string, number>();
   let failure: unknown = null;
-  let denied: unknown = null;
-  let deniedAt = Number.NEGATIVE_INFINITY;
-  const deniedPaths = new Set<string>();
+  let denied: unknown = listingDenied;
+  const deniedPaths = new Set<string>(listingDenied ? [headsPath] : []);
   for (let index = 0; index < paths.length; index++) {
     throwIfAborted(options.signal);
     const path = paths[index]!;
     try {
-      // A tolerated denied file is skipped without waiting: it stays denied, and retrying would slow every sync.
+      // A denied file is skipped without waiting: it stays denied, and retrying would slow every sync.
       const text = await retried(
         () => nativeReadText(path, LIBRARY_MANIFEST_MAX_BYTES),
         options.signal,
-        (error) => !(tolerateDenied && isDocumentsPermissionError(error)),
+        (error) => !isDocumentsPermissionError(error),
       );
       if (text === null) {
         const name = path.slice(headsPath.length + 1);
@@ -262,12 +267,10 @@ async function readManifestGroup(
       if (isAbortError(error)) throw error;
       // One unreadable or damaged head must not hide the others; they are merged by record version.
       console.warn(`Skipping an unreadable recovery manifest: ${path}`, error);
-      if (isDocumentsPermissionError(error)) deniedPaths.add(path);
-      if (tolerateDenied && isDocumentsPermissionError(error)) {
+      if (isDocumentsPermissionError(error)) {
+        deniedPaths.add(path);
         denied ??= error;
-        const info = await nativeFileInfo(path).catch(() => null);
-        deniedAt = Math.max(deniedAt, info?.mtime ?? Number.POSITIVE_INFINITY);
-      } else if (failure === null || isDocumentsPermissionError(error)) failure = error;
+      } else failure ??= error;
     }
     progress(options, 'read', (index + 1) / paths.length, 'Reading the recovery directory…');
   }
@@ -276,7 +279,7 @@ async function readManifestGroup(
     ...(manifests.length ? mergeSnapshotRecords(manifests) : { records: [], settings: {}, token: '' }),
     complete: failure === null,
     ...(failure ? { failure } : {}),
-    ...(denied ? { denied, deniedAt } : {}),
+    ...(denied ? { denied } : {}),
     ...(deniedPaths.size ? { deniedPaths: [...deniedPaths] } : {}),
   };
 }
@@ -290,10 +293,7 @@ function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
     token: [primary.token, alias.token].filter(Boolean).join('|'),
     complete: primary.complete && alias.complete,
     ...((primary.failure ?? alias.failure) ? { failure: primary.failure ?? alias.failure } : {}),
-    ...((primary.denied ?? alias.denied) ? {
-      denied: primary.denied ?? alias.denied,
-      deniedAt: Math.max(primary.deniedAt ?? Number.NEGATIVE_INFINITY, alias.deniedAt ?? Number.NEGATIVE_INFINITY),
-    } : {}),
+    ...((primary.denied ?? alias.denied) ? { denied: primary.denied ?? alias.denied } : {}),
     ...(primary.deniedPaths?.length || alias.deniedPaths?.length
       ? { deniedPaths: [...new Set([...(primary.deniedPaths ?? []), ...(alias.deniedPaths ?? [])])] }
       : {}),
@@ -302,13 +302,13 @@ function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
 }
 
 async function readRecoveryManifests(options: LibrarySyncOptions): Promise<RecoveryRead | null> {
-  const current = await readManifestGroup(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), NATIVE_LIBRARY_HEADS, options, true);
+  const current = await readManifestGroup(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), NATIVE_LIBRARY_HEADS, options, false);
   let alias: RecoveryRead | null = null;
   let aliasWarning: unknown;
   try {
     const root = await nativeDirectory(NATIVE_LIBRARY_LEGACY_DIRECTORY);
     if (root.some((entry) => entry.name === NATIVE_LIBRARY_ALIAS_PACKAGE && entry.type === 'directory')) {
-      alias = await readManifestGroup([NATIVE_LIBRARY_ALIAS_MANIFEST], NATIVE_LIBRARY_ALIAS_HEADS, options, false);
+      alias = await readManifestGroup([NATIVE_LIBRARY_ALIAS_MANIFEST], NATIVE_LIBRARY_ALIAS_HEADS, options, true);
     }
   } catch (error) {
     if (isAbortError(error)) throw error;
@@ -330,13 +330,12 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<Recov
   if (!legacy) return current;
   const failure = current.failure ?? legacy.failure;
   const denied = legacy.denied ?? current.denied;
-  const deniedAt = Math.max(current.deniedAt ?? Number.NEGATIVE_INFINITY, legacy.deniedAt ?? Number.NEGATIVE_INFINITY);
   const deniedPaths = [...new Set([...(current.deniedPaths ?? []), ...(legacy.deniedPaths ?? [])])];
   return {
     ...legacy,
     complete: current.complete && legacy.complete,
     ...(failure ? { failure } : {}),
-    ...(denied ? { denied, deniedAt } : {}),
+    ...(denied ? { denied } : {}),
     ...(deniedPaths.length ? { deniedPaths } : {}),
   };
 }
@@ -370,6 +369,7 @@ async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOption
       let bytes: Uint8Array<ArrayBuffer>;
       let path: string | null = chunk.path;
       const excluded = new Set<string>();
+      const denials: unknown[] = [];
       let firstError: unknown;
       for (;;) {
         try {
@@ -383,8 +383,9 @@ async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOption
           firstError ??= error;
           verifiedChunks.delete(path!);
           excluded.add(path!);
-          path = await findChunk(chunk.sha256, chunk.size, excluded);
-          if (!path) throw firstError;
+          path = await findChunk(chunk.sha256, chunk.size, excluded, denials);
+          // With no readable copy left, a copy Android denies explains the loss better than a missing or damaged one.
+          if (!path) throw isDocumentsPermissionError(firstError) ? firstError : denials[0] ?? firstError;
         }
       }
       if (writable) await writable.write(bytes);
@@ -453,7 +454,12 @@ function rememberVerifiedChunk(path: string, expectedHash: string, info: { size:
  * could leave a chunk without this app's ownership record (see settleNativeFile), and then the app can neither read,
  * replace nor delete it.
  */
-async function chunkState(path: string, size: number, expectedHash: string): Promise<'valid' | 'missing' | 'invalid' | 'blocked'> {
+async function chunkState(
+  path: string,
+  size: number,
+  expectedHash: string,
+  onBlocked?: (error: unknown) => void,
+): Promise<'valid' | 'missing' | 'invalid' | 'blocked'> {
   try {
     const info = await nativeFileInfo(path);
     if (!info || info.size !== size || size > LIBRARY_CHUNK_BYTES) {
@@ -471,6 +477,7 @@ async function chunkState(path: string, size: number, expectedHash: string): Pro
   } catch (error) {
     if (!isDocumentsPermissionError(error)) throw error;
     verifiedChunks.delete(path);
+    onBlocked?.(error);
     return 'blocked';
   }
 }
@@ -479,13 +486,21 @@ async function verifyExistingChunk(path: string, size: number, expectedHash: str
   return (await chunkState(path, size, expectedHash)) === 'valid';
 }
 
-/** Finds a verified copy of a chunk, under its canonical name or a spare taken because the canonical file is blocked. */
-async function findChunk(sha256: string, size: number, excludedPaths: ReadonlySet<string> = new Set()): Promise<string | null> {
+/**
+ * Finds a verified copy of a chunk, under its canonical name or a spare taken because the canonical file is blocked.
+ * The errors of copies Android denies are added to `denials`.
+ */
+async function findChunk(
+  sha256: string,
+  size: number,
+  excludedPaths: ReadonlySet<string> = new Set(),
+  denials?: unknown[],
+): Promise<string | null> {
   for (let spare = 0; spare <= LIBRARY_CHUNK_SPARES; spare++) {
     const path = libraryChunkPath(sha256, spare);
     if (excludedPaths.has(path)) continue;
     try {
-      const state = await chunkState(path, size, sha256);
+      const state = await chunkState(path, size, sha256, (error) => denials?.push(error));
       if (state === 'valid') return path;
     } catch (error) {
       verifiedChunks.delete(path);
@@ -703,6 +718,11 @@ async function publishSnapshot(
   for (const record of unrestored) {
     if (!local.has(recordKey(record))) snapshot.push(await repairCarriedChunkPaths(record));
   }
+  // So do deletions with no local record: a denied head may hold the only other copy of one, and without it an older
+  // readable head could bring the deleted record back. They are never applied to the local library.
+  for (const record of previousRecords) {
+    if (record.deleted && !local.has(recordKey(record))) snapshot.push(record);
+  }
   const required = [...pending.values()].reduce((total, chunk) => total + chunk.size, 0);
   await requireRecoverySpace(required);
   for (const chunk of pending.values()) {
@@ -789,7 +809,12 @@ async function planLegacyBlob(
   return { size: ref.size, type: ref.type, chunks };
 }
 
-async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<LibrarySnapshotManifest | null> {
+/**
+ * Migrates the single-file backup older builds wrote. Media and clips whose keys are `represented` locally or in the
+ * recovery copy are skipped before their bytes are read: those copies win anyway, and rewriting their chunks could
+ * recreate gigabytes of deleted media.
+ */
+async function migrateLegacyRecovery(options: LibrarySyncOptions, represented: ReadonlySet<string>): Promise<LibrarySnapshotManifest | null> {
   const info = await nativeFileInfo(NATIVE_LIBRARY_LEGACY_FILE);
   if (!info) return null;
   if (info.size < LEGACY_HEAD + LEGACY_TAIL) throw new Error('The previous recovery file is incomplete.');
@@ -835,6 +860,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
         legacyRef((entry as { file?: unknown }).file, dataEnd)
       ) {
         const { asset, file } = entry as { asset: NonNullable<typeof entry.asset>; file: BlobRef };
+        if (represented.has(libraryRecordKey('media', asset.id))) continue;
         records.push({
           kind: 'media',
           id: asset.id,
@@ -856,6 +882,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
         ((entry as { poster?: unknown }).poster === null || legacyRef((entry as { poster?: unknown }).poster, dataEnd))
       ) {
         const { meta, file, poster } = entry as { meta: NonNullable<typeof entry.meta>; file: BlobRef; poster: BlobRef | null };
+        if (represented.has(libraryRecordKey('clip', meta.id))) continue;
         records.push({
           kind: 'clip',
           id: meta.id,
@@ -949,12 +976,43 @@ async function repairCarriedChunkPaths(record: LibrarySnapshotRecord): Promise<L
   return file === record.file && poster === record.poster ? record : { ...record, file, poster };
 }
 
+/**
+ * Whether unused chunks must stay because a denied manifest or head in this package's own folder may still refer to
+ * them. Each such file holds cleanup for DENIED_HOLD_MS after it is first seen: Android doesn't give these files back,
+ * so holding on for good would only pile up deleted media until the recovery copy runs out of space. Legacy and alias
+ * files refer to chunks in their own folders, which cleanup never lists, and the single-file backup holds its media
+ * inline, so their denials never hold cleanup.
+ */
+function holdCleanupFor(deniedPaths: Iterable<string>): boolean {
+  const canonical = recoveryFileNames(NATIVE_LIBRARY_MANIFEST);
+  const own = [...new Set(deniedPaths)].filter((path) => canonical.includes(path) || path.startsWith(`${NATIVE_LIBRARY_HEADS}/`));
+  let seen: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(stored(DENIED_SINCE_KEY) ?? '{}');
+    if (typeof parsed === 'object' && parsed !== null) seen = parsed as Record<string, unknown>;
+  } catch {
+    // A damaged marker only restarts the hold.
+  }
+  const now = Date.now();
+  const since: Record<string, number> = {};
+  for (const path of own) {
+    const first = seen[path];
+    since[path] = typeof first === 'number' && Number.isFinite(first) ? first : now;
+  }
+  remember(DENIED_SINCE_KEY, JSON.stringify(since));
+  return Object.values(since).some((first) => first > now - DENIED_HOLD_MS);
+}
+
 /** Temporary chunk files earlier builds wrote before renaming them into place; chunks are now written in place. */
 const leftoverChunkWrite = (entry: NativeFileEntry) =>
   entry.type === 'file' && (entry.name.startsWith('.') || entry.name.endsWith('.writing'));
 
-/** Removes leftover temporary files and old unused chunks unless a denied recovery file may still refer to them. */
-async function cleanupOldChunks(records: LibrarySnapshotRecord[], deniedAt = Number.NEGATIVE_INFINITY): Promise<void> {
+/**
+ * Removes leftover temporary files and, unless `keepUnused`, unused chunks older than CLEANUP_AGE_MS. Repairing a
+ * content-addressed chunk in place can give it a newer mtime than an unreadable manifest that uses it, so a denied
+ * manifest's age can't tell which chunks it may use (see holdCleanupFor).
+ */
+async function cleanupOldChunks(records: LibrarySnapshotRecord[], keepUnused: boolean): Promise<void> {
   const entries = await nativeDirectory(NATIVE_LIBRARY_CHUNKS);
   const cutoff = Date.now() - CLEANUP_AGE_MS;
   const used = referencedChunkPaths(records);
@@ -963,10 +1021,7 @@ async function cleanupOldChunks(records: LibrarySnapshotRecord[], deniedAt = Num
       .filter(
         (entry) =>
           leftoverChunkWrite(entry) ||
-          (entry.type === 'file' &&
-            deniedAt === Number.NEGATIVE_INFINITY &&
-            entry.mtime < cutoff &&
-            !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`)),
+          (entry.type === 'file' && !keepUnused && entry.mtime < cutoff && !used.has(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`)),
       )
       .map((entry) => nativeRemoveFile(`${NATIVE_LIBRARY_CHUNKS}/${entry.name}`).catch(() => undefined)),
   );
@@ -1000,12 +1055,15 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   let denied = recoveryRead?.denied;
   const deniedPaths = new Set(recoveryRead?.deniedPaths ?? []);
   let importedLegacyFile: string | null = null;
+  let migrationFailure: unknown = null;
   if (!incomplete) {
     try {
       const info = await nativeFileInfo(NATIVE_LIBRARY_LEGACY_FILE);
       const signature = info ? `${info.size}:${info.mtime}` : null;
-      if (signature && signature !== (stored(IMPORTED_LEGACY_FILE_KEY) ?? lastImportedLegacyFile)) {
-        const legacy = await migrateLegacyRecovery(options);
+      // The in-memory signature is kept only when storing it failed, so it is newer than a stored one.
+      if (signature && signature !== (lastImportedLegacyFile ?? stored(IMPORTED_LEGACY_FILE_KEY))) {
+        const represented = new Set([...(recovery?.records ?? []), ...(await listLocalLibraryRecords())].map(recordKey));
+        const legacy = await migrateLegacyRecovery(options, represented);
         const after = await nativeFileInfo(NATIVE_LIBRARY_LEGACY_FILE);
         if (legacy && after && `${after.size}:${after.mtime}` === signature) {
           const legacyRead = { ...mergeSnapshotRecords([legacy]), complete: true };
@@ -1022,7 +1080,11 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
         denied ??= error;
         deniedPaths.add(NATIVE_LIBRARY_LEGACY_FILE);
       } else if (!recovery?.token) throw error;
-      else console.warn('Could not migrate the previous recovery file.', error);
+      else {
+        // Current records still mirror, and the migration is retried on the next sync.
+        console.warn('Could not migrate the previous recovery file.', error);
+        migrationFailure = error;
+      }
     }
   }
 
@@ -1084,7 +1146,9 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const records = (await listLocalLibraryRecords()).sort((a, b) => recordKey(a).localeCompare(recordKey(b)));
   const token = recovery?.token ?? '';
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
-  const aliasWarning = recoveryRead?.aliasWarning ? { warning: friendlyError(recoveryRead.aliasWarning) } : {};
+  // Problems with older read-only sources are reported without stopping the current copy from updating.
+  const fallbackProblem = migrationFailure ?? recoveryRead?.aliasWarning;
+  const aliasWarning = fallbackProblem ? { warning: friendlyError(fallbackProblem) } : {};
   // Denied files don't stop the mirror. They are explained only while nothing local could be kept safe, which is
   // when they probably hold the only copy, typically after a reinstall.
   const hasActiveRecords = records.some((record) => !record.deleted);
@@ -1093,6 +1157,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     (path) =>
       path === NATIVE_LIBRARY_LEGACY_FILE ||
       path === NATIVE_LIBRARY_LEGACY_MANIFEST ||
+      path === NATIVE_LIBRARY_LEGACY_HEADS ||
       path.startsWith(`${NATIVE_LIBRARY_LEGACY_HEADS}/`),
   );
   // An unreadable legacy source may be the only copy; don't publish an empty current snapshot in its place.
@@ -1120,13 +1185,8 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const latest = await readRecoveryManifests(options);
   if (latest?.complete !== false) {
     remember(IMPORTED_SNAPSHOT_KEY, latest?.token ?? `${published.manifest.writer}:${published.manifest.recordsHash}`);
-    // A denied recovery file may still refer to chunks written before it, so those stay.
     if (latest) {
-      const keepDeniedChunks = deniedPaths.size > 0 || (latest.deniedPaths?.length ?? 0) > 0;
-      await cleanupOldChunks(
-        latest.records,
-        keepDeniedChunks ? Number.POSITIVE_INFINITY : latest.deniedAt,
-      );
+      await cleanupOldChunks(latest.records, holdCleanupFor([...deniedPaths, ...(latest.deniedPaths ?? [])]));
     }
   }
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);

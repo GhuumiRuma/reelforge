@@ -331,6 +331,24 @@ describe('checking for a file already saved on the phone', () => {
       expect(fake.saved).not.toContain(`${NATIVE_LIBRARY_FILE}.writing`);
     });
 
+    it('lets Android finish indexing an interrupted initial write before promoting it', async () => {
+      const writing = `${NATIVE_LIBRARY_FILE}.writing`;
+      fake.saved = [writing];
+      fake.contents[writing] = btoa('{"snapshot":"complete"}');
+      let finishIndex!: () => void;
+      fake.indexGate = new Promise<void>((resolve) => {
+        finishIndex = resolve;
+      });
+      const read = nativeReadText(NATIVE_LIBRARY_FILE, 1024);
+
+      await vi.waitFor(() => expect(fake.log).toContain(`index ${writing}`));
+      expect(fake.log).not.toContain(`rename ${writing} ${NATIVE_LIBRARY_FILE}`);
+
+      finishIndex();
+      await expect(read).resolves.toBe('{"snapshot":"complete"}');
+      expect(fake.log.indexOf(`index ${writing}`)).toBeLessThan(fake.log.indexOf(`rename ${writing} ${NATIVE_LIBRARY_FILE}`));
+    });
+
     it('reconciles an interrupted replacement before deleting its fallback files', async () => {
       fake.saved = [`${NATIVE_LIBRARY_FILE}.previous`, `${NATIVE_LIBRARY_FILE}.writing`];
       fake.contents[`${NATIVE_LIBRARY_FILE}.previous`] = btoa('{"snapshot":"old"}');
