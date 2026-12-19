@@ -6,6 +6,7 @@ const harness = vi.hoisted(() => ({
   stateValues: [] as unknown[],
   selectedId: 'clip' as string | null,
   undo: vi.fn(),
+  redo: vi.fn(),
   select: vi.fn((id: string | null) => { harness.selectedId = id; }),
 }));
 
@@ -22,12 +23,17 @@ vi.mock('@capacitor/core', async (importOriginal) => {
 vi.mock('../../state/editor/store', () => ({
   useEditor: {
     getState: () => ({
-      selectedId: harness.selectedId, select: harness.select, undo: harness.undo,
+      selectedId: harness.selectedId, select: harness.select, undo: harness.undo, redo: harness.redo,
       past: ['edit'], gestureBase: null,
     }),
   },
 }));
 vi.mock('../../lib/navigation/route', () => ({ useRoute: () => ({ name: 'editor', id: 'project' }), goHome: vi.fn() }));
+// The keyboard harness never loads a project or renders export controls.
+vi.mock('../../lib/media', () => ({}));
+vi.mock('../../lib/platform/native', () => ({}));
+vi.mock('./actions', () => ({}));
+vi.mock('./export/ExportSheet', () => ({}));
 vi.mock('../camera/Camera', () => ({ Camera: () => null }));
 vi.mock('../cloud/explorer/CloudExplorer', () => ({ CloudExplorer: () => null }));
 vi.mock('../home/Home', () => ({ Home: () => null }));
@@ -74,21 +80,28 @@ async function mountEditor() {
   return { historyBack, pushBack, openOverlay };
 }
 
-it('keeps editor shortcuts off compact sheet controls without blocking the editor', async () => {
+it('allows history shortcuts on compact sheet buttons but leaves plain keys and editable fields alone', async () => {
   const { openOverlay } = await mountEditor();
   const control = new Element();
-  const element = { contains: (target: Element) => target === control } as HTMLElement;
+  const field = new Element();
+  vi.spyOn(field, 'closest').mockReturnValue(field);
+  const element = { contains: (target: Element) => target === control || target === field } as HTMLElement;
   const release = openOverlay({ kind: 'sheet', modal: false, element, onClose: vi.fn() });
-  const keydown = (key: string, target: Element) => {
-    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ctrlKey: key === 'z' });
+  const keydown = (key: string, target: Element, modifiers: KeyboardEventInit = {}) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, ...modifiers });
     Object.defineProperty(event, 'target', { value: target });
     window.dispatchEvent(event);
     return event.defaultPrevented;
   };
   expect(keydown(' ', control)).toBe(false);
   expect(keydown('ArrowLeft', control)).toBe(false);
-  expect(keydown('z', new Element())).toBe(true);
-  expect(harness.undo).toHaveBeenCalledOnce();
+  expect(keydown('z', field, { ctrlKey: true })).toBe(false);
+  expect(keydown('z', control, { ctrlKey: true })).toBe(true);
+  expect(keydown('Z', control, { metaKey: true, shiftKey: true })).toBe(true);
+  expect(keydown('y', control, { ctrlKey: true })).toBe(true);
+  expect(keydown('z', new Element(), { metaKey: true })).toBe(true);
+  expect(harness.undo).toHaveBeenCalledTimes(2);
+  expect(harness.redo).toHaveBeenCalledTimes(2);
   release();
 });
 

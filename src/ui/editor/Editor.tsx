@@ -246,9 +246,10 @@ function useShortcuts(active: boolean) {
       const overlay = top();
       if (e.defaultPrevented || e.isComposing || overlay?.modal) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (overlay?.element?.contains(target) || target?.closest('input, textarea, select, [contenteditable="true"], #app-feedback')) return;
-      const s = useEditor.getState();
+      if (target?.closest('input, textarea, select, [contenteditable="true"], #app-feedback')) return;
       const mod = e.ctrlKey || e.metaKey;
+      if (!mod && overlay?.element?.contains(target)) return;
+      const s = useEditor.getState();
       const key = e.key;
 
       if (key === ' ' && !mod) {
