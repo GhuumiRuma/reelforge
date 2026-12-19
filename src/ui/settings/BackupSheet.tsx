@@ -765,8 +765,8 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         <p className="note">{lastBackup ? <>Last backup: <b>{ago(lastBackup)}</b></> : incompleteAutoBackup ? 'No complete backup recorded yet.' : 'You haven’t made a backup yet.'}</p>
         {incompleteAutoBackup && (
           <p className="error-text" role="alert">
-            The automatic backup saved {ago(incompleteAutoBackup.at)} is incomplete: {incompleteAutoBackup.missing}{' '}
-            {incompleteAutoBackup.missing === 1 ? 'file is' : 'files are'} missing and cannot be restored.
+            The automatic backup attempt {ago(incompleteAutoBackup.at)} failed to archive {incompleteAutoBackup.missing}{' '}
+            {incompleteAutoBackup.missing === 1 ? 'missing file' : 'missing files'}; no backup was saved.
           </p>
         )}
         <AutomaticBackupSettings cloud={cloud} />

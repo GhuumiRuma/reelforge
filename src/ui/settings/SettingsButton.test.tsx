@@ -102,12 +102,13 @@ describe('home settings', () => {
 
     const html = renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />);
     expect(html).toContain('No complete backup recorded yet.');
-    expect(html).toContain('is incomplete: 2');
-    expect(html).toContain('files are missing and cannot be restored');
+    expect(html).toContain('failed to archive 2');
+    expect(html).toContain('missing files');
+    expect(html).toContain('no backup was saved');
 
     localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify({ at: Date.now(), missing: 1 }));
     expect(renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />))
-      .toContain('file is missing and cannot be restored');
+      .toContain('missing file');
     localStorage.removeItem(INCOMPLETE_AUTO_BACKUP_KEY);
     expect(renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />))
       .not.toContain('is incomplete:');
