@@ -29,6 +29,23 @@
   color: var(--dim);
 }
 
+.cx-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.cx-source span {
+  flex: none;
+}
+
+.cx-source .input {
+  min-width: 0;
+}
+
 /* The path scrolls sideways when it is long, and runs to the screen edge like the filter chips. */
 .cx-crumbs {
   margin: 0 calc(-16px - var(--sar)) 0 calc(-16px - var(--sal));

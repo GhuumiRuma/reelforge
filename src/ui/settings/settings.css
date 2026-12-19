@@ -98,6 +98,12 @@
   font-size: 14px;
 }
 
+.legacy-export-code {
+  min-height: 120px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
 .settings-list {
   overflow: hidden;
   border-radius: calc(14px * var(--rs));

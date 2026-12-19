@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
 import { isAbortError } from '../../../lib/shared/abort';
 import { supportsMicrosoftStorage } from '../../../lib/cloud/authentication/azureIdentity';
+import { selectCloudBrowseSource } from '../../../lib/cloud/authentication/cloudAccess';
 import {
   connectLibrary, disconnectLibrary, isLibrarySettingsTrusted, parseLibrarySetup, readLibraryConnection,
   readLibrarySettings, restoreLibraryConnection, trustLibrarySettings, uploadLibraryReel, type LibraryConnection,
@@ -110,7 +111,10 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
     }).catch((caught: unknown) => setError(errorMessage(caught, 'Could not choose videos. Try again.')));
   };
 
-  if (legacy) return <DirectStorageAccountSheet onClose={() => setLegacy(false)} onBrowse={onBrowse} />;
+  if (legacy) return <DirectStorageAccountSheet onClose={() => setLegacy(false)} onBrowse={onBrowse && (() => {
+    selectCloudBrowseSource('direct');
+    onBrowse();
+  })} />;
 
   return (
     <Sheet title={connection ? 'Cloud library' : 'Connect cloud library'} onClose={onClose} tall closeIcon="x"
@@ -124,8 +128,11 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
           <div><b>Connected with Microsoft</b><p>{new URL(connection.serviceAddress).host}</p>
             <small>{connection.remembered ? 'Stays signed in on this phone' : 'This app session'}</small></div>
         </div>
-        <p className="note">Browse Reels, recordings, clips, audio and images. Existing Reelly? uploads stay where they are. Uploads and exports you choose to send are saved as Reels. To use direct Azure for backups, disconnect this library first.</p>
-        {onBrowse && <button className="primary-btn block" disabled={!!busy} onClick={onBrowse}><FolderOpen size={20} aria-hidden />Browse cloud files</button>}
+        <p className="note">Browse Reels, recordings, clips, audio and images. Existing Reelly? uploads stay where they are. Uploads and exports you choose to send are saved as Reels. Direct Azure remains available below for its original folders and backups.</p>
+        {onBrowse && <button className="primary-btn block" disabled={!!busy} onClick={() => {
+          selectCloudBrowseSource('library');
+          onBrowse();
+        }}><FolderOpen size={20} aria-hidden />Browse cloud files</button>}
         <button className="secondary-btn block" disabled={!!busy} onClick={upload}><CloudUpload size={20} aria-hidden />Upload videos to Reels</button>
         <p className="note">MP4 videos only, matching the StreamStudio library format. Export other formats as MP4 in Reelly? first.</p>
         {results.length > 0 && <div className="upload-results" role="status"><b>Saved in Reels</b>{results.map((name, i) => <p key={`${i}-${name}`}>{name}</p>)}</div>}
@@ -154,7 +161,7 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
         <Toggle checked={remember} onChange={setRemember} disabled={!!busy || !supported} label="Stay signed in"
           hint="Android encrypts the sign-in on this phone. Disconnect removes it. Setup details contain no secrets and are remembered for next time." />
         {!supported && <p className="note" role="status">Shared library Microsoft sign-in currently requires the Android app. In this browser, use a direct Azure container SAS connection below.</p>}
-        {direct && <p className="note">Signing in replaces the active direct Azure connection. Direct Azure is still available below for old files and backups.</p>}
+        {direct && <p className="note">Your direct Azure connection stays available below for old files and backups. Android can only keep one Microsoft sign-in active at a time; direct Microsoft details stay saved for reconnecting.</p>}
         <button className="primary-btn block" type="submit" disabled={!!busy || !supported || (!(saved && !different) && !setup.trim())}>
           <Link size={20} aria-hidden />Sign in with Microsoft
         </button>
@@ -165,13 +172,17 @@ export function StorageAccountSheet({ onClose, onBrowse }: Props) {
         <button className="secondary-btn block" onClick={() => controller.current?.abort()}>Cancel</button>
       </>}
       {error && <p className="error-text" role="alert">{error}</p>}
-      {!connection && <details className="storage-advanced">
+      <details className="storage-advanced" open={!!direct}>
         <summary>Direct Azure connection (legacy)</summary>
         <p className="note">Use a container SAS URL or Azure Storage Microsoft sign-in. Existing folders and cloud backups keep their original behavior. A direct connection is separate from the shared catalog.</p>
         <button className="secondary-btn block" disabled={!!busy} onClick={() => setLegacy(true)}>
           {direct ? 'Manage direct Azure connection' : 'Connect directly to Azure'}
         </button>
-      </details>}
+        {direct && onBrowse && <button className="secondary-btn block" disabled={!!busy} onClick={() => {
+          selectCloudBrowseSource('direct');
+          onBrowse();
+        }}><FolderOpen size={20} aria-hidden />Browse direct Azure files</button>}
+      </details>
     </Sheet>
   );
 }

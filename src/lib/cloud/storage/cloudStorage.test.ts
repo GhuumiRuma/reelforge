@@ -114,6 +114,12 @@ describe('Microsoft storage connections', () => {
     expect(readMicrosoftStorageSettings()).toEqual({ ...MICROSOFT, staySignedIn: false });
   });
 
+  it('keeps older direct setup that omitted the tenant and lets Azure discover it', () => {
+    const legacy = { clientId: MICROSOFT.clientId, containerUrl: MICROSOFT.containerUrl };
+    localStorage.setItem('rf-microsoft-storage-settings', JSON.stringify(legacy));
+    expect(readMicrosoftStorageSettings()).toEqual({ ...MICROSOFT, tenantId: '', staySignedIn: false });
+  });
+
   it('gets fresh authorization for verification, each block and the commit', async () => {
     for (let index = 0; index < 4; index++) {
       vi.mocked(microsoftStorageHeaders).mockResolvedValueOnce({ Authorization: `Bearer token-${index}` });

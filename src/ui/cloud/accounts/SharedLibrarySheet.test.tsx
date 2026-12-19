@@ -7,6 +7,8 @@ import {
 import { Toggle } from '../../shared/common';
 import { ReelUploadButton } from '../../editor/export/ReelUploadButton';
 import { confirmDialog } from '../../shared/dialog';
+import { selectCloudBrowseSource } from '../../../lib/cloud/authentication/cloudAccess';
+import type { AzureBlobConnection } from '../../../lib/cloud/storage/cloudStorage';
 
 const settings = {
   tenantId: '11111111-1111-4111-8111-111111111111', clientId: '22222222-2222-4222-8222-222222222222',
@@ -15,6 +17,7 @@ const settings = {
 const connection: LibraryConnection = { ...settings, provider: 'streamstudio-library', remembered: false };
 const harness = vi.hoisted(() => ({
   state: [] as unknown[], cursor: 0, supported: true, connection: null as LibraryConnection | null,
+  direct: null as AzureBlobConnection | null,
   quick: null as null | { resolve: (text: string, signal?: AbortSignal) => Promise<unknown>; ScanButton: () => null },
 }));
 vi.mock('@experimental', () => ({ experimental: { get LibraryConnect() { return harness.quick; } } }));
@@ -31,6 +34,11 @@ vi.mock('react', async (original) => ({
   useEffect: (effect: () => void) => { effect(); },
 }));
 vi.mock('../../../lib/cloud/authentication/azureIdentity', () => ({ supportsMicrosoftStorage: () => harness.supported }));
+vi.mock('../../../lib/cloud/authentication/cloudAccess', () => ({ selectCloudBrowseSource: vi.fn() }));
+vi.mock('../../../lib/cloud/storage/cloudStorage', async (original) => ({
+  ...await original<typeof import('../../../lib/cloud/storage/cloudStorage')>(),
+  readCloudConnection: () => harness.direct,
+}));
 vi.mock('../../../lib/cloud/storage/cloudLibrary', async (original) => ({
   ...await original<typeof import('../../../lib/cloud/storage/cloudLibrary')>(),
   readLibraryConnection: () => harness.connection,
@@ -81,6 +89,7 @@ beforeEach(() => {
   harness.state = [];
   harness.supported = true;
   harness.connection = null;
+  harness.direct = null;
   harness.quick = null;
   vi.mocked(isLibrarySettingsTrusted).mockReturnValue(false);
   vi.mocked(confirmDialog).mockResolvedValue(true);
@@ -100,6 +109,17 @@ it('disables unsupported Microsoft sign-in while explaining the browser alternat
   expect(view.find('button', 'Sign in with Microsoft').disabled).toBe(true);
   expect(view.text).toContain('requires the Android app');
   expect(view.text).toContain('direct Azure container SAS');
+});
+it('keeps direct Azure files reachable while the shared library is connected', () => {
+  harness.connection = connection;
+  harness.direct = {
+    provider: 'azure-blob', account: 'old', container: 'backups', containerUrl: 'https://old.blob.core.windows.net/backups?sig=old',
+    expiresAt: 100, connectedAt: 1, remembered: true,
+  };
+  const view = render();
+  expect(view.text).toContain('Manage direct Azure connection');
+  view.find('button', 'Browse direct Azure files').onClick();
+  expect(selectCloudBrowseSource).toHaveBeenCalledWith('direct');
 });
 it('decodes setup and forwards explicit stay-signed-in consent only after submitting', async () => {
   const setup = `streamstudio-cloud-v1:${Buffer.from(JSON.stringify({ version: 1, ...settings })).toString('base64url')}`;

@@ -2,7 +2,7 @@ import { Children, isValidElement, type ComponentProps, type ReactElement, type 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CloudActivity } from '../../../lib/cloud/transfers/cloudActivity';
 import { cloudActivityKey, readCloudActivity, recordCloudActivity } from '../../../lib/cloud/transfers/cloudActivity';
-import { listCloudFiles, type CloudConnection } from '../../../lib/cloud/authentication/cloudAccess';
+import { listCloudFiles, selectCloudBrowseSource, type CloudConnection } from '../../../lib/cloud/authentication/cloudAccess';
 import type { CloudFile } from '../../../lib/cloud/storage/cloudStorage';
 import { downloadToDevice, fetchAsFiles, type DeviceDownload } from '../../../lib/cloud/transfers/cloudTransfer';
 import { startProject } from '../../editor/actions';
@@ -14,6 +14,7 @@ import { StorageAccountSheet } from '../accounts/StorageAccountSheet';
 const harness = vi.hoisted(() => ({
   slots: [] as unknown[], cursor: 0, dirty: false,
   effects: [] as (() => void)[], connection: null as CloudConnection | null,
+  library: null as CloudConnection | null,
 }));
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
@@ -44,6 +45,8 @@ vi.mock('react-dom', () => ({ createPortal: (node: ReactNode) => node }));
 vi.mock('../../../lib/navigation/back', () => ({ useBack: vi.fn(), afterClosing: async () => {} }));
 vi.mock('../../../lib/cloud/authentication/cloudAccess', () => ({
   readBrowseConnection: () => harness.connection,
+  availableBrowseConnections: () => ({ direct: harness.connection?.provider === 'azure-blob' ? harness.connection : source, library: harness.library }),
+  selectCloudBrowseSource: vi.fn((selection: string) => { if (selection === 'library') harness.connection = harness.library; }),
   restoreBrowseConnection: async () => null,
   canBrowse: () => true,
   connectionLabel: () => 'Storage',
@@ -69,6 +72,7 @@ const file: CloudFile = {
 interface Props {
   children?: ReactNode; entry?: CloudFile; activity?: CloudActivity; 'aria-label'?: string;
   onClick?: () => void; onClose?: () => void; onToggle?: (path: string) => void; onFile?: (file: CloudFile) => void;
+  onChange?: (event: { target: { value: string } }) => void;
 }
 let nodes: ReactElement<Props>[];
 function render() {
@@ -109,6 +113,7 @@ beforeEach(() => {
   harness.slots = [];
   harness.effects = [];
   harness.connection = source;
+  harness.library = null;
   const values = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => values.get(key) ?? null,
@@ -120,6 +125,18 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it('offers a source switch when a legacy direct connection and shared library coexist', async () => {
+  const library: CloudConnection = { provider: 'streamstudio-library', tenantId: 'tenant', clientId: 'client', serviceAddress: 'https://library.example.test/', remembered: true };
+  harness.library = library;
+  render();
+  await settle();
+  const control = find((node) => node.type === 'select' && Children.toArray(node.props.children).some((child) => isValidElement<{ value?: string }>(child) && child.props.value === 'library'));
+  control.onChange!({ target: { value: 'library' } });
+  await settle();
+  expect(selectCloudBrowseSource).toHaveBeenCalledWith('library');
+  expect(listCloudFiles).toHaveBeenLastCalledWith(library, expect.anything());
 });
 
 it('keeps late download callbacks isolated by source and file revision in displayed history', async () => {

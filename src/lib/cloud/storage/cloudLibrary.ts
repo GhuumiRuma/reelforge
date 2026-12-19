@@ -5,16 +5,16 @@ import {
   signInMicrosoft, signOutMicrosoft, supportsMicrosoftStorage,
 } from '../authentication/azureIdentity';
 import {
-  CloudStorageError, disconnectCloudStorage, downloadAzureBlob, notifyCloudConnectionChanged,
+  CloudStorageError, suspendCloudStorage, downloadAzureBlob, notifyCloudConnectionChanged,
   uploadAzureBlobAt, type AzureSasConnection, type CloudFile, type CloudListing,
   type CloudUpload, type DownloadOptions, type ListOptions, type UploadProgress, type UploadRetry,
 } from './cloudStorage';
+import { LIBRARY_SETTINGS_KEY, LIBRARY_TRUST_KEY } from '../authentication/connectionSettings';
 import { base64ToBytes, bytesToHex } from '../../shared/bytes';
 import { mimeFor } from '../transfers/cloudBrowse';
 import { isNativeApp } from '../../shared/util';
 
-export const LIBRARY_SETTINGS_KEY = 'rf-shared-library';
-const LIBRARY_TRUST_KEY = 'rf-shared-library-trust-v1';
+export { LIBRARY_SETTINGS_KEY } from '../authentication/connectionSettings';
 const PREFIX = 'streamstudio-cloud-v1:';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH_CHUNK = 3 * 1024 * 1024;
@@ -162,7 +162,7 @@ export async function connectLibrary(settings: LibrarySettings, staySignedIn: bo
   if (!supportsMicrosoftStorage()) throw new CloudStorageError('Shared library Microsoft sign-in is available in the Android app. Direct Azure SAS connections still work in this browser.');
   generation++;
   current = null;
-  await disconnectCloudStorage();
+  suspendCloudStorage();
   await signInMicrosoft(identitySettings(checked), signal);
   try {
     const connection: LibraryConnection = { ...checked, provider: 'streamstudio-library', remembered: false };

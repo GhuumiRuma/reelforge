@@ -5,6 +5,8 @@
 import { experimental } from '@experimental';
 import { parseLook } from '../../state/appearance/appearance';
 import { LOOK_KEY, parsePref, setLook, setThemePref, THEME_KEY } from '../../state/appearance/theme';
+import { CLOUD_BROWSE_SOURCE_KEY, LIBRARY_SETTINGS_KEY, MICROSOFT_SETTINGS_KEY } from '../cloud/authentication/connectionSettings';
+import { notifyCloudConnectionChanged } from '../cloud/storage/cloudStorage';
 import type { BackupStore } from './backup';
 import {
   getClip,
@@ -58,6 +60,7 @@ export const appStore: BackupStore = {
     try {
       localStorage.setItem(key, value);
       markLibraryChanged();
+      if (key === MICROSOFT_SETTINGS_KEY || key === LIBRARY_SETTINGS_KEY || key === CLOUD_BROWSE_SOURCE_KEY) notifyCloudConnectionChanged();
     } catch {
       // Blocked or full storage: the backup still restores everything else.
     }

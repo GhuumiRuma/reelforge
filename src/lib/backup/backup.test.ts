@@ -21,6 +21,7 @@ import {
   type ExtraGathered,
 } from './backup';
 import { CLOUD_STORAGE_KEY } from '../cloud/storage/cloudStorage';
+import { LIBRARY_SETTINGS_KEY, MICROSOFT_SETTINGS_KEY } from '../cloud/authentication/connectionSettings';
 import type { ClipRecord } from '../db';
 import { audioItem, imageItem, newProject, textItem, videoItem } from '../editor/defaults';
 
@@ -230,6 +231,48 @@ describe('writing a backup', () => {
     s.settings.set('rf-microsoft-storage-settings', '{"tenantId":"tenant","clientId":"client","containerUrl":"https://example.com/container"}');
     const opened = await openBackup((await backUp(s)).blob);
     expect(Object.keys(opened.index.settings).sort()).toEqual(['rf-export', 'rf-theme']);
+  });
+
+  it('carries only safe public connection setup across installs and drops tokens or untrusted fields', async () => {
+    const s = seeded();
+    const microsoft = {
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      clientId: '22222222-2222-4222-8222-222222222222',
+      containerUrl: 'https://old.blob.core.windows.net/backups',
+      staySignedIn: true,
+    };
+    const library = {
+      tenantId: microsoft.tenantId, clientId: microsoft.clientId, serviceAddress: 'https://library.example.test/',
+      staySignedIn: false,
+    };
+    s.settings.set(MICROSOFT_SETTINGS_KEY, JSON.stringify({ ...microsoft, accessToken: 'secret', refreshToken: 'secret' }));
+    s.settings.set(LIBRARY_SETTINGS_KEY, JSON.stringify({ ...library, token: 'secret' }));
+    s.settings.set('rf-shared-library-trust-v1', JSON.stringify(library));
+    s.settings.set(CLOUD_STORAGE_KEY, 'sensitive-sas-url');
+    const opened = await openBackup((await backUp(s)).blob);
+    expect(JSON.parse(opened.index.settings[MICROSOFT_SETTINGS_KEY])).toEqual(microsoft);
+    expect(JSON.parse(opened.index.settings[LIBRARY_SETTINGS_KEY])).toEqual(library);
+    expect(JSON.stringify(opened.index.settings)).not.toContain('secret');
+    expect(opened.index.settings['rf-shared-library-trust-v1']).toBeUndefined();
+    expect(opened.index.settings[CLOUD_STORAGE_KEY]).toBeUndefined();
+
+    const dst = new FakeStore();
+    await restoreBackup(opened, dst);
+    expect(JSON.parse(dst.settings.get(MICROSOFT_SETTINGS_KEY)!)).toEqual(microsoft);
+    expect(JSON.parse(dst.settings.get(LIBRARY_SETTINGS_KEY)!)).toEqual(library);
+  });
+
+  it('recognizes the rebrand marker and only exposes a legacy SAS when explicitly present', async () => {
+    const sas = { url: 'https://old.blob.core.windows.net/backups?sp=rcw&sr=c&se=2099-01-01&sig=old', remembered: true, connectedAt: 42 };
+    const opened = await openBackup(craft({ ...baseIndex, app: 'Reelly?', legacySas: sas }));
+    expect(opened.index.app).toBe('reelforge');
+    expect(opened.legacySas).toEqual(sas);
+    const dst = new FakeStore();
+    await restoreBackup(opened, dst);
+    expect(dst.settings.has(CLOUD_STORAGE_KEY)).toBe(false);
+    const ordinary = await openBackup((await backUp(dst)).blob);
+    expect(ordinary.legacySas).toBeUndefined();
+    expect((await openBackup(craft({ ...baseIndex, legacySas: { ...sas, url: 'https://evil.test/backups?sig=x' } }))).legacySas).toBeUndefined();
   });
 
   it('includes the theme setting', () => {

@@ -34,6 +34,7 @@ import { throwIfAborted } from '../shared/abort';
 import { isBackgroundRemoval } from '../effects/background';
 import { projectMediaIds, type ClipRecord } from '../db';
 import { isMakeup, MAKEUP_PRESETS_KEY, normalizeMakeup } from '../magicMirror/magicMirror';
+import { CLOUD_BROWSE_SOURCE_KEY, LIBRARY_SETTINGS_KEY, MICROSOFT_SETTINGS_KEY, portableSetting } from '../cloud/authentication/connectionSettings';
 
 /** File suffix recognized as Reelly?'s portable backup container. */
 export const BACKUP_EXTENSION = '.rfbackup';
@@ -41,7 +42,10 @@ export const BACKUP_EXTENSION = '.rfbackup';
 export const BACKUP_MIME = 'application/octet-stream';
 
 /** Preferences kept in localStorage that are worth carrying over to another install. */
-export const SETTING_KEYS = ['rf-theme', 'rf-look', 'rf-text-style', 'rf-studio', 'rf-export', 'rf-captions', MAKEUP_PRESETS_KEY] as const;
+export const SETTING_KEYS = [
+  'rf-theme', 'rf-look', 'rf-text-style', 'rf-studio', 'rf-export', 'rf-captions', 'rf-camera', 'rf-cloud-view',
+  CLOUD_BROWSE_SOURCE_KEY, MAKEUP_PRESETS_KEY, MICROSOFT_SETTINGS_KEY, LIBRARY_SETTINGS_KEY,
+] as const;
 
 const MAGIC = new TextEncoder().encode('RFBACKUP');
 const FORMAT = 1;
@@ -261,7 +265,8 @@ async function readSettings(store: BackupStore): Promise<Record<string, string>>
   const out: Record<string, string> = {};
   for (const key of SETTING_KEYS) {
     const v = await store.getSetting(key);
-    if (v !== null) out[key] = v;
+    const value = v === null ? null : portableSetting(key, v);
+    if (value !== null) out[key] = value;
   }
   return out;
 }
@@ -591,12 +596,28 @@ function isRef(v: unknown, dataEnd: number): v is BlobRef {
   );
 }
 
+/** The opt-in legacy export can carry a SAS; ordinary backups and native recovery never write one. */
+function legacySas(value: unknown): OpenedBackup['legacySas'] {
+  if (!isObj(value) || !isStr(value.url) || value.url.length > 8192 || !isBool(value.remembered)) return undefined;
+  try {
+    const url = new URL(value.url);
+    if (url.protocol !== 'https:' || url.username || url.password || url.hash || !url.searchParams.get('sig')
+      || !['.blob.core.windows.net', '.blob.core.usgovcloudapi.net', '.blob.core.chinacloudapi.cn', '.blob.core.cloudapi.de'].some((suffix) => url.hostname.endsWith(suffix))
+      || url.pathname.split('/').filter(Boolean).length !== 1) return undefined;
+  } catch {
+    return undefined;
+  }
+  return { url: value.url, remembered: value.remembered, ...(isNum(value.connectedAt) ? { connectedAt: value.connectedAt } : {}) };
+}
+
 /** Parsed, validated backup index and its original lazily sliced source blob. */
 export interface OpenedBackup {
   index: BackupIndex;
   source: Blob;
   /** entries in the file that couldn't be read and are left out */
   dropped: number;
+  /** An explicitly exported legacy SAS. Ordinary backups never write it; the UI must ask before restoring it. */
+  legacySas?: { url: string; remembered: boolean; connectedAt?: number };
 }
 
 /** Produces the shared typed error for malformed indexes and out-of-range data. */
@@ -654,7 +675,7 @@ export async function openBackup(source: Blob): Promise<OpenedBackup> {
   } catch {
     throw damaged();
   }
-  if (!isObj(raw) || raw.app !== 'reelforge' || !isNum(raw.createdAt) || !isBool(raw.files)) throw damaged();
+  if (!isObj(raw) || !isStr(raw.app) || !['reelforge', 'reelly', 'reelly?'].includes(raw.app.toLowerCase()) || !isNum(raw.createdAt) || !isBool(raw.files)) throw damaged();
 
   let dropped = 0;
   const keep = <T>(list: unknown, ok: (v: unknown) => v is T): T[] => {
@@ -664,7 +685,12 @@ export async function openBackup(source: Blob): Promise<OpenedBackup> {
     return good;
   };
   const settings: Record<string, string> = {};
-  if (isObj(raw.settings)) for (const k of SETTING_KEYS) if (isStr(raw.settings[k])) settings[k] = raw.settings[k];
+  if (isObj(raw.settings)) for (const k of SETTING_KEYS) {
+    if (!isStr(raw.settings[k])) continue;
+    const value = portableSetting(k, raw.settings[k]);
+    if (value !== null) settings[k] = value;
+  }
+  const sas = legacySas(raw.legacySas);
   const extras: Record<string, ExtraEntry> = {};
   if (isObj(raw.extras)) {
     for (const [id, v] of Object.entries(raw.extras)) {
@@ -690,7 +716,7 @@ export async function openBackup(source: Blob): Promise<OpenedBackup> {
     ),
     ...(Object.keys(extras).length ? { extras } : {}),
   };
-  return { index, source, dropped };
+  return { index, source, dropped, ...(sas ? { legacySas: sas } : {}) };
 }
 
 // ---------------------------------------------------------------------------

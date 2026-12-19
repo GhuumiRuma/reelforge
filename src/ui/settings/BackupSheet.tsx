@@ -29,15 +29,19 @@ import { appStore } from '../../lib/backup/backupStore';
 import { BUILD_ID } from '../../lib/build';
 import {
   cloudConnectionRevision,
+  parseAzureContainerUrl,
   readCloudConnection,
+  saveCloudConnection,
   subscribeCloudConnection,
   uploadAzureBlob,
 } from '../../lib/cloud/storage/cloudStorage';
 import { holdWakeLock, pickFiles } from '../../lib/platform/device';
 import { errorMessage } from '../../lib/shared/errors';
 import { haptic } from '../../lib/platform/haptics';
+import { nativeLegacyAppAvailable, openNativeLegacyApp } from '../../lib/platform/native';
 import { ago, downloadBlob, formatBytes, isNativeApp } from '../../lib/shared/util';
 import { Progress, Sheet, Toggle } from '../shared/common';
+import { LegacyBrowserHelp } from './LegacyBrowserHelp';
 
 type Job = 'backup' | 'check' | 'restore' | 'share';
 
@@ -70,7 +74,7 @@ type View =
   | { kind: 'running'; job: Job; label: string; progress: number | null; stopping: boolean }
   | { kind: 'preview'; opened: OpenedBackup; name: string }
   | { kind: 'saved'; saved: Saved }
-  | { kind: 'restored'; opened: OpenedBackup; name: string; summary: RestoreSummary | null }
+  | { kind: 'restored'; opened: OpenedBackup; name: string; summary: RestoreSummary | null; connectionWarning?: string }
   | { kind: 'error'; title: string; message: string; retry: Retry | null; shareInstead: Saved | null };
 
 /** What a running job gets: its cancel signal, and a way to report how far it is (null: can't say). */
@@ -184,6 +188,9 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
   const cloud = readCloudConnection();
   const [view, setView] = useState<View>({ kind: 'home' });
   const [withFiles, setWithFiles] = useState(true);
+  const [importSas, setImportSas] = useState(false);
+  const [legacyAvailable, setLegacyAvailable] = useState(false);
+  const [legacyError, setLegacyError] = useState('');
   const [estimate, setEstimate] = useState<BackupEstimate | 'unreadable' | null>(null);
   const [lastBackup, setLastBackup] = useState<number | null>(() => readLastBackup());
   // Only one job at a time. It stays set until the job has finished, even after Cancel, so a new one
@@ -199,6 +206,26 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
       ctl.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!native) return;
+    let live = true;
+    void nativeLegacyAppAvailable().then((available) => {
+      if (live) setLegacyAvailable(available);
+    }).catch((error: unknown) => {
+      console.warn('Could not check for the older ReelForge install', error);
+      if (live) setLegacyError('Could not check for the older ReelForge install.');
+    });
+    return () => { live = false; };
+  }, [native]);
+
+  const openLegacy = async () => {
+    try {
+      if (!(await openNativeLegacyApp())) setLegacyError('No older ReelForge install was found. Open it from Android’s app list if it is still installed.');
+    } catch (error) {
+      setLegacyError(errorMessage(error, 'Could not open the older ReelForge install.'));
+    }
+  };
 
   const atHome = view.kind === 'home';
   useEffect(() => {
@@ -340,8 +367,17 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
     run('restore', 'Getting ready…', async ({ signal, show }) => {
       try {
         const summary = await restoreBackup(opened, appStore, { signal, onProgress: (p, text) => show(p, text) });
+        let connectionWarning: string | undefined;
+        if (importSas && opened.legacySas && !readCloudConnection()) {
+          try {
+            const parsed = parseAzureContainerUrl(opened.legacySas.url);
+            saveCloudConnection({ ...parsed, connectedAt: opened.legacySas.connectedAt ?? parsed.connectedAt }, opened.legacySas.remembered);
+          } catch (error) {
+            connectionWarning = `The data was restored, but the Azure connection could not be saved: ${describe(error)}`;
+          }
+        }
         haptic('medium');
-        return { kind: 'restored', opened, name, summary };
+        return { kind: 'restored', opened, name, summary, ...(connectionWarning ? { connectionWarning } : {}) };
       } catch (e) {
         if (isAbortError(e)) return { kind: 'restored', opened, name, summary: null };
         console.error(e);
@@ -372,6 +408,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
       run('check', 'Checking the backup…', async ({ signal }) => {
         try {
           const opened = await openBackup(file);
+          if (!signal.aborted) setImportSas(false);
           return signal.aborted ? { kind: 'home' } : { kind: 'preview', opened, name: file.name };
         } catch (e) {
           console.error(e);
@@ -422,6 +459,11 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
       index.files,
       formatBytes(opened.source.size),
     );
+    let sasError = '';
+    if (opened.legacySas) {
+      try { parseAzureContainerUrl(opened.legacySas.url); }
+      catch (error) { sasError = describe(error); }
+    }
     body = (
       <>
         <div className="run-view">
@@ -434,6 +476,11 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           </p>
         )}
         <UnsupportedNote n={extras.unsupported} done={false} />
+        {opened.legacySas && <>
+          <Toggle checked={importSas} onChange={setImportSas} disabled={!!sasError || !!cloud} label="Import saved Azure SAS"
+            hint={cloud ? 'Your current direct Azure connection is kept. Disconnect it first if you want to replace it.' : 'This file contains a credential. Import it only if you trust the file; its previous device/session lifetime is kept.'} />
+          {sasError && <p className="error-text" role="alert">{sasError}</p>}
+        </>}
         <p className="note">Restoring only adds to what’s on this phone. Nothing is deleted, and a project is replaced only if the backup has a newer copy of it.</p>
         <button className="primary-btn block" onClick={() => restore(opened, view.name)}>
           <ArchiveRestore size={20} aria-hidden />
@@ -503,6 +550,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         <>
           {rows.length > 0 ? <Rows rows={rows} /> : r.unsupported === 0 && <p className="note">Everything in this backup is already on this phone.</p>}
           <UnsupportedNote n={r.unsupported} done />
+          {view.connectionWarning && <p className="error-text" role="alert">{view.connectionWarning}</p>}
           {r.incomplete > 0 && (
             <p className="note">
               {r.incomplete} restored {r.incomplete === 1 ? 'project uses' : 'projects use'} videos or photos that this backup doesn’t have.
@@ -600,11 +648,19 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           <FolderOpen size={20} aria-hidden />
           Restore from a backup
         </button>
+        {!native && <LegacyBrowserHelp />}
         {native && (
-          <p className="note">
-            Updating Reelly? Install the new version right over this one and everything stays. The app also keeps a package-owned recovery copy below
-            Documents/ReelForge/Library. Don’t uninstall first, and use a saved or shared backup to transfer data between Stable and Experimental.
-          </p>
+          <>
+            <p className="note">
+              Updating Reelly? Install the new version right over this one and everything stays. The app also keeps a package-owned recovery copy below
+              Documents/ReelForge/Library. Don’t uninstall first. Use a saved or shared backup to transfer data from the older public-alias install or between Stable and Experimental.
+            </p>
+            {legacyAvailable && <>
+              <button className="secondary-btn block" onClick={() => void openLegacy()}>Open older ReelForge</button>
+              <p className="note">Make a backup there, then return here and choose Restore from a backup. Keep the old install until you have checked your files.</p>
+            </>}
+            {legacyError && <p className="error-text" role="alert">{legacyError}</p>}
+          </>
         )}
       </>
     );

@@ -66,6 +66,9 @@ describes how those contracts cooperate.
   `experimental.BackupExtras`, read each time it is asked for rather than when
   the module loads, because a feature's code (the Newsroom's store) imports this
   module in turn.
+- **`cloud/authentication/connectionSettings.ts`** — public setup whitelists for direct Microsoft and shared-library connections; it strips tokens and extra fields, preserves opt-in sign-in choices, and never exports shared-server trust or SAS credentials.
+- **`cloud/authentication/cloudAccess.ts`** — chooses between direct Azure and the shared catalog. The legacy direct connection wins by default when present; an explicit `rf-cloud-browse-source` selection can switch to the shared library without deleting either connection.
+- **`legacy/legacyExport.js`** — standalone browser-origin exporter. It reads the old `reelforge` IndexedDB without creating an absent database, writes the existing backup format, includes optional Newsroom data, and never exports SAS unless explicitly requested.
 - **`cloud/storage/cloudStorage.ts`** — `AzureBlobConnection` discriminates Microsoft and SAS
   connections; validates container URLs, tests access with a `GET` and uploads
   cancellable block blobs. `discoverStorageTenant` reads the directory from the

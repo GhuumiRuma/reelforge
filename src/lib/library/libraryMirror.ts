@@ -10,6 +10,7 @@ import {
   SETTING_KEYS,
   type BlobRef,
 } from '../backup/backup';
+import { portableSetting } from '../cloud/authentication/connectionSettings';
 import {
   currentLibraryActor,
   libraryRevision,
@@ -34,7 +35,11 @@ import {
 } from './librarySnapshot';
 import {
   isNative,
+  NATIVE_LIBRARY_ALIAS_HEADS,
+  NATIVE_LIBRARY_ALIAS_MANIFEST,
+  NATIVE_LIBRARY_ALIAS_PACKAGE,
   NATIVE_LIBRARY_CHUNKS,
+  NATIVE_LIBRARY_LEGACY_DIRECTORY,
   NATIVE_LIBRARY_HEADS,
   NATIVE_LIBRARY_LEGACY_FILE,
   NATIVE_LIBRARY_LEGACY_HEADS,
@@ -209,11 +214,49 @@ async function readManifestGroup(
   };
 }
 
-async function readRecoveryManifests(options: LibrarySyncOptions): Promise<{ records: LibrarySnapshotRecord[]; settings: Record<string, string>; token: string; complete: boolean; failure?: unknown } | null> {
+interface RecoveryRead {
+  records: LibrarySnapshotRecord[];
+  settings: Record<string, string>;
+  token: string;
+  complete: boolean;
+  failure?: unknown;
+  aliasWarning?: unknown;
+}
+
+function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
+  const records = new Map(primary.records.map((record) => [recordKey(record), record]));
+  for (const record of alias.records) if (!records.has(recordKey(record))) records.set(recordKey(record), record);
+  return {
+    records: sortedRecords([...records.values()]),
+    settings: { ...alias.settings, ...primary.settings },
+    token: [primary.token, alias.token].filter(Boolean).join('|'),
+    complete: primary.complete,
+    ...(primary.failure ? { failure: primary.failure } : {}),
+    ...(!alias.complete && alias.failure ? { aliasWarning: alias.failure } : {}),
+  };
+}
+
+async function readRecoveryManifests(options: LibrarySyncOptions): Promise<RecoveryRead | null> {
   const current = await readManifestGroup(NATIVE_LIBRARY_MANIFEST, NATIVE_LIBRARY_HEADS, options);
-  if (current && (current.complete || current.records.length > 0)) return current;
+  let alias: RecoveryRead | null = null;
+  let aliasWarning: unknown;
+  try {
+    const root = await nativeDirectory(NATIVE_LIBRARY_LEGACY_DIRECTORY);
+    if (root.some((entry) => entry.name === NATIVE_LIBRARY_ALIAS_PACKAGE && entry.type === 'directory')) {
+      alias = await readManifestGroup(NATIVE_LIBRARY_ALIAS_MANIFEST, NATIVE_LIBRARY_ALIAS_HEADS, options);
+    }
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    aliasWarning = error;
+  }
+  if (current && (current.complete || current.records.length > 0)) {
+    if (alias?.complete) return withAlias(current, alias);
+    if (alias?.records.length) return withAlias(current, alias);
+    return aliasWarning ? { ...current, aliasWarning } : current;
+  }
+  if (alias?.complete || alias?.records.length) return current ? withAlias(current, alias) : alias;
   const legacy = await readManifestGroup(NATIVE_LIBRARY_LEGACY_MANIFEST, NATIVE_LIBRARY_LEGACY_HEADS, options);
-  if (!current) return legacy;
+  if (!current) return legacy ?? (aliasWarning ? { records: [], settings: {}, token: '', complete: false, failure: aliasWarning } : null);
   if (!legacy) return current;
   return {
     ...legacy,
@@ -380,7 +423,7 @@ async function planBlobReference(
 async function blobReferenceIsUsable(ref: LibraryBlobRef, blob: Blob): Promise<boolean> {
   if (ref.size !== blob.size || ref.type !== blob.type) return false;
   for (const chunk of ref.chunks) {
-    if (!(await verifyExistingChunk(chunk.path, chunk.size, chunk.sha256))) return false;
+    if (!chunk.path.startsWith(`${NATIVE_LIBRARY_CHUNKS}/`) || !(await verifyExistingChunk(chunk.path, chunk.size, chunk.sha256))) return false;
   }
   return true;
 }
@@ -438,7 +481,8 @@ async function readAllowedSettings(): Promise<Record<string, string>> {
   const settings: Record<string, string> = {};
   for (const key of SETTING_KEYS) {
     const value = await appStore.getSetting(key);
-    if (value !== null) settings[key] = value;
+    const safe = value === null ? null : portableSetting(key, value);
+    if (safe !== null) settings[key] = safe;
   }
   return settings;
 }
@@ -575,7 +619,7 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
   } catch {
     throw new Error('The previous recovery index cannot be read.');
   }
-  if (!raw || raw.app !== 'reelforge' || !Array.isArray(raw.projects) || !Array.isArray(raw.folders)) {
+  if (!raw || typeof raw.app !== 'string' || !['reelforge', 'reelly', 'reelly?'].includes(raw.app.toLowerCase()) || !Array.isArray(raw.projects) || !Array.isArray(raw.folders)) {
     throw new Error('The previous recovery index is not a Reelly? backup.');
   }
   const records: LibrarySnapshotRecord[] = [];
@@ -649,7 +693,10 @@ async function migrateLegacyRecovery(options: LibrarySyncOptions): Promise<Libra
   if (typeof raw.settings === 'object' && raw.settings !== null) {
     for (const key of SETTING_KEYS) {
       const value = (raw.settings as Record<string, unknown>)[key];
-      if (typeof value === 'string') settings[key] = value;
+      if (typeof value === 'string') {
+        const safe = portableSetting(key, value);
+        if (safe !== null) settings[key] = safe;
+      }
     }
   }
   sortedRecords(records);
@@ -783,7 +830,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
   const unchanged =
     stored(IMPORTED_SNAPSHOT_KEY) === token && stored(MIRRORED_REVISION_KEY) === (revision ?? 'untracked') && token !== '';
   if (records.length > 0 && unchanged) {
-    return { restored, mirrored: false, records: records.length };
+    return { restored, mirrored: false, records: records.length, ...(recoveryRead?.aliasWarning ? { warning: friendlyError(recoveryRead.aliasWarning) } : {}) };
   }
   if (records.length === 0 && recovery === null) return { restored, mirrored: false, records: 0 };
 
@@ -802,7 +849,7 @@ async function sync(options: LibrarySyncOptions, passes = 0): Promise<LibrarySyn
     if (latest) await cleanupOldChunks(latest.records);
   }
   if (passes < 2 && libraryRevision() !== revision) return sync(options, passes + 1);
-  return { restored, mirrored: true, records: records.length };
+  return { restored, mirrored: true, records: records.length, ...(recoveryRead?.aliasWarning ? { warning: friendlyError(recoveryRead.aliasWarning) } : {}) };
 }
 
 /** Serializes concurrent sync requests and exposes bounded progress. */

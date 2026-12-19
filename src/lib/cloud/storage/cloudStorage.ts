@@ -1,5 +1,6 @@
 import { abortError, isAbortError, throwIfAborted } from '../../shared/abort';
 import { isNativeApp } from '../../shared/util';
+import { MICROSOFT_SETTINGS_KEY, portableMicrosoftSettings } from '../authentication/connectionSettings';
 import {
   keepMicrosoftSignIn,
   microsoftStorageHeaders,
@@ -51,7 +52,6 @@ let microsoftConnection: AzureMicrosoftConnection | null = null;
 let epoch = 0;
 let restoring: Promise<AzureBlobConnection | null> | null = null;
 let connectionRevision = 0;
-const MICROSOFT_SETTINGS_KEY = 'rf-microsoft-storage-settings';
 
 export function notifyCloudConnectionChanged(): void {
   connectionRevision++;
@@ -217,8 +217,9 @@ export function readMicrosoftStorageSettings(): RememberedMicrosoftSettings | nu
   try {
     const raw = localStorage.getItem(MICROSOFT_SETTINGS_KEY);
     if (!raw) return null;
-    const stored = JSON.parse(raw) as Partial<RememberedMicrosoftSettings>;
-    const { tenantId, clientId, containerUrl } = checkMicrosoftSettings(stored as MicrosoftStorageSettings);
+    const stored = portableMicrosoftSettings(JSON.parse(raw));
+    if (!stored) return null;
+    const { tenantId, clientId, containerUrl } = checkMicrosoftSettings(stored);
     return { tenantId, clientId, containerUrl, staySignedIn: stored.staySignedIn === true };
   } catch {
     return null;
@@ -395,6 +396,13 @@ export async function disconnectCloudStorage(): Promise<void> {
   await signOutMicrosoft();
   microsoftConnection = null;
   clearSavedConnection();
+  notifyCloudConnectionChanged();
+}
+
+/** Gives a shared-library sign-in the native token slot without deleting the old direct SAS or setup. */
+export function suspendCloudStorage(): void {
+  epoch++;
+  microsoftConnection = null;
   notifyCloudConnectionChanged();
 }
 

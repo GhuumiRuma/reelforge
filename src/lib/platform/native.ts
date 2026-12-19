@@ -13,6 +13,11 @@ import {
 } from './nativePaths';
 
 export {
+  NATIVE_LIBRARY_ALIAS_CHUNKS,
+  NATIVE_LIBRARY_ALIAS_DIRECTORY,
+  NATIVE_LIBRARY_ALIAS_HEADS,
+  NATIVE_LIBRARY_ALIAS_MANIFEST,
+  NATIVE_LIBRARY_ALIAS_PACKAGE,
   NATIVE_LIBRARY_CHUNKS,
   NATIVE_LIBRARY_DIRECTORY,
   NATIVE_LIBRARY_HEADS,
@@ -24,6 +29,7 @@ export {
   NATIVE_LIBRARY_LEGACY_MANIFEST,
   NATIVE_LIBRARY_MANIFEST,
   NATIVE_STORAGE_ROOT,
+  nativeLegacyRecoveryPackage,
   nativeLibraryDirectoryForMode,
 } from './nativePaths';
 /** Backward-compatible name for callers that still refer to the automatic recovery pointer. */
@@ -50,6 +56,8 @@ interface NativeSystemPlugin {
   openAppSettings(): Promise<void>;
   background(): Promise<void>;
   browseAssets(): Promise<{ url?: string }>;
+  legacyAppAvailable(): Promise<{ available?: boolean }>;
+  openLegacyApp(): Promise<{ opened?: boolean }>;
 }
 
 const libraryPlugin = registerPlugin<NativeLibraryPlugin>('ReelForgeLibrary');
@@ -61,6 +69,16 @@ export const isNative = (): boolean => Capacitor.isNativePlatform();
 
 /** Opens Android's app-info page for this installed variant. */
 export const openNativeAppSettings = (): Promise<void> => systemPlugin.openAppSettings();
+
+/** Whether the matching historical public-alias Android app is still installed. */
+export async function nativeLegacyAppAvailable(): Promise<boolean> {
+  return isNative() && (await systemPlugin.legacyAppAvailable()).available === true;
+}
+
+/** Opens that matching alias, so its own data can be exported there without uninstalling it. */
+export async function openNativeLegacyApp(): Promise<boolean> {
+  return isNative() && (await systemPlugin.openLegacyApp()).opened === true;
+}
 
 /** Leaves the app running in the background when Back is pressed on Home. */
 export const backgroundNativeApp = (): Promise<void> => systemPlugin.background();
