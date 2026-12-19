@@ -62,6 +62,19 @@ export function notifyCloudConnectionChanged(): void {
 
 export const cloudConnectionRevision = (): number => connectionRevision;
 
+function isLocalStorageEvent(event: StorageEvent): boolean {
+  if (!event.storageArea) return true;
+  try {
+    return event.storageArea === window.localStorage;
+  } catch {
+    try {
+      return event.storageArea !== window.sessionStorage;
+    } catch {
+      return true;
+    }
+  }
+}
+
 export function subscribeCloudConnection(listener: () => void): () => void {
   if (
     typeof window === 'undefined' ||
@@ -70,8 +83,18 @@ export function subscribeCloudConnection(listener: () => void): () => void {
   ) {
     return () => {};
   }
+  const stored = (event: StorageEvent) => {
+    if (event.key !== CLOUD_STORAGE_KEY && event.key !== null) return;
+    if (!isLocalStorageEvent(event)) return;
+    connectionRevision++;
+    listener();
+  };
   window.addEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
-  return () => window.removeEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
+  window.addEventListener('storage', stored);
+  return () => {
+    window.removeEventListener(CLOUD_CONNECTION_CHANGED_EVENT, listener);
+    window.removeEventListener('storage', stored);
+  };
 }
 
 interface StoredConnection {
@@ -577,8 +600,19 @@ function blobUrl(connection: AzureBlobConnection, name: string): URL {
   return url;
 }
 
-function blockId(index: number): string {
-  return btoa(String(index).padStart(8, '0'));
+function uniqueUploadBlockPrefix(): string {
+  let value: string;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    value = crypto.randomUUID().replace(/-/g, '');
+  } else {
+    value = `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`.slice(-32);
+  }
+  const hex = value.padStart(32, '0').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function blockId(value: string): string {
+  return btoa(value);
 }
 
 const DROPPED = 'The connection to Azure dropped and didn\u2019t come back. Check the connection and try again.';
@@ -700,6 +734,7 @@ export async function uploadAzureBlobAt(
   if (blocks > MAX_BLOCKS) throw new CloudStorageError('This file is too large to upload as one Azure blob.');
   const target = blobUrl(connection, name);
   const ids: string[] = [];
+  const uploadPrefix = uniqueUploadBlockPrefix();
   let uploaded = 0;
   let sent = 0;
   const send = (work: () => Promise<void>, corsCanMeanDropped: boolean) => withRetries(async () => {
@@ -719,7 +754,7 @@ export async function uploadAzureBlobAt(
   for (let index = 0; index < blocks; index++) {
     throwIfAborted(options.signal);
     const chunk = blob.slice(index * BLOCK_BYTES, Math.min(blob.size, (index + 1) * BLOCK_BYTES));
-    const id = blockId(index);
+    const id = blockId(`${uploadPrefix}:${String(index).padStart(8, '0')}`);
     ids.push(id);
     const blockUrl = new URL(target);
     blockUrl.searchParams.set('comp', 'block');

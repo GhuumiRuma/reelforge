@@ -29,6 +29,7 @@ import {
   subscribeCloudConnection,
   testCloudConnection,
   uploadAzureBlob,
+  uploadAzureBlobAt,
   type AzureMicrosoftConnection,
   type DownloadProgress,
   type UploadRetry,
@@ -306,6 +307,124 @@ describe('Microsoft storage connections', () => {
 });
 
 describe('Azure container connections', () => {
+  it('notifies subscribers about remembered connection changes and clears in another tab', () => {
+    const events = new EventTarget();
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    Object.assign(events, { sessionStorage, localStorage });
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+
+    try {
+      const event = Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: localStorage,
+      });
+      events.dispatchEvent(event);
+
+      expect(changed).toHaveBeenCalledOnce();
+      expect(cloudConnectionRevision()).toBeGreaterThan(0);
+
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: null,
+        storageArea: localStorage,
+      }));
+      expect(changed).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('ignores unrelated and session storage events', () => {
+    const events = new EventTarget();
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    Object.assign(events, { sessionStorage, localStorage });
+    vi.stubGlobal('window', events);
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+
+    try {
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: 'another-setting',
+        storageArea: localStorage,
+      }));
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: sessionStorage,
+      }));
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: null,
+        storageArea: sessionStorage,
+      }));
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('invalidates conservatively when local storage becomes inaccessible but ignores known session events', () => {
+    const events = new EventTarget();
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    Object.defineProperties(events, {
+      localStorage: { configurable: true, get: () => { throw new Error('blocked'); } },
+      sessionStorage: { configurable: true, value: sessionStorage },
+    });
+    vi.stubGlobal('window', events);
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+
+    try {
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: sessionStorage,
+      }));
+      expect(changed).not.toHaveBeenCalled();
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: localStorage,
+      }));
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('does not disturb a session-only Microsoft connection for remembered SAS storage events', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+    const sessionStorage = new MemoryStorage();
+    const localStorage = new MemoryStorage();
+    vi.stubGlobal('window', { sessionStorage, localStorage });
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    vi.stubGlobal('localStorage', localStorage);
+    const connection = await connectMicrosoftStorage(MICROSOFT, SESSION_ONLY);
+    const events = new EventTarget();
+    Object.assign(events, {
+      sessionStorage,
+      localStorage,
+    });
+    vi.stubGlobal('window', events);
+
+    const changed = vi.fn();
+    const unsubscribe = subscribeCloudConnection(changed);
+    try {
+      events.dispatchEvent(Object.assign(new Event('storage'), {
+        key: CLOUD_STORAGE_KEY,
+        storageArea: localStorage,
+      }));
+      expect(changed).toHaveBeenCalledOnce();
+      expect(readCloudConnection()).toEqual(connection);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('extracts an account and container from a limited container SAS', () => {
     const connection = parseAzureContainerUrl(SAS);
 
@@ -449,6 +568,40 @@ describe('Azure requests', () => {
     expect(calls[2].url).toContain('comp=blocklist');
     expect(calls[2].init.body).toContain('<Latest>');
     expect(progress.at(-1)).toBe(blob.size);
+  });
+
+  it('uses disjoint block IDs for concurrent uploads to the same fixed blob', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response(null, { status: 201 });
+    }));
+    const connection = parseAzureContainerUrl(SAS);
+    await uploadAzureBlobAt(connection, new Blob(['first']), 'backups/shared.rfbackup');
+    await uploadAzureBlobAt(connection, new Blob(['second']), 'backups/shared.rfbackup');
+    const ids = calls
+      .filter((url) => url.includes('comp=block&'))
+      .map((url) => new URL(url).searchParams.get('blockid')!)
+      .filter(Boolean);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it('keeps fallback block IDs the same width as UUID-based IDs', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('crypto', {});
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response(null, { status: 201 });
+    }));
+
+    await uploadAzureBlobAt(parseAzureContainerUrl(SAS), new Blob(['backup']), 'backups/shared.rfbackup');
+
+    const ids = calls
+      .filter((url) => url.includes('comp=block&'))
+      .map((url) => atob(new URL(url).searchParams.get('blockid')!));
+    expect(ids).toHaveLength(1);
+    expect(ids[0]).toHaveLength(45);
   });
 
   it('does not publish a blob when upload is cancelled between blocks', async () => {
@@ -841,7 +994,9 @@ describe('Azure upload retries', () => {
 
     await expect(upload).resolves.toMatchObject({ size: 4 * 1024 * 1024 });
     const blocks = vi.mocked(nativePut).mock.calls.map(([url]) => new URL(String(url)).searchParams.get('blockid'));
-    expect(blocks).toEqual([btoa('00000000'), btoa('00000000'), btoa('00000001')]);
+    expect(blocks).toHaveLength(3);
+    expect(new Set(blocks).size).toBe(2);
+    expect(blocks).not.toContain(btoa('00000000'));
     expect(retries).toEqual([expect.objectContaining({ attempt: 1, error: expect.objectContaining({ code: 'network' }) })]);
     const [commitUrl, commit] = vi.mocked(nativeFetch).mock.calls.at(-1)!;
     expect(String(commitUrl)).toContain('comp=blocklist');
