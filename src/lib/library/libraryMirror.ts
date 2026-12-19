@@ -284,23 +284,32 @@ async function readManifestGroup(
   };
 }
 
+const EMPTY_READ: RecoveryRead = { records: [], settings: {}, token: '', complete: true };
+
+/**
+ * Adds the records a read-only fallback source, the historical alias or the legacy shared location, has and `primary`
+ * lacks. This app never changes those folders or cleans their chunks, and reads them again on every sync, so a damaged
+ * or vanished file there only warns: blocking on it could stop this app's own copy from updating for good.
+ */
 function withAlias(primary: RecoveryRead, alias: RecoveryRead): RecoveryRead {
   const records = new Map(primary.records.map((record) => [recordKey(record), record]));
   for (const record of alias.records) if (!records.has(recordKey(record))) records.set(recordKey(record), record);
+  const warning = primary.aliasWarning ?? (alias.complete ? undefined : alias.failure);
   return {
     records: sortedRecords([...records.values()]),
     settings: { ...alias.settings, ...primary.settings },
     token: [primary.token, alias.token].filter(Boolean).join('|'),
-    complete: primary.complete && alias.complete,
-    ...((primary.failure ?? alias.failure) ? { failure: primary.failure ?? alias.failure } : {}),
+    complete: primary.complete,
+    ...(primary.failure ? { failure: primary.failure } : {}),
     ...((primary.denied ?? alias.denied) ? { denied: primary.denied ?? alias.denied } : {}),
     ...(primary.deniedPaths?.length || alias.deniedPaths?.length
       ? { deniedPaths: [...new Set([...(primary.deniedPaths ?? []), ...(alias.deniedPaths ?? [])])] }
       : {}),
-    ...(!alias.complete && alias.failure ? { aliasWarning: alias.failure } : {}),
+    ...(warning ? { aliasWarning: warning } : {}),
   };
 }
 
+/** Reads this package's recovery copy, then adds what the historical alias and the legacy shared location still hold. */
 async function readRecoveryManifests(options: LibrarySyncOptions): Promise<RecoveryRead | null> {
   const current = await readManifestGroup(recoveryFileNames(NATIVE_LIBRARY_MANIFEST), NATIVE_LIBRARY_HEADS, options, false);
   let alias: RecoveryRead | null = null;
@@ -315,29 +324,11 @@ async function readRecoveryManifests(options: LibrarySyncOptions): Promise<Recov
     aliasWarning = error;
   }
   const legacy = await readManifestGroup([NATIVE_LIBRARY_LEGACY_MANIFEST], NATIVE_LIBRARY_LEGACY_HEADS, options, true);
-  if ((current && (current.token !== '' || current.records.length > 0)) || alias?.complete || alias?.records.length) {
-    const primary = current ? (alias ? withAlias(current, alias) : current) : alias!;
-    if (!legacy) return aliasWarning ? { ...primary, aliasWarning } : primary;
-    // Legacy files are read only and read again on every sync, so a damaged or vanished one is retried then and only
-    // warns instead of stopping the current copy from updating.
-    const warning = aliasWarning ?? (legacy.complete ? undefined : legacy.failure);
-    return {
-      ...withAlias(primary, { ...legacy, complete: true, failure: undefined }),
-      ...(warning ? { aliasWarning: warning } : {}),
-    };
-  }
-  if (!current) return legacy ?? (alias?.failure ? alias : aliasWarning ? { records: [], settings: {}, token: '', complete: false, failure: aliasWarning } : null);
-  if (!legacy) return current;
-  const failure = current.failure ?? legacy.failure;
-  const denied = legacy.denied ?? current.denied;
-  const deniedPaths = [...new Set([...(current.deniedPaths ?? []), ...(legacy.deniedPaths ?? [])])];
-  return {
-    ...legacy,
-    complete: current.complete && legacy.complete,
-    ...(failure ? { failure } : {}),
-    ...(denied ? { denied } : {}),
-    ...(deniedPaths.length ? { deniedPaths } : {}),
-  };
+  if (!current && !alias && !legacy && !aliasWarning) return null;
+  let read = current ?? EMPTY_READ;
+  if (alias) read = withAlias(read, alias);
+  if (legacy) read = withAlias(read, legacy);
+  return aliasWarning ? { ...read, aliasWarning } : read;
 }
 
 async function readBlobReference(ref: LibraryBlobRef, options: LibrarySyncOptions): Promise<{ blob: Blob; cleanup(): Promise<void> }> {

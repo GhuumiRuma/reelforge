@@ -484,7 +484,6 @@ describe('the chunked native recovery mirror', () => {
   it.each([
     [`${NATIVE_LIBRARY_HEADS}/denied.json`, NATIVE_LIBRARY_MANIFEST],
     [`${NATIVE_LIBRARY_LEGACY_HEADS}/denied.json`, NATIVE_LIBRARY_MANIFEST],
-    [NATIVE_LIBRARY_MANIFEST, NATIVE_LIBRARY_LEGACY_MANIFEST],
   ])('preserves the empty-library permission notice for denied %s and damaged %s', async (denied, damaged) => {
     fake.texts.set(damaged, '{not json');
     fake.texts.set(denied, '{}');
@@ -496,6 +495,19 @@ describe('the chunked native recovery mirror', () => {
       warning: expect.stringContaining('Documents access is denied'),
     });
     expect(fake.writes).toEqual([]);
+  });
+
+  it('keeps the empty-library permission notice when a damaged legacy manifest no longer stops publishing', async () => {
+    fake.texts.set(NATIVE_LIBRARY_LEGACY_MANIFEST, '{not json');
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, '{}');
+    fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      mirrored: true,
+      permissionRequired: true,
+      warning: expect.stringContaining('Documents access is denied'),
+    });
+    expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toBe('{}');
   });
 
   it('prefers blocking manifest damage over a tolerated denial when local records are active', async () => {
@@ -1865,22 +1877,23 @@ describe('the chunked native recovery mirror', () => {
   });
 
   it.each([
-    ['denied', 'continues'],
-    ['damaged', 'stops'],
-  ])('%s historical-alias head: publishing %s without a permission request', async (state, outcome) => {
+    ['denied historical-alias', 'continues', NATIVE_LIBRARY_ALIAS_HEADS],
+    ['damaged historical-alias', 'continues', NATIVE_LIBRARY_ALIAS_HEADS],
+    ['damaged own', 'stops', NATIVE_LIBRARY_HEADS],
+  ])('%s head: publishing %s without a permission request', async (label, outcome, heads) => {
     const publishes = outcome === 'continues';
     fake.local = [localProject()];
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(await createLibraryManifest([localProject('current-copy')], {}, { build: 'current', writer: fake.actor })));
-    const alias = await createLibraryManifest([localProject('alias')], {}, { build: 'old', writer: 'alias' });
-    const head = `${NATIVE_LIBRARY_ALIAS_HEADS}/${state}.json`;
-    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, JSON.stringify(alias));
-    if (state === 'denied') {
+    fake.texts.set(NATIVE_LIBRARY_ALIAS_MANIFEST, JSON.stringify(await createLibraryManifest([localProject('alias')], {}, { build: 'old', writer: 'alias' })));
+    const head = `${heads}/old-install.json`;
+    if (label.startsWith('denied')) {
       fake.texts.set(head, '{}');
       fake.permissionDenied.add(head);
     } else fake.texts.set(head, '{not json');
     const result = await syncNativeLibrary();
     expect(result.mirrored).toBe(publishes);
     expect(result.permissionRequired).toBeUndefined();
+    if (label.startsWith('damaged')) expect(result.warning).toContain('damaged');
     expect(fake.merged.map((record) => record.id)).toContain('alias');
     expect(fake.writes.length > 0).toBe(publishes);
     expect(fake.writes).not.toContain(head);

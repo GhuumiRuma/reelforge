@@ -347,10 +347,11 @@ space. Denied legacy and alias files never hold cleanup: they refer to chunks in
 their own folders, which cleanup never lists, and the single-file backup holds
 its media inline. Chunks are written
 before any manifest that refers to them. A denied chunk alone does not prevent
-cleanup of unrelated chunks when its record is carried forward. Legacy
-manifests and heads are retried even when a current snapshot exists. Once one
-exists, a damaged or vanished legacy manifest or head is reported and retried
-on the next sync rather than stopping the mirror from publishing. A
+cleanup of unrelated chunks when its record is carried forward. The historical
+alias and the legacy manifest and heads are read on every sync, even when a
+current snapshot exists. This app never changes those folders or cleans their
+chunks, so a damaged or vanished file there is reported and retried on the next
+sync rather than stopping the mirror from publishing. A
 single-file backup is retried until migrated, then its size and modification
 time are cached to avoid repeated migration; clearing the cache retries it.
 Media and clips it holds that are already present locally or in the recovery
@@ -360,8 +361,8 @@ When a legacy source is denied and there are no active local records, no empty
 current snapshot is published. If every canonical name is
 denied, the heads alone carry the copy. Home explains denied
 files only while the local library is empty: they then probably hold the only
-copy, typically after a reinstall. Apart from that legacy case, a damaged or
-vanished file still keeps the mirror from publishing. A recovery record that
+copy, typically after a reinstall. A damaged or vanished file in this package's
+own folder still keeps the mirror from publishing. A recovery record that
 can't be restored, for example
 because its chunk is denied, is reported and carried into the next published
 copy, with any available same-digest chunk paths repaired. When no readable
