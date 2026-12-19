@@ -10,10 +10,12 @@ const fake = vi.hoisted(() => ({
   binary: new Map<string, Uint8Array<ArrayBuffer>>(),
   unreadable: new Set<string>(),
   permissionDenied: new Set<string>(),
+  deniedOnce: new Set<string>(),
   nullReads: new Set<string>(),
   mtimes: new Map<string, number>(),
   nextMtime: 1,
   writes: [] as string[],
+  textReads: [] as string[],
   directoryReads: 0,
   recordLists: 0,
   writeHook: null as null | ((path: string) => Promise<void>),
@@ -69,9 +71,27 @@ vi.mock('../platform/native', () => ({
     };
   },
   nativeReadText: async (path: string) => {
+    fake.textReads.push(path);
+    if (fake.deniedOnce.delete(path)) throw new Error(`EACCES: Could not read ${path}`);
     if (fake.permissionDenied.has(path)) throw new Error(`EACCES: Could not read ${path}`);
     if (fake.unreadable.has(path)) throw new Error(`Could not read ${path}`);
     if (fake.nullReads.has(path)) return null;
+    if (!fake.texts.has(path)) {
+      const previous = `${path}.previous`;
+      const writing = `${path}.writing`;
+      if (fake.texts.has(previous)) {
+        fake.texts.set(path, fake.texts.get(previous)!);
+        fake.texts.delete(previous);
+      } else if (fake.texts.has(writing)) {
+        try {
+          JSON.parse(fake.texts.get(writing)!);
+          fake.texts.set(path, fake.texts.get(writing)!);
+          fake.texts.delete(writing);
+        } catch {
+          // An incomplete initial write is not promoted by native text reconciliation.
+        }
+      }
+    }
     return fake.texts.get(path) ?? null;
   },
   nativeReadRange: async (path: string, offset: number, length: number) => {
@@ -153,10 +173,12 @@ describe('the chunked native recovery mirror', () => {
     fake.binary.clear();
     fake.unreadable.clear();
     fake.permissionDenied.clear();
+    fake.deniedOnce.clear();
     fake.nullReads.clear();
     fake.mtimes.clear();
     fake.nextMtime = 1;
     fake.writes.length = 0;
+    fake.textReads.length = 0;
     fake.directoryReads = 0;
     fake.recordLists = 0;
     fake.writeHook = null;
@@ -170,7 +192,7 @@ describe('the chunked native recovery mirror', () => {
     vi.stubGlobal('navigator', { storage: {} });
   });
 
-  const localProject = (id = 'p1'): LocalLibraryRecord => ({
+  const localProject = (id = 'p1'): Extract<LocalLibraryRecord, { kind: 'project'; deleted: false }> => ({
     kind: 'project',
     id,
     deleted: false,
@@ -299,13 +321,13 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.writes).toContain(NATIVE_LIBRARY_MANIFEST.replace(/\.json$/, '-1.json'));
   });
 
-  it('restores from the fresh copy that replaced a denied manifest, keeping only chunks the denied file may need', async () => {
+  it('restores from the fresh copy that replaced a denied manifest, retaining unused chunks', async () => {
     fake.local = [localProject()];
     fake.texts.set(NATIVE_LIBRARY_MANIFEST, '{}');
     fake.mtimes.set(NATIVE_LIBRARY_MANIFEST, 1000);
     fake.permissionDenied.add(NATIVE_LIBRARY_MANIFEST);
     const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
-    // Unused chunks older than the denied manifest may be ones it refers to; later ones can't be.
+    // Either chunk may be referenced by the denied manifest, even after an in-place repair.
     fake.binary.set(`${chunks}/before.bin`, new Uint8Array([1]));
     fake.mtimes.set(`${chunks}/before.bin`, 500);
     fake.binary.set(`${chunks}/after.bin`, new Uint8Array([2]));
@@ -314,7 +336,7 @@ describe('the chunked native recovery mirror', () => {
     await expect(syncNativeLibrary()).resolves.toEqual({ restored: 0, mirrored: true, records: 1 });
     expect(fake.texts.get(NATIVE_LIBRARY_MANIFEST)).toBe('{}');
     expect(fake.binary.has(`${chunks}/before.bin`)).toBe(true);
-    expect(fake.binary.has(`${chunks}/after.bin`)).toBe(false);
+    expect(fake.binary.has(`${chunks}/after.bin`)).toBe(true);
 
     fake.local = [];
     values.clear();
@@ -362,17 +384,163 @@ describe('the chunked native recovery mirror', () => {
     expect(fake.texts.has(NATIVE_LIBRARY_MANIFEST)).toBe(true);
   });
 
+  it.each(['previous', 'writing'])('normalizes a head %s fallback before native text reconciliation', async (fallback) => {
+    const head = `${NATIVE_LIBRARY_HEADS}/old-install.json`;
+    const manifest = await createLibraryManifest([localProject('fallback')], {}, { build: 'old', writer: 'old-install' });
+    fake.texts.set(`${head}.${fallback}`, JSON.stringify(manifest));
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    expect(fake.merged.map((record) => record.id)).toContain('fallback');
+    expect(fake.textReads).toContain(head);
+    expect(fake.textReads.some((path) => path === `${head}.${fallback}`)).toBe(false);
+  });
+
+  it('does not replace a head denied earlier in the same sync after access returns', async () => {
+    const head = `${NATIVE_LIBRARY_HEADS}/${fake.actor}.json`;
+    fake.local = [localProject()];
+    fake.texts.set(head, '{}');
+    fake.deniedOnce.add(head);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, records: 1 });
+    expect(fake.texts.get(head)).toBe('{}');
+    expect(fake.writes).not.toContain(head);
+  });
+
+  it.each([NATIVE_LIBRARY_MANIFEST, `${NATIVE_LIBRARY_HEADS}/${fake.actor}.json`])(
+    'does not replace %s denied earlier in a successful legacy migration',
+    async (deniedPath) => {
+      const project: Project = {
+        id: 'migrated',
+        name: 'Migrated',
+        createdAt: 1,
+        updatedAt: 2,
+        version: 1,
+        aspect: '9:16',
+        fps: 30,
+        background: { mode: 'blur', color: '#000000', blur: 0.6 },
+        main: [],
+        overlays: [],
+        texts: [],
+        audios: [],
+      };
+      const index = new TextEncoder().encode(JSON.stringify({
+        app: 'Reelly?',
+        format: 1,
+        createdAt: 3,
+        build: 'legacy',
+        files: false,
+        settings: {},
+        folders: [],
+        projects: [project],
+        media: [],
+        clips: [],
+      }));
+      const magic = new TextEncoder().encode('RFBACKUP');
+      const format = new Uint8Array(4);
+      new DataView(format.buffer).setUint32(0, 1, true);
+      const length = new Uint8Array(4);
+      new DataView(length.buffer).setUint32(0, index.byteLength, true);
+      const backup = new Uint8Array(magic.length + format.length + index.length + length.length + magic.length);
+      backup.set(magic, 0);
+      backup.set(format, magic.length);
+      backup.set(index, magic.length + format.length);
+      backup.set(length, magic.length + format.length + index.length);
+      backup.set(magic, magic.length + format.length + index.length + length.length);
+      fake.binary.set('ReelForge/Library/ReelForge-library.rfbackup', backup);
+      fake.texts.set(deniedPath, '{}');
+      fake.deniedOnce.add(deniedPath);
+
+      await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true, records: 1 });
+      expect(fake.texts.get(deniedPath)).toBe('{}');
+      expect(fake.writes).not.toContain(deniedPath);
+      expect(fake.merged.map((record) => record.id)).toContain('migrated');
+    },
+  );
+
   it.each([
     [`${NATIVE_LIBRARY_HEADS}/denied.json`, NATIVE_LIBRARY_MANIFEST],
     [`${NATIVE_LIBRARY_LEGACY_HEADS}/denied.json`, NATIVE_LIBRARY_MANIFEST],
     [NATIVE_LIBRARY_MANIFEST, NATIVE_LIBRARY_LEGACY_MANIFEST],
-  ])('prioritizes permission failure %s over damaged %s', async (denied, damaged) => {
+  ])('preserves the empty-library permission notice for denied %s and damaged %s', async (denied, damaged) => {
     fake.texts.set(damaged, '{not json');
     fake.texts.set(denied, '{}');
     fake.permissionDenied.add(denied);
 
     await expect(syncNativeLibrary()).resolves.toMatchObject({
       mirrored: false,
+      permissionRequired: true,
+      warning: expect.stringContaining('Documents access is denied'),
+    });
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('prefers blocking manifest damage over a tolerated denial when local records are active', async () => {
+    fake.local = [localProject()];
+    const damaged = `${NATIVE_LIBRARY_HEADS}/damaged.json`;
+    const denied = `${NATIVE_LIBRARY_HEADS}/denied-too.json`;
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const digest = await sha256Hex(bytes);
+    const manifest = await createLibraryManifest(
+      [{
+        kind: 'media',
+        id: 'unrestored',
+        deleted: false,
+        version: { clock: 10, actor: 'old' },
+        value: {
+          id: 'unrestored', name: 'missing.mp4', kind: 'video', mime: 'video/mp4',
+          size: bytes.byteLength, duration: 1, width: 720, height: 1280,
+          hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1,
+        },
+        file: { size: bytes.byteLength, type: 'video/mp4', chunks: [{ path: `ReelForge/Library/io.github.monicariverawork.reelforge/chunks/${digest}.bin`, size: bytes.byteLength, sha256: digest }] },
+      }],
+      {},
+      { build: 'old', writer: 'old' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    fake.texts.set(damaged, '{not json');
+    fake.texts.set(denied, '{}');
+    fake.permissionDenied.add(denied);
+
+    const result = await syncNativeLibrary();
+    expect(result).toMatchObject({ mirrored: false, skipped: 1, warning: expect.any(String) });
+    expect(result.permissionRequired).toBeUndefined();
+    expect(result.warning).toContain('damaged');
+    expect(result.warning).not.toContain('Missing');
+    expect(result.warning).not.toContain('Documents access is denied');
+    expect(fake.writes).toEqual([]);
+  });
+
+  it('does not publish an empty fallback while a legacy manifest is denied, then recovers it once readable', async () => {
+    const manifest = await createLibraryManifest([localProject('legacy-denied')], {}, { build: 'old', writer: 'legacy' });
+    fake.texts.set(NATIVE_LIBRARY_LEGACY_MANIFEST, JSON.stringify(manifest));
+    fake.permissionDenied.add(NATIVE_LIBRARY_LEGACY_MANIFEST);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      mirrored: false,
+      permissionRequired: true,
+      warning: expect.stringContaining('Documents access is denied'),
+    });
+    expect(fake.writes).toEqual([]);
+
+    fake.permissionDenied.delete(NATIVE_LIBRARY_LEGACY_MANIFEST);
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true });
+    expect(fake.merged.map((record) => record.id)).toContain('legacy-denied');
+  });
+
+  it('propagates denied-file status on the unchanged path when only tombstones are local', async () => {
+    fake.local = [{ kind: 'project', id: 'gone', deleted: true, version: { clock: 10, actor: fake.actor } }];
+    const manifest = await createLibraryManifest([], {}, { build: 'current', writer: fake.actor });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    const denied = `${NATIVE_LIBRARY_HEADS}/denied.json`;
+    fake.texts.set(denied, '{}');
+    fake.permissionDenied.add(denied);
+    values.set('rf-library-imported-snapshot-v2', `${manifest.writer}:${manifest.recordsHash}`);
+    values.set('rf-library-mirror-revision-v2', fake.revision);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({
+      restored: 0,
+      mirrored: false,
+      records: 1,
       permissionRequired: true,
       warning: expect.stringContaining('Documents access is denied'),
     });
@@ -856,6 +1024,26 @@ describe('the chunked native recovery mirror', () => {
     if (denied) expect(fake.texts.get(`${NATIVE_LIBRARY_HEADS}/denied.json`)).toBe('{}');
   });
 
+  it.each([false, true])('reports a denied recovery chunk when active local records exist: %s', async (active) => {
+    const bytes = new Uint8Array([8, 7, 6, 5]);
+    const digest = await sha256Hex(bytes);
+    const path = `ReelForge/Library/io.github.monicariverawork.reelforge/chunks/${digest}.bin`;
+    fake.binary.set(path, bytes);
+    fake.permissionDenied.add(path);
+    if (active) fake.local = [localProject()];
+    const manifest = await createLibraryManifest([{
+      kind: 'media', id: 'm1', deleted: false, version: { clock: 20, actor: 'old' },
+      value: { id: 'm1', name: 'clip.mp4', kind: 'video', mime: 'video/mp4', size: 4, duration: 1, width: 720, height: 1280, hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1 },
+      file: { size: 4, type: 'video/mp4', chunks: [{ path, size: 4, sha256: digest }] },
+    }], {}, { build: 'old', writer: 'old' });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+
+    const result = await syncNativeLibrary();
+    expect(result).toMatchObject({ restored: 0, mirrored: true, skipped: 1, warning: expect.stringContaining('Documents access is denied') });
+    expect(result.permissionRequired).toBe(active ? undefined : true);
+    expect(JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!).records.some((record: { id: string }) => record.id === 'm1')).toBe(true);
+  });
+
   it('keeps mirroring past a chunk Android denies, carrying its record and chunk forward', async () => {
     const bytes = new Uint8Array([8, 7, 6, 5]);
     const digest = await sha256Hex(bytes);
@@ -1263,5 +1451,132 @@ describe('the chunked native recovery mirror', () => {
       release();
       vi.useRealTimers();
     }
+  });
+
+  it('restores an equal-version record through a verified spare when the selected original path is denied', async () => {
+    const bytes = new Uint8Array([5, 6, 7, 8]);
+    const digest = await sha256Hex(bytes);
+    const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    const original = `${chunks}/${digest}.bin`;
+    const spare = `${chunks}/${digest}-1.bin`;
+    const value = {
+      id: 'm1', name: 'clip.mp4', kind: 'video' as const, mime: 'video/mp4',
+      size: bytes.byteLength, duration: 1, width: 720, height: 1280,
+      hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1,
+    };
+    const version = { clock: 10, actor: 'same-version' };
+    const originalManifest = await createLibraryManifest(
+      [{
+        kind: 'media', id: 'm1', deleted: false, version, value,
+        file: { size: bytes.byteLength, type: 'video/mp4', chunks: [{ path: original, size: bytes.byteLength, sha256: digest }] },
+      }],
+      {},
+      { build: 'old', writer: 'a-original' },
+    );
+    const repairedManifest = await createLibraryManifest(
+      [{
+        kind: 'media', id: 'm1', deleted: false, version, value,
+        file: { size: bytes.byteLength, type: 'video/mp4', chunks: [{ path: spare, size: bytes.byteLength, sha256: digest }] },
+      }],
+      {},
+      { build: 'new', writer: 'z-repaired' },
+    );
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(originalManifest));
+    fake.texts.set(`${NATIVE_LIBRARY_HEADS}/repaired.json`, JSON.stringify(repairedManifest));
+    fake.binary.set(original, bytes);
+    fake.binary.set(spare, bytes);
+    fake.permissionDenied.add(original);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 1, mirrored: true, records: 1 });
+    const restored = fake.merged[0];
+    expect(restored?.kind).toBe('media');
+    if (restored?.kind === 'media' && !restored.deleted) {
+      expect(new Uint8Array(await restored.blob.arrayBuffer())).toEqual(bytes);
+    }
+    const published = JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!);
+    expect(published.records[0].file.chunks[0].path).toBe(spare);
+    expect(fake.binary.has(spare)).toBe(true);
+  });
+
+  it('repairs a carried legacy chunk reference to a verified current-package spare', async () => {
+    const first = new Uint8Array([1, 3, 5, 7]);
+    const second = new Uint8Array([2, 4, 6, 8]);
+    const firstDigest = await sha256Hex(first);
+    const secondDigest = await sha256Hex(second);
+    const spare = `ReelForge/Library/io.github.monicariverawork.reelforge/chunks/${firstDigest}-1.bin`;
+    const legacyChunks = 'ReelForge/Library/chunks';
+    const record = {
+      kind: 'media' as const,
+      id: 'm1',
+      deleted: false as const,
+      version: { clock: 10, actor: 'legacy' },
+      value: {
+        id: 'm1', name: 'clip.mp4', kind: 'video' as const, mime: 'video/mp4',
+        size: first.byteLength + second.byteLength, duration: 1, width: 720, height: 1280,
+        hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1,
+      },
+      file: {
+        size: first.byteLength + second.byteLength,
+        type: 'video/mp4',
+        chunks: [
+          { path: `${legacyChunks}/${firstDigest}.bin`, size: first.byteLength, sha256: firstDigest },
+          { path: `${legacyChunks}/${secondDigest}.bin`, size: second.byteLength, sha256: secondDigest },
+        ],
+      },
+    };
+    const manifest = await createLibraryManifest([record], {}, { build: 'old', writer: 'legacy' });
+    fake.texts.set(NATIVE_LIBRARY_MANIFEST, JSON.stringify(manifest));
+    fake.binary.set(`${legacyChunks}/${firstDigest}.bin`, first);
+    fake.binary.set(spare, first);
+    fake.permissionDenied.add(`${legacyChunks}/${firstDigest}.bin`);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ restored: 0, mirrored: true, skipped: 1 });
+    const published = JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!);
+    expect(published.records[0].file.chunks[0].path).toBe(spare);
+    expect(fake.binary.has(spare)).toBe(true);
+  });
+
+  it('finds a valid later spare after a missing canonical chunk and an invalid earlier spare', async () => {
+    const bytes = new Uint8Array([5, 4, 3, 2]);
+    const digest = await sha256Hex(bytes);
+    const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    const laterSpare = `${chunks}/${digest}-2.bin`;
+    fake.binary.set(`${chunks}/${digest}-1.bin`, new Uint8Array([9, 9, 9, 9]));
+    fake.binary.set(laterSpare, bytes);
+    fake.freeBytes = 64 * 1024 * 1024;
+    const blob = new Blob([bytes], { type: 'video/mp4' });
+    fake.local = [{
+      kind: 'media',
+      id: 'm1',
+      deleted: false,
+      version: { clock: 10, actor: fake.actor },
+      value: {
+        id: 'm1', name: 'clip.mp4', kind: 'video', mime: 'video/mp4',
+        size: bytes.byteLength, duration: 1, width: 720, height: 1280,
+        hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1,
+      },
+      blob,
+    }];
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, records: 1 });
+    const published = JSON.parse(fake.texts.get(NATIVE_LIBRARY_MANIFEST)!);
+    expect(published.records[0].file.chunks[0].path).toBe(laterSpare);
+    expect(fake.writes.filter((path) => path.startsWith(`${chunks}/`))).toEqual([]);
+    expect(fake.binary.get(`${chunks}/${digest}-1.bin`)).toEqual(new Uint8Array([9, 9, 9, 9]));
+  });
+
+  it('retains unused chunks newer than a denied head because in-place repairs can change their mtimes', async () => {
+    fake.local = [localProject()];
+    const deniedHead = `${NATIVE_LIBRARY_HEADS}/old-install.json`;
+    fake.texts.set(deniedHead, '{}');
+    fake.mtimes.set(deniedHead, 1000);
+    fake.permissionDenied.add(deniedHead);
+    const chunks = 'ReelForge/Library/io.github.monicariverawork.reelforge/chunks';
+    const repairedChunk = `${chunks}/repaired-in-place.bin`;
+    fake.binary.set(repairedChunk, new Uint8Array([1, 2, 3, 4]));
+    fake.mtimes.set(repairedChunk, 2000);
+
+    await expect(syncNativeLibrary()).resolves.toMatchObject({ mirrored: true, records: 1 });
+    expect(fake.binary.has(repairedChunk)).toBe(true);
   });
 });

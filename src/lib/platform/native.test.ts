@@ -45,6 +45,7 @@ const fake = vi.hoisted(() => ({
   limitedRequests: [] as { url: string; headers: Record<string, string>; maxBytes: number }[],
   limitedReply: null as null | { status: number; headers: Record<string, string>; url: string; data: string; tooLarge: boolean },
   reply: null as null | { status: number; headers: Record<string, string>; data: unknown },
+  indexGate: null as null | Promise<void>,
 }));
 
 vi.mock('@capacitor/core', async (importOriginal) => ({
@@ -58,6 +59,7 @@ vi.mock('@capacitor/core', async (importOriginal) => ({
     indexFile: async ({ path }: { path: string }) => {
       fake.log.push(`index ${path}`);
       fake.indexedPaths.push(path);
+      if (fake.indexGate) await fake.indexGate;
     },
     readRange: async (options: { path: string; offset: number; length: number }) => {
       fake.longRanges.push(options);
@@ -222,6 +224,7 @@ describe('checking for a file already saved on the phone', () => {
       fake.contents = {};
       fake.longRanges.length = 0;
       fake.indexedPaths.length = 0;
+      fake.indexGate = null;
       fake.deleteFails = false;
     });
 
@@ -264,8 +267,17 @@ describe('checking for a file already saved on the phone', () => {
     // without the app's ownership record, and every later read of it fails with EACCES.
     it('lets Android finish indexing a new manifest before renaming it into place', async () => {
       const writing = `${NATIVE_LIBRARY_FILE}.writing`;
-      await nativeReplaceText(NATIVE_LIBRARY_FILE, '{"snapshot":"new"}');
+      let finishIndex!: () => void;
+      fake.indexGate = new Promise<void>((resolve) => {
+        finishIndex = resolve;
+      });
+      const replacement = nativeReplaceText(NATIVE_LIBRARY_FILE, '{"snapshot":"new"}');
 
+      await vi.waitFor(() => expect(fake.log).toContain(`index ${writing}`));
+      expect(fake.log).not.toContain(`rename ${writing} ${NATIVE_LIBRARY_FILE}`);
+
+      finishIndex();
+      await replacement;
       const indexed = fake.log.indexOf(`index ${writing}`);
       expect(indexed).toBeGreaterThan(fake.log.indexOf(`write ${writing}`));
       expect(indexed).toBeLessThan(fake.log.indexOf(`rename ${writing} ${NATIVE_LIBRARY_FILE}`));
@@ -275,8 +287,17 @@ describe('checking for a file already saved on the phone', () => {
       const path = 'ReelForge/Library/partial.bin';
       const stop = new AbortController();
       const blob = new Blob([new Uint8Array(3 * 1024 * 1024 + 1)]);
+      let finishIndex!: () => void;
+      fake.indexGate = new Promise<void>((resolve) => {
+        finishIndex = resolve;
+      });
 
-      await expect(nativeWriteFile(blob, path, { signal: stop.signal, onProgress: () => stop.abort() })).rejects.toThrow();
+      const write = nativeWriteFile(blob, path, { signal: stop.signal, onProgress: () => stop.abort() });
+      await vi.waitFor(() => expect(fake.log).toContain(`index ${path}`));
+      expect(fake.log).not.toContain(`delete ${path}`);
+
+      finishIndex();
+      await expect(write).rejects.toThrow();
       expect(fake.log).toEqual([`write ${path}`, `index ${path}`, `delete ${path}`]);
     });
 

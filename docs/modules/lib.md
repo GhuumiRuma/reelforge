@@ -324,19 +324,26 @@ into place without that wait, so a file Android now denies is left as it is and
 its contents go under a spare name instead. Chunks become `<sha256>-1.bin` and
 so on, the canonical manifest becomes `manifest-1.json` to `manifest-3.json`,
 and this install's head becomes `heads/<actor-id>-1.json`. Reads include those
-names.
+names. Chunk lookup checks every spare even when an earlier name is absent or
+damaged. Restore and carry also resolve an inaccessible or damaged reference to
+a verified same-digest spare when one exists, so equal-version manifests cannot
+make a stale path win over a repaired copy.
 
 Denied files, including an older build's shared-location manifest, heads or
-single-file backup, don't stop the mirror, and reads don't wait on them. Unused
-chunks no newer than a denied file stay, since that file may still refer to
-them. Chunks are written before any manifest that refers to them. If every
-canonical name is denied, the heads alone carry the copy. Home explains denied
+single-file backup, don't stop the mirror, and reads don't wait on them. While
+any recovery file is denied, all unused chunks stay: repairing a content-addressed
+chunk in place can update its modification time, so timestamps cannot reliably
+identify chunks that an unreadable file may still reference. Chunks are written
+before any manifest that refers to them. When a legacy source is denied and
+there are no active local records, no empty current snapshot is published: its
+token would hide the legacy source on later reads. If every canonical name is
+denied, the heads alone carry the copy. Home explains denied
 files only while the local library is empty: they then probably hold the only
 copy, typically after a reinstall. A damaged or vanished file still keeps the
 mirror from publishing. A recovery record that can't be restored, for example
-because its chunk is denied, is reported and carried unchanged into the next
-published copy. The mirror keeps updating, and that record's chunks stay
-referenced.
+because its chunk is denied, is reported and carried into the next published
+copy, with any available same-digest chunk paths repaired. The mirror keeps
+updating, and that record's chunks stay referenced.
 
 Each project, folder, media record and clip has a logical `(clock, actor)`
 version. Deletions have tombstones, including media collected after project
