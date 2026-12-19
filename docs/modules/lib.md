@@ -332,7 +332,8 @@ replacement deletes either fallback. Reads use Capacitor Filesystem's native
 available so a complete multi-gigabyte library is not held in JavaScript at
 once. Chunks are written in place rather than renamed into place: a torn write
 fails its size or hash check and is written again. A stopped manifest rename is
-recovered from `.previous` or a complete initial `.writing` file. An
+recovered from `.previous` or, once Android has finished indexing it, a
+complete initial `.writing` file. An
 unpromotable writing-only head is ignored; a vanished enumerated canonical or
 `.previous` head still makes the read incomplete.
 
@@ -353,29 +354,49 @@ a verified same-digest spare when one exists, so equal-version manifests cannot
 make a stale path win over a repaired copy.
 
 Denied files, including an older build's shared-location manifest, heads or
-single-file backup, don't stop the mirror, and reads don't wait on them. While
-any manifest, head or legacy source is denied, all unused chunks stay: repairing a content-addressed
-chunk in place can update its modification time, so timestamps cannot reliably
-identify chunks that an unreadable file may still reference. Chunks are written
+single-file backup and the historical alias's files, don't stop the mirror,
+and reads don't wait on them. Nor does a legacy or alias `heads` directory
+Android won't list; it is retried on later syncs. A denied manifest or head in
+this package's own folder may still refer to chunks no readable manifest uses,
+so for 90 days after such a file is first seen, unused chunks stay. Its age
+can't narrow that down: repairing a content-addressed chunk in place can give it
+a newer modification time than the unreadable manifest that uses it. After 90
+days cleanup resumes, because Android doesn't give such files back and keeping
+everything would only pile up deleted media until the recovery copy runs out of
+space. Denied legacy and alias files never hold cleanup: they refer to chunks in
+their own folders, which cleanup never lists, and the single-file backup holds
+its media inline. Chunks are written
 before any manifest that refers to them. A denied chunk alone does not prevent
-cleanup of unrelated chunks when its record is carried forward. Legacy
-manifests and heads are retried even when a current snapshot exists. A
+cleanup of unrelated chunks when its record is carried forward. The historical
+alias and the legacy manifest and heads are read on every sync, even when a
+current snapshot exists. This app never changes those folders or cleans their
+chunks, so a damaged or vanished file there is reported and retried on the next
+sync rather than stopping the mirror from publishing. A
 single-file backup is retried until migrated, then its size and modification
 time are cached to avoid repeated migration; clearing the cache retries it.
+Media and clips it holds that are already present locally or in the recovery
+copy are skipped before their bytes are read. Once a current snapshot exists,
+a failed migration is reported and retried without stopping the mirror.
 When a legacy source is denied and there are no active local records, no empty
 current snapshot is published. If every canonical name is
 denied, the heads alone carry the copy. Home explains denied
 files only while the local library is empty: they then probably hold the only
-copy, typically after a reinstall. A damaged or vanished file still keeps the
-mirror from publishing. A recovery record that can't be restored, for example
+copy, typically after a reinstall. A damaged or vanished file in this package's
+own folder still keeps the mirror from publishing. A recovery record that
+can't be restored, for example
 because its chunk is denied, is reported and carried into the next published
-copy, with any available same-digest chunk paths repaired. The mirror keeps
-updating, and that record's chunks stay referenced.
+copy, with any available same-digest chunk paths repaired. When no readable
+copy of a chunk is left and one is denied, the denial is what gets reported.
+The mirror keeps updating, and that record's chunks stay referenced.
 
 Each project, folder, media record and clip has a logical `(clock, actor)`
 version. Deletions have tombstones, including media collected after project
 deletion. The mirror reads every actor head in its package directory, ignores
-tombstones for restore, and adds only records whose key is absent locally. A
+tombstones for restore, and adds only records whose key is absent locally.
+Deletions read from the recovery copy that have no local record are carried
+into each published copy without being applied locally, so an older head can't
+bring a deleted record back once the head holding its deletion becomes
+unreadable. A
 writer's newest manifest supplies its settings first, while writer order still
 determines precedence across writers. A
 shared recovery file can therefore never update or delete an existing local
@@ -384,8 +405,8 @@ Stable and Experimental intentionally
 do not read each other's current package directory: Android 11+ scoped
 `Directory.Documents` does not guarantee that access. Transfer between those
 apps uses an explicit backup. The earlier package-shared manifest and single-file
-`ReelForge-library.rfbackup` is migrated through bounded byte ranges on first
-use. Normal v2 reads use Capacitor Filesystem; the tiny `ReelForgeLibrary`
+`ReelForge-library.rfbackup` is migrated through bounded byte ranges. Normal
+v2 reads use Capacitor Filesystem; the tiny `ReelForgeLibrary`
 plugin supplies a 64-bit offset only when a legacy file is beyond the
 Filesystem API's 2 GiB `Int` limit. A process-wide, debounced listener in
 `main.tsx` refreshes the mirror after durable native library-change events, so
