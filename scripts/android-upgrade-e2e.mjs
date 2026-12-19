@@ -1,25 +1,12 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 
-const args = process.argv.slice(2);
-const option = (name) => {
-  const at = args.indexOf(`--${name}`);
-  return at >= 0 ? args[at + 1] : undefined;
-};
-const baseline = option('baseline');
-const candidate = option('candidate');
-const packageName = option('package') ?? 'io.github.monicariverawork.reelforge.experimental';
-if (!/^[A-Za-z0-9_.]+$/.test(packageName)) throw new Error(`The Android package name is invalid: ${packageName}`);
-const recoveryPath = `ReelForge/Library/${packageName}`;
-const expectedVersionCode = option('candidate-version-code');
-if (!baseline || !candidate) {
-  console.error(
-    'Usage: node scripts/android-upgrade-e2e.mjs --baseline path.apk --candidate path.apk [--package app.id] [--candidate-version-code number]',
-  );
-  process.exit(2);
-}
+/** How long one DevTools command may go unanswered before it counts as lost. */
+const CALL_TIMEOUT_MS = 20_000;
+/** How long the WebView may take to list its DevTools targets or open a DevTools socket. */
+const CONNECT_TIMEOUT_MS = 10_000;
 
 const adb = (...argv) => execFileSync('adb', argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const adbQuiet = (...argv) => {
@@ -29,12 +16,23 @@ const adbQuiet = (...argv) => {
     return { ok: false, output: `${error.stdout ?? ''}${error.stderr ?? ''}`.trim() };
   }
 };
-const retry = async (label, operation, timeoutMs = 60_000) => {
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} took longer than ${ms} ms.`)), ms);
+  });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
+}
+
+/** Repeats `operation` until it returns something other than false or null, or `timeoutMs` passes. */
+export async function retry(label, operation, timeoutMs = 60_000) {
   const end = Date.now() + timeoutMs;
   let last;
   while (Date.now() < end) {
     try {
-      const result = await operation();
+      // An attempt gets only the time that is left, so one that never settles can't outlast the deadline.
+      const result = await withTimeout(Promise.resolve().then(operation), Math.max(1, end - Date.now()), label);
       if (result !== false && result !== null) return result;
     } catch (error) {
       last = error;
@@ -42,44 +40,70 @@ const retry = async (label, operation, timeoutMs = 60_000) => {
     await sleep(500);
   }
   throw new Error(`${label} did not become ready.${last ? ` ${last.message ?? last}` : ''}`);
-};
+}
 
-class DevTools {
+/**
+ * One Chrome DevTools Protocol socket to the Reelly? WebView. Every wait on it ends: a socket that fails or closes,
+ * or a command that gets no answer, rejects. Otherwise a dropped socket would leave a wait that never settles, and
+ * once nothing else kept Node busy it would exit with code 13 (unsettled top-level await).
+ */
+export class DevTools {
   #socket;
   #opened;
+  #closed = null;
   #id = 0;
   #pending = new Map();
-  #logs = [];
+  #logs;
 
-  static async connect() {
-    const end = Date.now() + 60_000;
-    while (Date.now() < end) {
-      const pid = adbQuiet('shell', 'pidof', packageName);
-      if (pid.ok && pid.output) {
-        const processId = pid.output.split(/\s+/)[0];
-        adbQuiet('forward', '--remove', 'tcp:9222');
-        const forward = adbQuiet('forward', 'tcp:9222', `localabstract:webview_devtools_remote_${processId}`);
-        if (forward.ok) {
-          try {
-            const response = await fetch('http://127.0.0.1:9222/json/list');
-            if (response.ok) {
-              const targets = await response.json();
-              const page = targets.find((target) => target.type === 'page' && /^https:\/\/localhost/.test(target.url));
-              if (page?.webSocketDebuggerUrl) return new DevTools(page.webSocketDebuggerUrl);
-            }
-          } catch {
-            // The WebView is still starting its inspector socket.
-          }
-        }
-      }
-      await sleep(500);
+  /** Opens a DevTools socket, failing as soon as it closes or after `timeoutMs`. */
+  static async open(url, { logs = [], timeoutMs = CONNECT_TIMEOUT_MS } = {}) {
+    const devtools = new DevTools(url, logs);
+    try {
+      await withTimeout(devtools.#opened, timeoutMs, 'Opening the WebView DevTools socket');
+    } catch (error) {
+      devtools.close();
+      throw error;
     }
-    throw new Error('The Reelly? WebView DevTools target was not available.');
+    return devtools;
   }
 
-  constructor(url) {
+  /** Attaches to the running app's WebView page and turns on the events the test reads. */
+  static async connect(packageName, logs) {
+    const pid = adbQuiet('shell', 'pidof', packageName);
+    if (!pid.ok || !pid.output) throw new Error(`${packageName} is not running.`);
+    const processId = pid.output.split(/\s+/)[0];
+    adbQuiet('forward', '--remove', 'tcp:9222');
+    const forward = adbQuiet('forward', 'tcp:9222', `localabstract:webview_devtools_remote_${processId}`);
+    if (!forward.ok) throw new Error(`Could not forward the WebView DevTools socket: ${forward.output}`);
+    const response = await fetch('http://127.0.0.1:9222/json/list', { signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
+    const targets = response.ok ? await response.json() : [];
+    const page = targets.find((target) => target.type === 'page' && /^https:\/\/localhost/.test(target.url));
+    if (!page?.webSocketDebuggerUrl) throw new Error('The Reelly? WebView page is not inspectable yet.');
+    const devtools = await DevTools.open(page.webSocketDebuggerUrl, { logs });
+    try {
+      await devtools.send('Runtime.enable');
+      await devtools.send('Page.enable');
+    } catch (error) {
+      devtools.close();
+      throw error;
+    }
+    return devtools;
+  }
+
+  constructor(url, logs = []) {
+    this.#logs = logs;
     this.#socket = new WebSocket(url);
-    this.#opened = once(this.#socket, 'open');
+    this.#socket.addEventListener('close', (event) => {
+      this.#closed = new Error(`The WebView DevTools socket closed (code ${event.code}).`);
+      for (const pending of this.#pending.values()) pending.reject(this.#closed);
+      this.#pending.clear();
+    });
+    // A WebSocket is an EventTarget, so events.once() would never reject here: it is settled by hand instead.
+    this.#opened = new Promise((resolve, reject) => {
+      this.#socket.addEventListener('open', () => resolve(), { once: true });
+      this.#socket.addEventListener('close', () => reject(this.#closed), { once: true });
+    });
+    this.#opened.catch(() => undefined);
     this.#socket.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data));
       if (message.method === 'Runtime.consoleAPICalled') {
@@ -94,18 +118,30 @@ class DevTools {
     });
   }
 
-  async ready() {
-    await this.#opened;
-    await this.send('Runtime.enable');
-    await this.send('Page.enable');
-    return this;
+  get connected() {
+    return this.#closed === null && this.#socket.readyState === WebSocket.OPEN;
   }
 
-  send(method, params = {}) {
+  /** Sends one command, which fails if the socket closes first or no answer comes within `timeoutMs`. */
+  send(method, params = {}, timeoutMs = CALL_TIMEOUT_MS) {
+    if (this.#closed) return Promise.reject(this.#closed);
     const id = ++this.#id;
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
-      this.#socket.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        this.#pending.delete(id);
+        reject(new Error(`DevTools ${method} got no answer within ${timeoutMs} ms.`));
+      }, timeoutMs);
+      const settle = (finish) => (value) => {
+        clearTimeout(timer);
+        finish(value);
+      };
+      this.#pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      try {
+        this.#socket.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        this.#pending.get(id)?.reject(error);
+        this.#pending.delete(id);
+      }
     });
   }
 
@@ -120,27 +156,59 @@ class DevTools {
   close() {
     this.#socket.close();
   }
+}
+
+/** The app under test, reached through its WebView's DevTools socket, which is reopened if the WebView drops it. */
+class App {
+  #devtools = null;
+  #logs = [];
+
+  constructor(packageName) {
+    this.packageName = packageName;
+    this.recoveryPath = `ReelForge/Library/${packageName}`;
+  }
+
+  async #connection() {
+    if (!this.#devtools?.connected) {
+      this.disconnect();
+      this.#devtools = await DevTools.connect(this.packageName, this.#logs);
+    }
+    return this.#devtools;
+  }
+
+  async evaluate(expression) {
+    return (await this.#connection()).evaluate(expression);
+  }
+
+  async send(method, params) {
+    return (await this.#connection()).send(method, params);
+  }
+
+  /** Launches the app and waits for its Home screen. */
+  async start() {
+    const launched = adbQuiet('shell', 'monkey', '-p', this.packageName, '-c', 'android.intent.category.LAUNCHER', '1');
+    if (!launched.ok || launched.output.includes('No activities found')) {
+      throw new Error(`Could not launch ${this.packageName}: ${launched.output}`);
+    }
+    await retry(
+      'Reelly? Home screen',
+      () => this.evaluate(`document.readyState === 'complete' && !!document.querySelector('.home')`),
+      120_000,
+    );
+  }
+
+  disconnect() {
+    this.#devtools?.close();
+    this.#devtools = null;
+  }
 
   logs() {
     return this.#logs.slice(-40);
   }
 }
 
-async function start() {
-  const launched = adbQuiet('shell', 'monkey', '-p', packageName, '-c', 'android.intent.category.LAUNCHER', '1');
-  if (!launched.ok || launched.output.includes('No activities found')) {
-    throw new Error(`Could not launch ${packageName}: ${launched.output}`);
-  }
-  const devtools = await retry('WebView', async () => {
-    const devtools = await DevTools.connect();
-    return devtools.ready();
-  });
-  await retry('Home screen', () => devtools.evaluate(`document.readyState === 'complete' && !!document.querySelector('.home')`));
-  return devtools;
-}
-
-async function readState(devtools) {
-  return devtools.evaluate(`(async () => {
+async function readState(app) {
+  return app.evaluate(`(async () => {
     const known = (await indexedDB.databases()).find((database) => database.name === 'reelforge');
     if (!known || !known.version) return { project: null, media: null, mediaName: null };
     const db = await new Promise((resolve, reject) => {
@@ -176,8 +244,9 @@ async function readState(devtools) {
   })()`);
 }
 
-async function seedLegacyState(devtools) {
-  await devtools.evaluate(`(async () => {
+async function seedLegacyState(app) {
+  // Every put replaces the same keys, so a write interrupted by a dropped socket is safe to repeat.
+  await retry('legacy IndexedDB seed write', () => app.evaluate(`(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('reelforge', 2);
       request.onupgradeneeded = () => {
@@ -231,23 +300,23 @@ async function seedLegacyState(devtools) {
     });
     db.close();
     return true;
-  })()`);
+  })()`));
 }
 
-async function requireState(devtools, label) {
+async function requireState(app, label) {
   try {
     return await retry(label, async () => {
-      const state = await readState(devtools);
+      const state = await readState(app);
       return state.project === 'Android upgrade project' && state.media === 3 && state.mediaName === 'upgrade.png' ? state : false;
     });
   } catch (error) {
-    const deviceState = await readState(devtools).catch((readError) => ({ readError: String(readError) }));
-    const page = await devtools
+    const deviceState = await readState(app).catch((readError) => ({ readError: String(readError) }));
+    const page = await app
       .evaluate(`(async () => {
         let recovery = null;
         try {
           const result = await Capacitor.Plugins.Filesystem.readFile({
-            path: '${recoveryPath}/manifest.json',
+            path: '${app.recoveryPath}/manifest.json',
             directory: 'DOCUMENTS',
             encoding: 'utf8'
           });
@@ -269,60 +338,95 @@ async function requireState(devtools, label) {
       .split(/\r?\n/)
       .filter((line) => /reelforge|capacitor|chromium|filesystem/i.test(line))
       .slice(-120);
-    console.error(JSON.stringify({ label, deviceState, page, console: devtools.logs(), logcat: appLogs }, null, 2));
+    console.error(JSON.stringify({ label, deviceState, page, console: app.logs(), logcat: appLogs }, null, 2));
     throw error;
   }
 }
 
-async function verifyRecoveryFiles() {
+async function verifyRecoveryFiles(app) {
   return retry('package-owned recovery snapshot', () => {
-    const manifest = adbQuiet('shell', 'test', '-f', `/sdcard/Documents/${recoveryPath}/manifest.json`);
+    const manifest = adbQuiet('shell', 'test', '-f', `/sdcard/Documents/${app.recoveryPath}/manifest.json`);
     const chunks = adbQuiet(
       'shell',
       'sh',
       '-c',
-      `find /sdcard/Documents/${recoveryPath}/chunks -type f -name '*.bin' 2>/dev/null | head -n 1`,
+      `find /sdcard/Documents/${app.recoveryPath}/chunks -type f -name '*.bin' 2>/dev/null | head -n 1`,
     );
     return manifest.ok && chunks.ok && chunks.output ? true : false;
   }, 90_000);
 }
 
-console.log(`Installing legacy baseline: ${baseline}`);
-adbQuiet('uninstall', packageName);
-const installBaseline = adbQuiet('install', '-r', baseline);
-if (!installBaseline.ok) throw new Error(`Legacy APK install failed: ${installBaseline.output}`);
+async function main(args) {
+  const option = (name) => {
+    const at = args.indexOf(`--${name}`);
+    return at >= 0 ? args[at + 1] : undefined;
+  };
+  const baseline = option('baseline');
+  const candidate = option('candidate');
+  const packageName = option('package') ?? 'io.github.monicariverawork.reelforge.experimental';
+  if (!/^[A-Za-z0-9_.]+$/.test(packageName)) throw new Error(`The Android package name is invalid: ${packageName}`);
+  const expectedVersionCode = option('candidate-version-code');
+  if (!baseline || !candidate) {
+    console.error(
+      'Usage: node scripts/android-upgrade-e2e.mjs --baseline path.apk --candidate path.apk [--package app.id] [--candidate-version-code number]',
+    );
+    process.exitCode = 2;
+    return;
+  }
 
-let devtools = await start();
-await seedLegacyState(devtools);
-await requireState(devtools, 'legacy IndexedDB seed');
-devtools.close();
-adb('shell', 'am', 'force-stop', packageName);
+  const app = new App(packageName);
+  try {
+    console.log(`Installing legacy baseline: ${baseline}`);
+    adbQuiet('uninstall', packageName);
+    const installBaseline = adbQuiet('install', '-r', baseline);
+    if (!installBaseline.ok) throw new Error(`Legacy APK install failed: ${installBaseline.output}`);
 
-console.log(`Installing candidate update: ${candidate}`);
-const installCandidate = adbQuiet('install', '-r', candidate);
-if (!installCandidate.ok) throw new Error(`Candidate APK did not install as an update: ${installCandidate.output}`);
-devtools = await start();
-const retained = await requireState(devtools, 'IndexedDB after APK update');
-await verifyRecoveryFiles();
+    await app.start();
+    await seedLegacyState(app);
+    await requireState(app, 'legacy IndexedDB seed');
+    app.disconnect();
+    adb('shell', 'am', 'force-stop', packageName);
 
-const origin = 'https://localhost';
-await devtools.send('Storage.clearDataForOrigin', { origin, storageTypes: 'indexeddb,local_storage' });
-devtools.close();
-await sleep(500);
-adb('shell', 'am', 'force-stop', packageName);
-await sleep(2500);
+    console.log(`Installing candidate update: ${candidate}`);
+    const installCandidate = adbQuiet('install', '-r', candidate);
+    if (!installCandidate.ok) throw new Error(`Candidate APK did not install as an update: ${installCandidate.output}`);
+    await app.start();
+    const retained = await requireState(app, 'IndexedDB after APK update');
+    await verifyRecoveryFiles(app);
 
-devtools = await start();
-const recovered = await requireState(devtools, 'recovery after clearing WebView data');
-devtools.close();
-adb('shell', 'am', 'force-stop', packageName);
+    const origin = 'https://localhost';
+    await retry('Clearing the WebView data', async () => {
+      await app.send('Storage.clearDataForOrigin', { origin, storageTypes: 'indexeddb,local_storage' });
+      return true;
+    });
+    app.disconnect();
+    await sleep(500);
+    adb('shell', 'am', 'force-stop', packageName);
+    await sleep(2500);
 
-const packageInfo = adb('shell', 'dumpsys', 'package', packageName);
-const installedVersion = packageInfo.match(/versionName=(\S+)/)?.[1] ?? 'unknown';
-const installedVersionCode = packageInfo.match(/versionCode=(\d+)/)?.[1] ?? 'unknown';
-if (expectedVersionCode && installedVersionCode !== expectedVersionCode) {
-  throw new Error(`The installed APK has version code ${installedVersionCode}, expected ${expectedVersionCode}.`);
+    await app.start();
+    const recovered = await requireState(app, 'recovery after clearing WebView data');
+    app.disconnect();
+    adb('shell', 'am', 'force-stop', packageName);
+
+    const packageInfo = adb('shell', 'dumpsys', 'package', packageName);
+    const installedVersion = packageInfo.match(/versionName=(\S+)/)?.[1] ?? 'unknown';
+    const installedVersionCode = packageInfo.match(/versionCode=(\d+)/)?.[1] ?? 'unknown';
+    if (expectedVersionCode && installedVersionCode !== expectedVersionCode) {
+      throw new Error(`The installed APK has version code ${installedVersionCode}, expected ${expectedVersionCode}.`);
+    }
+    console.log(
+      JSON.stringify({ package: packageName, installedVersion, installedVersionCode, retained, recovered, recoveryPath: app.recoveryPath }),
+    );
+  } finally {
+    app.disconnect();
+  }
 }
-console.log(
-  JSON.stringify({ package: packageName, installedVersion, installedVersionCode, retained, recovered, recoveryPath }),
-);
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error);
+    // Exit now: a socket or timer left over from the failure must not keep a failed run waiting for the job timeout.
+    process.exit(1);
+  });
+}

@@ -8,7 +8,20 @@ export const LIBRARY_SNAPSHOT_VERSION = 2;
 export const LIBRARY_MANIFEST_MAX_BYTES = 32 * 1024 * 1024;
 export const LIBRARY_CHUNK_BYTES = 3 * 1024 * 1024;
 export const LIBRARY_CHUNK_PREFIX = NATIVE_LIBRARY_CHUNK_PREFIX;
+/**
+ * Spare names a chunk can be written under when Android denies this app its canonical file. A file an earlier
+ * build renamed into place can end up with no Android ownership record for this app, and the app can then
+ * neither read, replace nor delete it.
+ */
+export const LIBRARY_CHUNK_SPARES = 3;
 export const LIBRARY_CHANGED_EVENT = 'reelforge:library-changed';
+const CHUNK_PREFIXES = [LIBRARY_CHUNK_PREFIX, NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX, NATIVE_LIBRARY_ALIAS_CHUNK_PREFIX];
+const chunkName = (sha256: string, spare: number) => `${sha256}${spare ? `-${spare}` : ''}.bin`;
+
+/** The path of one chunk in this package's recovery directory: its canonical name, or spare `1`…`LIBRARY_CHUNK_SPARES`. */
+export function libraryChunkPath(sha256: string, spare = 0): string {
+  return `${LIBRARY_CHUNK_PREFIX}${chunkName(sha256, spare)}`;
+}
 
 export type LibraryKind = 'project' | 'media' | 'clip' | 'folder';
 
@@ -76,6 +89,15 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200;
 const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
+/** A chunk path must name its own digest, canonically or as a spare, inside one of the known recovery directories. */
+function validChunkPath(path: string, sha256: string): boolean {
+  const prefix = CHUNK_PREFIXES.find((candidate) => path.startsWith(candidate));
+  if (prefix === undefined) return false;
+  const name = path.slice(prefix.length);
+  for (let spare = 0; spare <= LIBRARY_CHUNK_SPARES; spare++) if (name === chunkName(sha256, spare)) return true;
+  return false;
+}
+
 export function libraryRecordKey(kind: LibraryKind, recordId: string): string {
   return `${kind}\u0000${recordId}`;
 }
@@ -114,10 +136,7 @@ function validBlob(value: unknown): value is LibraryBlobRef {
     ) {
       return false;
     }
-    const expected = `${LIBRARY_CHUNK_PREFIX}${raw.sha256}.bin`;
-    const legacy = `${NATIVE_LIBRARY_LEGACY_CHUNK_PREFIX}${raw.sha256}.bin`;
-    const alias = `${NATIVE_LIBRARY_ALIAS_CHUNK_PREFIX}${raw.sha256}.bin`;
-    if (raw.path !== expected && raw.path !== legacy && raw.path !== alias) return false;
+    if (!validChunkPath(raw.path, raw.sha256)) return false;
     bytes += raw.size as number;
   }
   return bytes === value.size;

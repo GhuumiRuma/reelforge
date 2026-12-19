@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { imageItem, newProject } from '../editor/defaults';
-import { LIBRARY_CHUNK_PREFIX, compareLibraryVersions, createLibraryManifest, parseLibraryManifest, sha256Hex } from './librarySnapshot';
+import { LIBRARY_CHUNK_PREFIX, LIBRARY_CHUNK_SPARES, compareLibraryVersions, createLibraryManifest, libraryChunkPath, parseLibraryManifest, sha256Hex } from './librarySnapshot';
 
 describe('the versioned recovery manifest', () => {
   const version = { clock: 1234, actor: 'stable' };
@@ -105,6 +105,30 @@ describe('the versioned recovery manifest', () => {
     if (media.deleted || media.kind !== 'media') throw new Error('Expected media');
     media.file.chunks[0]!.path = '../private.bin';
     await expect(parseLibraryManifest(JSON.stringify(malicious))).rejects.toThrow('invalid record');
+  });
+
+  it('accepts spare chunk names only for the chunk’s own digest', async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const digest = await sha256Hex(bytes);
+    const withChunkPath = (path: string) => createLibraryManifest(
+      [{
+        kind: 'media',
+        id: 'asset',
+        deleted: false,
+        version,
+        value: {
+          id: 'asset', name: 'clip.mp4', kind: 'video', mime: 'video/mp4', size: 3, duration: 1, width: 720, height: 1280,
+          hasAudio: true, canDecodeVideo: true, canDecodeAudio: true, createdAt: 1,
+        },
+        file: { size: 3, type: 'video/mp4', chunks: [{ path, size: 3, sha256: digest }] },
+      }],
+      {},
+      { build: 'test', writer: 'stable' },
+    ).then((manifest) => parseLibraryManifest(JSON.stringify(manifest)));
+
+    await expect(withChunkPath(libraryChunkPath(digest, LIBRARY_CHUNK_SPARES))).resolves.toBeTruthy();
+    await expect(withChunkPath(`${LIBRARY_CHUNK_PREFIX}${digest}-${LIBRARY_CHUNK_SPARES + 1}.bin`)).rejects.toThrow('invalid record');
+    await expect(withChunkPath(libraryChunkPath('0'.repeat(64), 1))).rejects.toThrow('invalid record');
   });
 
   it('orders logical versions deterministically across packages', () => {

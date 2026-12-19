@@ -63,7 +63,21 @@ jobs:
           cd "$RUNNER_TEMP/reelforge-legacy"
           npm ci --no-audit --no-fund
           npm run build:android:experimental
-          VERSION_CODE=100001 VERSION_NAME=1.100001-e2e ./android/gradlew -p android assembleExperimental --no-daemon
+          # Maven Central sometimes answers 429 Too Many Requests; the apk job retries the same way.
+          log="$(mktemp "$RUNNER_TEMP/gradle-legacy.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if VERSION_CODE=100001 VERSION_NAME=1.100001-e2e ./android/gradlew -p android assembleExperimental --no-daemon 2>&1 | tee "$log"; then
+              break
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -q 'Received status code 429' "$log"; then
+              exit "$status"
+            fi
+            echo "Maven rate limit reached; retrying Gradle in $((attempt * 30)) seconds."
+            sleep "$((attempt * 30))"
+          done
           cp android/app/build/outputs/apk/experimental/app-experimental.apk "$RUNNER_TEMP/ReelForge-legacy.apk"
 
       - name: Build the candidate Experimental APK
@@ -71,7 +85,20 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           CAPACITOR_WEBVIEW_DEBUG=1 npm run build:android:experimental
-          VERSION_CODE=100002 VERSION_NAME=1.100002-e2e ./android/gradlew -p android assembleExperimental --no-daemon
+          log="$(mktemp "$RUNNER_TEMP/gradle-candidate.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if VERSION_CODE=100002 VERSION_NAME=1.100002-e2e ./android/gradlew -p android assembleExperimental --no-daemon 2>&1 | tee "$log"; then
+              break
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -q 'Received status code 429' "$log"; then
+              exit "$status"
+            fi
+            echo "Maven rate limit reached; retrying Gradle in $((attempt * 30)) seconds."
+            sleep "$((attempt * 30))"
+          done
           cp android/app/build/outputs/apk/experimental/app-experimental.apk "$RUNNER_TEMP/ReelForge-candidate.apk"
 
       - name: Check both APK upgrade identities
