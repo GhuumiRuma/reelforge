@@ -186,7 +186,6 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
     }
     const blob = sink.toBlob();
     const startedAt = new Date(now);
-    const name = automaticBackupFileName(startedAt);
     let where: string;
     ensureDestination();
     if (cloud) {
@@ -197,6 +196,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
     } else {
       const { nativeSave } = await import('../platform/native');
       ensureDestination();
+      const name = automaticBackupFileName(startedAt);
       where = await nativeSave(blob, `Backups/${name}`, { signal: options.signal });
       ensureDestination();
       markAutoBackedUp();

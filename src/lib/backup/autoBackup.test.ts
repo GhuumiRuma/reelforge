@@ -177,6 +177,16 @@ describe('running an automatic backup', () => {
     expect(harness.releaseActivity).toHaveBeenCalledOnce();
   });
 
+  it('uses a different device path when another run starts in the same minute', async () => {
+    await runAutomaticBackupIfDue({ now: NOW });
+    await runAutomaticBackupIfDue({ now: NOW });
+
+    const first = harness.save.mock.calls[0][1] as string;
+    const second = harness.save.mock.calls[1][1] as string;
+    expect(first).not.toBe(second);
+    expect(harness.retain.mock.calls.map(([name]) => `Backups/${name}`)).toEqual([first, second]);
+  });
+
   it('uploads to connected direct Azure storage instead of a local file', async () => {
     harness.settings.destination = 'cloud';
     harness.settings.cloudTarget = cloudTarget;

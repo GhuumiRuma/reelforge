@@ -43,10 +43,15 @@ beforeEach(() => {
 });
 
 describe('automatic backup ownership', () => {
-  it('adds an explicit marker without changing the ordinary backup timestamp convention', () => {
+  it('adds a unique suffix while retaining the ordinary backup timestamp convention', () => {
     const at = new Date(2026, 11, 18, 23, 5);
-    expect(automaticBackupFileName(at)).toBe('ReelForge-automatic-backup-2026-12-18-2305.rfbackup');
-    expect(isAutomaticBackupFileName(automaticBackupFileName(at))).toBe(true);
+    const first = automaticBackupFileName(at);
+    const second = automaticBackupFileName(at);
+    expect(first).toMatch(/^ReelForge-automatic-backup-2026-12-18-2305-[0-9a-f]{32}\.rfbackup$/);
+    expect(second).not.toBe(first);
+    expect(isAutomaticBackupFileName(first)).toBe(true);
+    expect(isAutomaticBackupFileName('ReelForge-automatic-backup-2026-12-18-2305.rfbackup')).toBe(true);
+    expect(isAutomaticBackupFileName('ReelForge-automatic-backup-2026-12-18-2305-bad.rfbackup')).toBe(false);
     expect(isAutomaticBackupFileName('ReelForge-backup-2026-12-18-2305.rfbackup')).toBe(false);
   });
 
@@ -79,6 +84,22 @@ describe('automatic backup ownership', () => {
 });
 
 describe('automatic backup retention planning', () => {
+  it('orders legacy and unique archive names by their embedded timestamps when mtime is missing', () => {
+    const suffix = 'a'.repeat(32);
+    const protectedPath = devicePath('18-0100');
+    const older = devicePath('18-0001');
+    const newer = `ReelForge/Backups/${deviceName(`18-0002-${suffix}`)}`;
+    const newest = devicePath('18-0003');
+    const plan = planAutomaticBackupRetention('device', [
+      { path: newest, modified: null },
+      { path: older, modified: null },
+      { path: newer, modified: null },
+    ], protectedPath);
+
+    expect(plan.keptPaths).toEqual([protectedPath, newest, newer]);
+    expect(plan.deletePaths).toEqual([older]);
+  });
+
   it('keeps a small rolling set, protects an older new archive and deletes oldest first', () => {
     const protectedPath = devicePath('18-0100');
     const archives: AutomaticBackupArchive[] = [

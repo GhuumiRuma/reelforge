@@ -136,7 +136,8 @@ describes how those contracts cooperate.
   one foreground scheduler. Cross-tab Web Locks serialize work, active runs
   abort when destinations change, and recovery merge completion is checked
   separately from mirror-publication maintenance. `autoBackupRetention.ts`
-  keeps three marked Android archives and uses three fixed atomic Azure
+  keeps three marked Android archives with collision-resistant per-run names
+  (including previously created names in cleanup) and uses three fixed atomic Azure
   overwrite slots, without requiring List or Delete permission. Startup,
   resume, connectivity, cloud-connection and setting changes can trigger a
   check; hidden pages and unavailable destinations wait, and failures back off

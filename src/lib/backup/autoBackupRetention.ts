@@ -1,5 +1,6 @@
 import type { AutoBackupIntervalDays } from './autoBackupSettings';
 import { AUTO_BACKUP_DAY_MS } from './autoBackupSettings';
+import { bytesToHex } from '../shared/bytes';
 import { backupFileName } from './backup';
 
 /** Full automatic archives are kept to three; the archive that just succeeded is always one of them. */
@@ -7,7 +8,7 @@ export const AUTOMATIC_BACKUP_KEEP_COUNT = 3;
 export const AUTOMATIC_BACKUP_FILE_PREFIX = 'ReelForge-automatic-backup-';
 
 const MANUAL_BACKUP_FILE_PREFIX = 'ReelForge-backup-';
-const AUTOMATIC_BACKUP_FILE = /^ReelForge-automatic-backup-\d{4}-\d{2}-\d{2}-\d{4}\.rfbackup$/;
+const AUTOMATIC_BACKUP_FILE = /^ReelForge-automatic-backup-\d{4}-\d{2}-\d{2}-\d{4}(?:-[0-9a-f]{32})?\.rfbackup$/;
 const AUTOMATIC_CLOUD_BLOB_FILE = /^slot-[0-2]\.rfbackup$/;
 export const AUTOMATIC_BACKUP_CLOUD_PREFIX = 'reelforge/backups/automatic/';
 export const AUTOMATIC_BACKUP_NATIVE_DIRECTORY = 'Backups';
@@ -42,7 +43,10 @@ export interface AutomaticBackupRetentionPlan {
 
 /** Gives scheduled archives an ownership marker while retaining the ordinary backup date convention. */
 export function automaticBackupFileName(at = new Date()): string {
-  return backupFileName(true, at).replace(MANUAL_BACKUP_FILE_PREFIX, AUTOMATIC_BACKUP_FILE_PREFIX);
+  const suffix = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  return backupFileName(true, at)
+    .replace(MANUAL_BACKUP_FILE_PREFIX, AUTOMATIC_BACKUP_FILE_PREFIX)
+    .replace(/\.rfbackup$/, `-${suffix}.rfbackup`);
 }
 
 /**
@@ -77,7 +81,7 @@ function compareText(left: string, right: string): number {
 }
 
 function namedBackupTime(path: string): number {
-  const match = /ReelForge-automatic-backup-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})\.rfbackup$/.exec(path);
+  const match = /ReelForge-automatic-backup-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(?:-[0-9a-f]{32})?\.rfbackup$/.exec(path);
   if (!match) return Number.NEGATIVE_INFINITY;
   return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
 }
