@@ -9,7 +9,7 @@ const harness = vi.hoisted(() => ({
   } as AutoBackupSettings,
   lastBackupAt: null as number | null,
   native: true,
-  connection: null as null | { account: string; container: string },
+  connection: null as null | { account: string; container: string; containerUrl: string },
   writeBackup: vi.fn(),
   upload: vi.fn(),
   save: vi.fn(),
@@ -72,6 +72,11 @@ const summary = {
   files: true,
 };
 const NOW = Date.parse('2026-12-18T23:00:00Z');
+const cloudConnection = {
+  account: 'account', container: 'container',
+  containerUrl: 'https://account.blob.core.windows.net/container?sig=example',
+};
+const cloudTarget = { host: 'account.blob.core.windows.net', container: 'container' };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -121,17 +126,18 @@ describe('running an automatic backup', () => {
     expect(harness.claim).toHaveBeenCalledWith('automatic');
     expect(onStart).toHaveBeenCalledOnce();
     expect(harness.flush).toHaveBeenCalledOnce();
-    expect(harness.sync).toHaveBeenCalledWith({ signal: undefined });
+    expect(harness.sync).toHaveBeenCalledWith();
     expect(harness.writeBackup).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ files: true }));
     expect(harness.save).toHaveBeenCalledWith(expect.any(Blob), expect.stringMatching(/^Backups\/ReelForge-backup-.+\.rfbackup$/), expect.objectContaining({ signal: undefined }));
-    expect(harness.mark).toHaveBeenCalledOnce();
+    expect(harness.mark).toHaveBeenCalledWith(undefined, 0);
     expect(harness.releaseWake).toHaveBeenCalledOnce();
     expect(harness.releaseActivity).toHaveBeenCalledOnce();
   });
 
   it('uploads to connected direct Azure storage instead of a local file', async () => {
     harness.settings.destination = 'cloud';
-    harness.connection = { account: 'account', container: 'container' };
+    harness.settings.cloudTarget = cloudTarget;
+    harness.connection = cloudConnection;
 
     await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({
       kind: 'saved',
@@ -188,6 +194,40 @@ describe('running an automatic backup', () => {
     expect(harness.mark).not.toHaveBeenCalled();
   });
 
+  it('lets cancellation release the backup without cancelling the shared recovery', async () => {
+    let finish!: (value: unknown) => void;
+    const recovery = new Promise((resolve) => { finish = resolve; });
+    harness.sync.mockReturnValue(recovery);
+    const controller = new AbortController();
+    const run = runAutomaticBackupIfDue({ now: NOW, signal: controller.signal });
+    await vi.waitFor(() => expect(harness.sync).toHaveBeenCalledWith());
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(harness.releaseActivity).toHaveBeenCalledOnce();
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+    finish({ recoveryComplete: true });
+    await expect(recovery).resolves.toEqual({ recoveryComplete: true });
+  });
+
+  it('waits for Documents permission and preserves a specific warning', async () => {
+    harness.sync.mockResolvedValue({
+      recoveryComplete: false, mirrorPublication: 'not-attempted', permissionRequired: true,
+      restored: 0, mirrored: false, records: 0,
+    });
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({
+      kind: 'unavailable', message: expect.stringContaining('Allow recovery copy'),
+    });
+    harness.sync.mockResolvedValue({
+      recoveryComplete: false, mirrorPublication: 'not-attempted', permissionRequired: true,
+      restored: 0, mirrored: false, records: 0, warning: 'Documents access is denied.',
+    });
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({
+      kind: 'unavailable', message: expect.stringContaining('Documents access is denied.'),
+    });
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+    expect(harness.mark).not.toHaveBeenCalled();
+  });
+
   it('permits a backup when recovery succeeded but mirror publication failed', async () => {
     harness.sync.mockRejectedValue(new LibraryMirrorPublicationError(new Error('Documents full'), true, 'failed', 0, 1));
     await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({ kind: 'saved' });
@@ -202,15 +242,25 @@ describe('running an automatic backup', () => {
 
   it('does not upload if the destination changes while the archive is being assembled', async () => {
     harness.settings.destination = 'cloud';
-    harness.connection = { account: 'account', container: 'container' };
+    harness.settings.cloudTarget = cloudTarget;
+    harness.connection = cloudConnection;
     harness.writeBackup.mockImplementation(async () => {
-      harness.connection = { account: 'other', container: 'container' };
+      harness.connection = { ...cloudConnection, account: 'other', containerUrl: 'https://other.blob.core.windows.net/container?sig=example' };
       return summary;
     });
 
     await expect(runAutomaticBackupIfDue({ now: NOW })).rejects.toMatchObject({ name: 'AbortError' });
     expect(harness.upload).not.toHaveBeenCalled();
     expect(harness.mark).not.toHaveBeenCalled();
+  });
+
+  it('does not upload to a cloud destination not approved by the schedule', async () => {
+    harness.settings.destination = 'cloud';
+    harness.settings.cloudTarget = { host: 'other.blob.core.windows.net', container: 'container' };
+    harness.connection = cloudConnection;
+    await expect(runAutomaticBackupIfDue({ now: NOW })).resolves.toMatchObject({ kind: 'unavailable' });
+    expect(harness.writeBackup).not.toHaveBeenCalled();
+    expect(harness.upload).not.toHaveBeenCalled();
   });
 });
 
@@ -230,6 +280,7 @@ describe('automatic scheduler', () => {
     await vi.waitFor(() => expect(harness.toast).toHaveBeenCalledWith(
       expect.stringContaining('2 files are missing'), 'error',
     ));
+    expect(harness.mark).toHaveBeenCalledWith(undefined, 2);
     stop();
   });
 
@@ -250,7 +301,8 @@ describe('automatic scheduler', () => {
   it('aborts an active upload when the cloud connection is replaced', async () => {
     installEvents();
     harness.settings.destination = 'cloud';
-    harness.connection = { account: 'account', container: 'container' };
+    harness.settings.cloudTarget = cloudTarget;
+    harness.connection = cloudConnection;
     harness.upload.mockImplementation((_connection, _blob, _name, options) => new Promise((_resolve, reject) => {
       options.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
     }));

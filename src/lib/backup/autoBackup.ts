@@ -16,6 +16,7 @@ import { appStore } from './backupStore';
 import { markAutoBackedUp, readLastAutoBackup, subscribeBackupChanges } from './backupReminder';
 import {
   autoBackupDue,
+  isAutoBackupCloudApproved,
   readAutoBackupSettings,
   subscribeAutoBackupSettings,
 } from './autoBackupSettings';
@@ -24,6 +25,25 @@ import { claimBackupActivityCoordinated } from './backupActivity';
 const CHECK_MS = 60 * 1000;
 const UNAVAILABLE_RETRY_MS = 60 * 1000;
 const FAILURE_RETRY_MS = 60 * 60 * 1000;
+
+function waitForRecovery<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      signal.removeEventListener('abort', stop);
+      reject(abortError());
+    };
+    if (signal.aborted) {
+      stop();
+    } else {
+      signal.addEventListener('abort', stop, { once: true });
+    }
+    work.then(
+      (value) => { signal.removeEventListener('abort', stop); resolve(value); },
+      (error) => { signal.removeEventListener('abort', stop); reject(error); },
+    );
+  });
+}
 
 export type AutomaticBackupResult =
   | { kind: 'disabled' }
@@ -70,6 +90,12 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
           message: 'Automatic backup is waiting for a direct Azure storage connection. Reconnect it in Settings.',
         };
       }
+      if (!isAutoBackupCloudApproved(currentSettings, cloud)) {
+        return {
+          kind: 'unavailable',
+          message: 'Automatic backup is waiting for approval of this Azure destination in the backup settings.',
+        };
+      }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return { kind: 'offline' };
     } else if (!isNativeApp()) {
       return {
@@ -83,7 +109,8 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       throwIfAborted(options.signal);
       const current = readAutoBackupSettings();
       if (!current.enabled || current.destination !== settings.destination ||
-          (cloud && JSON.stringify(readCloudConnection()) !== connectionAtStart)) {
+          (cloud && (!isAutoBackupCloudApproved(current, cloud) ||
+            JSON.stringify(readCloudConnection()) !== connectionAtStart))) {
         throw abortError();
       }
     };
@@ -93,11 +120,19 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
     ensureDestination();
     // The Android startup recovery merge can add local records after the app first opens.
     // Await the same serialized mirror job so an automatic archive cannot beat that merge.
-    const recovery = await syncNativeLibrary({ signal: options.signal }).catch((error: unknown) => {
+    const recovery = await waitForRecovery(syncNativeLibrary(), options.signal).catch((error: unknown) => {
       if (error instanceof LibraryMirrorPublicationError && error.recoveryComplete) return error;
       throw error;
     });
     if (!recovery.recoveryComplete) {
+      if ('permissionRequired' in recovery && recovery.permissionRequired) {
+        return {
+          kind: 'unavailable',
+          message: recovery.warning
+            ? `Automatic backup is waiting for recovery. ${recovery.warning}`
+            : 'Automatic backup is waiting for Documents access. On Home, choose Allow recovery copy.',
+        };
+      }
       throw new Error(recovery.warning || 'The recovery library could not be fully read.');
     }
     ensureDestination();
@@ -123,7 +158,7 @@ export async function runAutomaticBackupIfDue(options: AutomaticBackupOptions = 
       where = await nativeSave(blob, `Backups/${name}`, { signal: options.signal });
     }
     ensureDestination();
-    markAutoBackedUp();
+    markAutoBackedUp(undefined, summary.missing);
     return { kind: 'saved', where, summary };
   } finally {
     releaseWakeLock();
@@ -166,6 +201,7 @@ export function startAutomaticBackupScheduler(): () => void {
       if (result.kind === 'saved') {
         unavailableNotice = '';
         if (result.summary.missing > 0) {
+          retryAt = Date.now() + FAILURE_RETRY_MS;
           const n = result.summary.missing;
           toast(`Automatic backup saved to ${result.where}, but ${n} ${n === 1 ? 'file is' : 'files are'} missing and cannot be restored.`, 'error');
         } else {
@@ -206,7 +242,9 @@ export function startAutomaticBackupScheduler(): () => void {
   const destinationChanged = () => {
     const current = readAutoBackupSettings();
     if (controller && (!current.enabled || current.destination !== activeDestination ||
-        (activeDestination === 'cloud' && JSON.stringify(readCloudConnection()) !== activeConnection))) {
+        (activeDestination === 'cloud' &&
+          (!isAutoBackupCloudApproved(current, readCloudConnection()) ||
+            JSON.stringify(readCloudConnection()) !== activeConnection)))) {
       recheck = true;
       controller.abort();
     }

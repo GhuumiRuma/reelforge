@@ -16,6 +16,9 @@ export const LAST_BUILD_KEY = 'rf-last-build';
 export const LAST_BACKUP_KEY = 'rf-last-backup';
 /** Local-storage key containing the timestamp of the last successful scheduled full backup. */
 export const LAST_AUTO_BACKUP_KEY = 'rf-last-auto-backup';
+/** Local-storage key describing the most recent scheduled archive with missing media. */
+export const INCOMPLETE_AUTO_BACKUP_KEY = 'rf-incomplete-auto-backup';
+const INCOMPLETE_AUTO_BACKUP_CHANGED_EVENT = 'reelforge:incomplete-auto-backup-changed';
 /** Same-page event fired after a successful backup updates the shared timestamp. */
 export const BACKUP_CHANGED_EVENT = 'reelforge:backup-changed';
 /** A backup this recent is good enough: no need to ask again after an update. */
@@ -89,6 +92,12 @@ const liveEnv = (): ReminderEnv => ({
 
 let volatileLastBackupAt: number | null = null;
 let volatileLastAutoBackupAt: number | null = null;
+let volatileIncompleteAutoBackup: IncompleteAutoBackup | null = null;
+
+export interface IncompleteAutoBackup {
+  at: number;
+  missing: number;
+}
 
 /** When the last backup was made on this phone, or null if there hasn't been one. */
 export function readLastBackup(env?: Pick<ReminderEnv, 'read'>): number | null {
@@ -112,31 +121,104 @@ export function readLastAutoBackup(env?: Pick<ReminderEnv, 'read'>): number | nu
   return stored;
 }
 
+/** Returns persistent details for the latest incomplete scheduled full backup. */
+export function readIncompleteAutoBackup(env?: Pick<ReminderEnv, 'read'>): IncompleteAutoBackup | null {
+  const raw = (env ?? liveEnv()).read(INCOMPLETE_AUTO_BACKUP_KEY);
+  let stored: IncompleteAutoBackup | null = null;
+  if (raw) {
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (typeof value === 'object' && value !== null) {
+        const candidate = value as Record<string, unknown>;
+        if (typeof candidate.at === 'number' && Number.isFinite(candidate.at) && candidate.at > 0 &&
+            typeof candidate.missing === 'number' && Number.isFinite(candidate.missing) && candidate.missing > 0) {
+          stored = { at: candidate.at, missing: Math.floor(candidate.missing) };
+        }
+      }
+    } catch {
+      stored = null;
+    }
+  }
+  if (env === undefined && volatileIncompleteAutoBackup !== null) {
+    return stored === null
+      ? volatileIncompleteAutoBackup
+      : (stored.at >= volatileIncompleteAutoBackup.at ? stored : volatileIncompleteAutoBackup);
+  }
+  return stored;
+}
+
 /** Records the current time as the most recent successful backup, on a best-effort basis. */
 export function markBackedUp(env?: Pick<ReminderEnv, 'write' | 'now'>): void {
   const target = env ?? liveEnv();
   target.write(LAST_BACKUP_KEY, String(target.now));
   if (env === undefined) volatileLastBackupAt = target.now;
+  answerReminder();
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
   }
 }
 
-/** Records a successful scheduled full backup and also refreshes the shared reminder timestamp. */
-export function markAutoBackedUp(env?: Pick<ReminderEnv, 'write' | 'now'>): void {
+/**
+ * Records a scheduled full backup.
+ * Complete archives refresh the shared and scheduled timestamps; incomplete archives are kept
+ * separately so they neither dismiss the update reminder nor postpone the next retry.
+ */
+export function markAutoBackedUp(
+  env?: Pick<ReminderEnv, 'write' | 'now'>,
+  missing = 0,
+): void {
   const target = env ?? liveEnv();
-  target.write(LAST_BACKUP_KEY, String(target.now));
-  target.write(LAST_AUTO_BACKUP_KEY, String(target.now));
-  if (env === undefined) {
-    volatileLastBackupAt = target.now;
-    volatileLastAutoBackupAt = target.now;
+  if (missing > 0) {
+    const incomplete = { at: target.now, missing: Math.floor(missing) };
+    if (env) {
+      target.write(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify(incomplete));
+    } else {
+      try {
+        localStorage.setItem(INCOMPLETE_AUTO_BACKUP_KEY, JSON.stringify(incomplete));
+        volatileIncompleteAutoBackup = null;
+      } catch {
+        volatileIncompleteAutoBackup = incomplete;
+      }
+    }
+    // An incomplete archive must retry on the normal schedule, so it deliberately
+    // does not update success timestamps or clear the launch reminder.
+  } else {
+    target.write(LAST_BACKUP_KEY, String(target.now));
+    target.write(LAST_AUTO_BACKUP_KEY, String(target.now));
+    target.write(INCOMPLETE_AUTO_BACKUP_KEY, '');
+    answerReminder();
+    if (env === undefined) {
+      volatileLastBackupAt = target.now;
+      volatileLastAutoBackupAt = target.now;
+      volatileIncompleteAutoBackup = null;
+    }
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
+    }
   }
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
+    window.dispatchEvent(new Event(INCOMPLETE_AUTO_BACKUP_CHANGED_EVENT));
   }
 }
 
 let backupRevision = 0;
+let incompleteRevision = 0;
+
+export const incompleteAutoBackupRevision = (): number => incompleteRevision;
+
+export function subscribeIncompleteAutoBackup(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const changed = () => { incompleteRevision++; listener(); };
+  const stored = (event: StorageEvent) => {
+    if (event.key === INCOMPLETE_AUTO_BACKUP_KEY || event.key === null) changed();
+  };
+  window.addEventListener(INCOMPLETE_AUTO_BACKUP_CHANGED_EVENT, changed);
+  window.addEventListener('storage', stored);
+  return () => {
+    window.removeEventListener(INCOMPLETE_AUTO_BACKUP_CHANGED_EVENT, changed);
+    window.removeEventListener('storage', stored);
+  };
+}
 
 /** Exposes successful-backup changes to settings and the automatic scheduler. */
 export function subscribeBackupChanges(listener: () => void): () => void {
