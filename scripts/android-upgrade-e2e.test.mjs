@@ -57,13 +57,14 @@ describe('the upgrade test’s WebView DevTools connection', () => {
     await expect(devtools.send('Runtime.evaluate', { expression: '1' })).rejects.toThrow('socket closed');
   });
 
-  it('gives up on a command that is never answered', async () => {
+  it('gives up on a command that is never answered and drops its socket so the next attempt reconnects', async () => {
     const server = await endpoint();
     cleanup.push(server.close);
     const devtools = await DevTools.open(server.url);
     cleanup.push(() => devtools.close());
 
     await expect(devtools.send('Runtime.evaluate', { expression: '1' }, 50)).rejects.toThrow('no answer within 50 ms');
+    expect(devtools.connected).toBe(false);
   });
 
   it('stops retrying at its deadline even when an attempt never settles', async () => {
