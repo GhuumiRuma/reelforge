@@ -19,7 +19,7 @@ describe('Reelly? License', () => {
     expect(license).toContain(
       '"Sell" means practicing any or all of the rights granted to you under the License to provide to third parties, for a fee or other consideration',
     );
-    expect(license).toContain('Software: Reelly? License: Reelly? License, version 1.0 (this document) Licensor: GhuumiRuma');
+    expect(license).toContain('Software: Reelly? License: Reelly? License, version 1.0 (this document) Licensor: ghuumi');
   });
 
   it('lets people make and publish videos, even for money', () => {

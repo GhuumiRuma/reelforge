@@ -64,7 +64,7 @@ describe('the private downloaders', () => {
   it('are fetched with a read-only key, and tested, before the experimental APK is built', () => {
     const workflow = read('.github/workflows/experimental.yml');
     expect(workflow).toContain('secrets.PRIVATE_OVERLAY_KEY');
-    expect(workflow).toContain('git@github.com:GhuumiRuma/reelforge-private.git src/experimental/private');
+    expect(workflow).toContain('git@github.com:ghuumi/reelforge-private.git src/experimental/private');
     expect(workflow).toContain('rm -f "$key"');
     const test = workflow.indexOf('npx vitest run --reporter=default src/experimental/private');
     expect(test).toBeGreaterThan(workflow.indexOf('Fetch the private Experimental code'));
