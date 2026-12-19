@@ -7,7 +7,7 @@ import { Clapperboard, Cloud, Copy, EllipsisVertical, Film, FolderInput, Pencil,
 import { useEffect, useRef, useState } from 'react';
 import { experimental } from '@experimental';
 import type { ClipFolder, LibraryAssetKind, Project } from '../../types';
-import { answerReminder, reminderForThisLaunch } from '../../lib/backup/backupReminder';
+import { answerReminder, reminderForThisLaunch, subscribeBackupChanges } from '../../lib/backup/backupReminder';
 import { deleteProject, listFolders, listProjects, saveProject, storageInfo } from '../../lib/db';
 import { canEncodeVideo } from '../../lib/platform/device';
 import { LIBRARY_SYNC_ERROR_EVENT, LIBRARY_SYNC_PROGRESS_EVENT, syncNativeLibrary } from '../../lib/library/libraryMirror';
@@ -160,9 +160,16 @@ export function Home() {
 
   useEffect(() => {
     let live = true;
-    void reminderForThisLaunch().then((r) => live && setRemind(r));
+    let backedUp = false;
+    const stop = subscribeBackupChanges(() => {
+      backedUp = true;
+      answerReminder();
+      if (live) setRemind(false);
+    });
+    void reminderForThisLaunch().then((r) => live && !backedUp && setRemind(r));
     return () => {
       live = false;
+      stop();
     };
   }, []);
 

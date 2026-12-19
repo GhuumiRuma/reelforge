@@ -116,16 +116,23 @@ let mergeAt = 0;
 let toastSeq = 0;
 
 let pending: Project | null = null;
+let saving: Promise<void> | null = null;
 
 /** Writes the newest pending debounce snapshot, adding the last-save timestamp. */
 function saveNow() {
   const p = pending;
   if (!p) return;
   pending = null;
-  void saveProject({ ...p, updatedAt: Date.now() }).catch((e) => {
-    console.error('save failed', e);
+  const write = saveProject({ ...p, updatedAt: Date.now() }).catch((error) => {
+    console.error('save failed', error);
     useEditor.getState().toast('Could not save: device storage may be full', 'error');
+    throw error;
   });
+  saving = write;
+  void write.then(
+    () => { if (saving === write) saving = null; },
+    () => { if (saving === write) saving = null; },
+  );
 }
 
 const saveLater = debounce(saveNow, 600);
@@ -139,6 +146,12 @@ function persist(p: Project) {
 /** Writes any pending project changes immediately. */
 export function flushSave() {
   saveNow();
+}
+
+/** Flushes and waits for the editor's durable save before a whole-library operation. */
+export async function flushSaveChecked(): Promise<void> {
+  saveNow();
+  if (saving) await saving;
 }
 
 /** Rejects stale item selections after an edit, undo, redo, or project replacement. */

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Capacitor } from '@capacitor/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLOUD_STORAGE_KEY, parseAzureContainerUrl } from '../../lib/cloud/storage/cloudStorage';
+import { AUTO_BACKUP_SETTINGS_KEY } from '../../lib/backup/autoBackupSettings';
 import { BackupSheet } from './BackupSheet';
 import { Home } from '../home/Home';
 import { SettingsSheet } from './SettingsButton';
@@ -68,6 +69,27 @@ describe('home settings', () => {
 
     expect(html).toContain('Upload a backup');
     expect(html).toContain('Also download a copy');
+  });
+
+  it('shows and summarizes a user-configured automatic backup schedule', () => {
+    const localStorage = memoryStorage();
+    localStorage.setItem(AUTO_BACKUP_SETTINGS_KEY, JSON.stringify({
+      version: 1,
+      enabled: true,
+      intervalDays: 3,
+      destination: 'cloud',
+    }));
+    vi.stubGlobal('localStorage', localStorage);
+    vi.stubGlobal('window', { localStorage, sessionStorage: memoryStorage() });
+    const noop = () => undefined;
+
+    const html = renderToStaticMarkup(<BackupSheet onClose={noop} onRestored={noop} onBackedUp={noop} />);
+    const settings = renderToStaticMarkup(<SettingsSheet onClose={noop} onStorage={noop} onAppearance={noop} onBackup={noop} />);
+
+    expect(html).toContain('Back up automatically');
+    expect(html).toContain('Every 3 days');
+    expect(html).toContain('Connected Azure storage');
+    expect(settings).toContain('Every 3 days');
   });
 
   it('offers a browser-origin recovery path without claiming it can read the old origin', () => {

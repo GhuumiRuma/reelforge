@@ -20,7 +20,7 @@ describes how those contracts cooperate.
 | Subsystem | Files | Primary responsibility |
 | --- | --- | --- |
 | Timeline domain helpers | `editor/defaults.ts`, `editor/layout.ts`, `editor/clip.ts` | Construct projects/items and apply timing, lane, trim, split, crop and clip-range rules |
-| Persistence | `db.ts`, `backup/backup.ts`, `backup/backupStore.ts`, `backup/backupReminder.ts`, `build.ts` | IndexedDB schema, backup container (with a section for each feature that keeps its own data), merge restore, live preference adapter and update reminders |
+| Persistence | `db.ts`, `backup/backup.ts`, `backup/backupStore.ts`, `backup/backupReminder.ts`, `backup/autoBackupSettings.ts`, `backup/backupActivity.ts`, `backup/autoBackup.ts`, `build.ts` | IndexedDB schema, portable backup container and merge restore, live preference adapter, update reminders, and foreground scheduled backups |
 | Cloud storage | `cloud/storage/cloudStorage.ts`, `cloud/transfers/cloudBrowse.ts`, `cloud/transfers/cloudTransfer.ts`, `cloud/authentication/azureIdentity.ts` | Connect an Azure container through Android Microsoft sign-in or a limited SAS, manage opt-in storage lifetime, upload block blobs, list the container as folders and files, download with progress and prepare a selection for saving or a new project, all with cancellation |
 | Media | `media.ts`, `library/library.ts` | Probe/import bytes, cache decoded resources, generate thumbnails/waveforms, capture frames and expose saved clips as project assets |
 | Text/appearance | `editor/text.ts`, `effects/filters.ts`, `effects/color.ts`, `effects/background.ts` | Shared typography rasterization, presets/effects, WCAG color math and background-removal migration |
@@ -119,8 +119,22 @@ describes how those contracts cooperate.
   `restoreBackup`.
 - **`backup/backupReminder.ts`** — `LAST_BUILD_KEY`, `LAST_BACKUP_KEY`,
   `RECENT_BACKUP_MS`, `ReminderInput`/`ReminderEnv`, `shouldRemind`,
-  `readLastBackup`, `markBackedUp`, `checkReminder`,
-  `reminderForThisLaunch`, `answerReminder`.
+  `readLastBackup`, `markBackedUp`, backup-change subscriptions,
+  `checkReminder`, `reminderForThisLaunch`, `answerReminder`.
+- **`backup/autoBackupSettings.ts`** — the versioned device-local automatic
+  schedule, supported cadence and destination types, validation, storage/events,
+  and the shared due-date calculation. The preference is deliberately absent
+  from portable backup `SETTING_KEYS`, so restoring an archive cannot enable an
+  automatic external upload on a different device.
+- **`backup/backupActivity.ts`** — a single manual/automatic owner for backup,
+  restore and share jobs, preventing overlapping archive reads or restores.
+- **`backup/autoBackup.ts`** — validates a due schedule before building a full
+  `BlobSink` backup, first awaiting pending editor and Android recovery-library
+  writes, saves to `Documents/ReelForge/Backups` on Android or uploads to direct
+  Azure, records success through `markBackedUp`, and starts one foreground
+  scheduler. Startup, resume, connectivity, cloud-connection and setting
+  changes can trigger a check; hidden pages and unavailable destinations wait,
+  and failures back off without silently retrying in a loop.
 - **`build.ts`** — build-time `BUILD_ID`, falling back to `dev` for local and
   unbuilt environments. The Experimental release appends `+` and the first
   seven characters of the private downloaders' commit to the public commit.

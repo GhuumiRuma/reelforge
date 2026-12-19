@@ -2,7 +2,13 @@ import { ChevronRight, CloudUpload, DatabaseBackup, HardDrive, Palette, Settings
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { afterClosing } from '../../lib/navigation/back';
-import { readLastBackup } from '../../lib/backup/backupReminder';
+import { backupChangeRevision, readLastBackup, subscribeBackupChanges } from '../../lib/backup/backupReminder';
+import {
+  autoBackupIntervalLabel,
+  autoBackupSettingsRevision,
+  readAutoBackupSettings,
+  subscribeAutoBackupSettings,
+} from '../../lib/backup/autoBackupSettings';
 import { cloudConnectionRevision, readCloudConnection, subscribeCloudConnection } from '../../lib/cloud/storage/cloudStorage';
 import { readLibraryConnection } from '../../lib/cloud/storage/cloudLibrary';
 import { requestPersistence, storageInfo } from '../../lib/db';
@@ -90,7 +96,10 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
   const [protecting, setProtecting] = useState(false);
   const pref = useTheme((s) => s.pref);
   const look = useTheme((s) => s.look);
+  useSyncExternalStore(subscribeBackupChanges, backupChangeRevision, backupChangeRevision);
+  useSyncExternalStore(subscribeAutoBackupSettings, autoBackupSettingsRevision, autoBackupSettingsRevision);
   const lastBackup = readLastBackup();
+  const automatic = readAutoBackupSettings();
   useSyncExternalStore(subscribeCloudConnection, cloudConnectionRevision, cloudConnectionRevision);
   const cloud = readCloudConnection();
   const library = readLibraryConnection();
@@ -128,7 +137,11 @@ export function SettingsSheet({ onClose, onStorage, onAppearance, onBackup }: Se
   };
 
   const mode = pref === 'system' ? 'System' : pref === 'light' ? 'Light' : 'Dark';
-  const backupDetail = lastBackup ? `Last backup: ${ago(lastBackup)}` : 'Save, share or restore a backup';
+  const backupDetail = automatic.enabled
+    ? `${autoBackupIntervalLabel(automatic.intervalDays)}${lastBackup ? ` · Last backup: ${ago(lastBackup)}` : ' · Waiting for the first backup'}`
+    : lastBackup
+      ? `Last backup: ${ago(lastBackup)}`
+      : 'Save, share or restore a backup';
   const used = storage?.usage ?? 0;
   const quota = storage?.quota ?? 0;
 

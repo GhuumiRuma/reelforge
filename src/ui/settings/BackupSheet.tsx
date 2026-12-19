@@ -24,8 +24,18 @@ import {
   type RestoreSummary,
 } from '../../lib/backup/backup';
 import { isAbortError } from '../../lib/shared/abort';
-import { markBackedUp, readLastBackup } from '../../lib/backup/backupReminder';
+import { backupChangeRevision, markBackedUp, readLastBackup, subscribeBackupChanges } from '../../lib/backup/backupReminder';
 import { appStore } from '../../lib/backup/backupStore';
+import { claimBackupActivity } from '../../lib/backup/backupActivity';
+import {
+  AUTO_BACKUP_INTERVALS,
+  autoBackupIntervalLabel,
+  autoBackupSettingsRevision,
+  readAutoBackupSettings,
+  saveAutoBackupSettings,
+  subscribeAutoBackupSettings,
+  type AutoBackupDestination,
+} from '../../lib/backup/autoBackupSettings';
 import { BUILD_ID } from '../../lib/build';
 import {
   cloudConnectionRevision,
@@ -40,6 +50,7 @@ import { errorMessage } from '../../lib/shared/errors';
 import { haptic } from '../../lib/platform/haptics';
 import { nativeLegacyAppAvailable, openNativeLegacyApp } from '../../lib/platform/native';
 import { ago, downloadBlob, formatBytes, isNativeApp } from '../../lib/shared/util';
+import { toast } from '../../state/editor/store';
 import { Progress, Sheet, Toggle } from '../shared/common';
 import { LegacyBrowserHelp } from './LegacyBrowserHelp';
 
@@ -81,6 +92,102 @@ type View =
 interface JobContext {
   signal: AbortSignal;
   show(progress: number | null, label?: string): void;
+}
+
+/** Device-local cadence and destination controls for the foreground automatic scheduler. */
+function AutomaticBackupSettings({ cloudAvailable }: { cloudAvailable: boolean }) {
+  useSyncExternalStore(subscribeAutoBackupSettings, autoBackupSettingsRevision, autoBackupSettingsRevision);
+  const native = isNativeApp();
+  const settings = readAutoBackupSettings();
+  const hasDestination = native || cloudAvailable;
+
+  const save = (next: typeof settings) => {
+    try {
+      saveAutoBackupSettings(next);
+    } catch (error) {
+      console.error('Could not save automatic backup settings', error);
+      toast('Could not save automatic backup settings. Allow site storage and try again.', 'error');
+    }
+  };
+  const destinationAvailable = (destination: AutoBackupDestination) =>
+    destination === 'device' ? native : cloudAvailable;
+  const displayedDestination = settings.enabled || destinationAvailable(settings.destination)
+    ? settings.destination
+    : native
+      ? 'device'
+      : 'cloud';
+  const toggle = (enabled: boolean) => {
+    if (!enabled) {
+      save({ ...settings, enabled: false });
+      return;
+    }
+    const destination = destinationAvailable(settings.destination)
+      ? settings.destination
+      : native
+        ? 'device'
+        : 'cloud';
+    save({ ...settings, enabled: true, destination });
+  };
+  const waitingForDestination = settings.enabled && !destinationAvailable(settings.destination);
+  const showSchedule = settings.enabled || hasDestination;
+
+  return (
+    <section className="auto-backup-settings" aria-label="Automatic backups">
+      <h3 className="section-title">Automatic backups</h3>
+      <Toggle
+        checked={settings.enabled}
+        onChange={toggle}
+        disabled={!settings.enabled && !hasDestination}
+        label="Back up automatically"
+        hint={settings.enabled
+          ? autoBackupIntervalLabel(settings.intervalDays)
+          : hasDestination
+            ? 'Run on a schedule while Reelly? is open'
+            : 'Available in the Android app or with direct Azure storage'}
+      />
+      {showSchedule && (
+        <div className="auto-backup-fields">
+          <label className="field">
+            <span className="field-label">Frequency</span>
+            <select
+              className="input"
+              value={settings.intervalDays}
+              onChange={(event) => save({ ...settings, intervalDays: Number(event.target.value) as typeof settings.intervalDays })}
+            >
+              {AUTO_BACKUP_INTERVALS.map((days) => (
+                <option key={days} value={days}>{autoBackupIntervalLabel(days)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">Save to</span>
+            <select
+              className="input"
+              value={displayedDestination}
+              onChange={(event) => save({ ...settings, destination: event.target.value as AutoBackupDestination })}
+            >
+              <option value="device" disabled={!native}>Documents on this device</option>
+              <option value="cloud" disabled={!cloudAvailable}>Connected Azure storage</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {showSchedule && (
+        <p className="note">
+          Automatic backups include all projects, portable settings, media and library assets. Reelly? checks
+          while it is open and keeps the screen awake when a due backup starts. The schedule itself stays on
+          this device and is not transferred by a backup.
+        </p>
+      )}
+      {waitingForDestination && (
+        <p className="error-text" role="alert">
+          {settings.destination === 'cloud'
+            ? 'Reconnect the direct Azure storage account to continue automatic backups.'
+            : 'Automatic backups to device storage need the Android app. Choose Azure or turn automatic backups off.'}
+        </p>
+      )}
+    </section>
+  );
 }
 
 /** Converts storage/background failures into actionable, user-facing backup messages. */
@@ -193,6 +300,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
   const [legacyError, setLegacyError] = useState('');
   const [estimate, setEstimate] = useState<BackupEstimate | 'unreadable' | null>(null);
   const [lastBackup, setLastBackup] = useState<number | null>(() => readLastBackup());
+  const backupRevision = useSyncExternalStore(subscribeBackupChanges, backupChangeRevision, backupChangeRevision);
   // Only one job at a time. It stays set until the job has finished, even after Cancel, so a new one
   // can't start while the old one is still tidying up after itself.
   const ctl = useRef<AbortController | null>(null);
@@ -218,6 +326,8 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
     });
     return () => { live = false; };
   }, [native]);
+
+  useEffect(() => setLastBackup(readLastBackup()), [backupRevision]);
 
   const openLegacy = async () => {
     try {
@@ -251,6 +361,11 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
    */
   const run = (job: Job, label: string, work: (ctx: JobContext) => Promise<View>) => {
     if (ctl.current) return;
+    const releaseActivity = claimBackupActivity('manual');
+    if (!releaseActivity) {
+      toast('Another backup or restore is already running. Keep Reelly? open until it finishes.', 'info');
+      return;
+    }
     const ac = new AbortController();
     ctl.current = ac;
     let text = label;
@@ -270,6 +385,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
         next = { kind: 'error', title: 'Something went wrong', message: describe(e), retry: null, shareInstead: null };
       } finally {
         release();
+        releaseActivity();
         ctl.current = null;
       }
       if (mounted.current) setView(next);
@@ -612,6 +728,7 @@ export function BackupSheet({ onClose, onRestored, onBackedUp }: Props) {
           A backup is one file with your projects, media and library assets. Keep it safe and you can bring everything back after a reinstall, or on a new phone.
         </p>
         <p className="note">{lastBackup ? <>Last backup: <b>{ago(lastBackup)}</b></> : 'You haven’t made a backup yet.'}</p>
+        <AutomaticBackupSettings cloudAvailable={!!cloud} />
         <Toggle checked={withFiles} onChange={setWithFiles} label="Include media and library assets" hint="Turn off to save only your project layouts and settings." />
         {estimate === null ? (
           <p className="note">Counting what’s on this phone…</p>

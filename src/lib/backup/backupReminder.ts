@@ -14,6 +14,8 @@ import { isNativeApp } from '../shared/util';
 export const LAST_BUILD_KEY = 'rf-last-build';
 /** Local-storage key containing the timestamp of the last successful backup. */
 export const LAST_BACKUP_KEY = 'rf-last-backup';
+/** Same-page event fired after a successful backup updates the shared timestamp. */
+export const BACKUP_CHANGED_EVENT = 'reelforge:backup-changed';
 /** A backup this recent is good enough: no need to ask again after an update. */
 export const RECENT_BACKUP_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -83,16 +85,58 @@ const liveEnv = (): ReminderEnv => ({
   hasData: async () => (await listProjects()).length > 0 || (await listClipIds()).length > 0,
 });
 
+let volatileLastBackupAt: number | null = null;
+
 /** When the last backup was made on this phone, or null if there hasn't been one. */
-export function readLastBackup(env: Pick<ReminderEnv, 'read'> = liveEnv()): number | null {
-  const n = Number(env.read(LAST_BACKUP_KEY));
-  return Number.isFinite(n) && n > 0 ? n : null;
+export function readLastBackup(env?: Pick<ReminderEnv, 'read'>): number | null {
+  const n = Number((env ?? liveEnv()).read(LAST_BACKUP_KEY));
+  const stored = Number.isFinite(n) && n > 0 ? n : null;
+  // If this run cannot persist localStorage, the in-memory success still prevents
+  // the automatic scheduler from making the same backup once a minute.
+  if (env === undefined && volatileLastBackupAt !== null) {
+    return stored === null ? volatileLastBackupAt : Math.max(stored, volatileLastBackupAt);
+  }
+  return stored;
 }
 
 /** Records the current time as the most recent successful backup, on a best-effort basis. */
-export function markBackedUp(env: Pick<ReminderEnv, 'write' | 'now'> = liveEnv()): void {
-  env.write(LAST_BACKUP_KEY, String(env.now));
+export function markBackedUp(env?: Pick<ReminderEnv, 'write' | 'now'>): void {
+  const target = env ?? liveEnv();
+  target.write(LAST_BACKUP_KEY, String(target.now));
+  if (env === undefined) volatileLastBackupAt = target.now;
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(BACKUP_CHANGED_EVENT));
+  }
 }
+
+let backupRevision = 0;
+
+/** Exposes successful-backup changes to settings and the automatic scheduler. */
+export function subscribeBackupChanges(listener: () => void): () => void {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    typeof window.removeEventListener !== 'function'
+  ) {
+    return () => {};
+  }
+  const changed = () => {
+    backupRevision++;
+    listener();
+  };
+  const stored = (event: StorageEvent) => {
+    if (event.key !== LAST_BACKUP_KEY) return;
+    changed();
+  };
+  window.addEventListener(BACKUP_CHANGED_EVENT, changed);
+  window.addEventListener('storage', stored);
+  return () => {
+    window.removeEventListener(BACKUP_CHANGED_EVENT, changed);
+    window.removeEventListener('storage', stored);
+  };
+}
+
+export const backupChangeRevision = (): number => backupRevision;
 
 /** Notes this build as the one that ran, and says whether to offer a backup because it's new. */
 export async function checkReminder(env: ReminderEnv = liveEnv()): Promise<boolean> {

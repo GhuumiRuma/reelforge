@@ -38,7 +38,11 @@ vi.mock('../../lib/db', async (original) => ({
   listFolders: vi.fn(async () => []),
   storageInfo: vi.fn(async () => ({ usage: 0, quota: 0 })),
 }));
-vi.mock('../../lib/backup/backupReminder', () => ({ answerReminder: vi.fn(), reminderForThisLaunch: vi.fn(async () => false) }));
+vi.mock('../../lib/backup/backupReminder', () => ({
+  answerReminder: vi.fn(),
+  reminderForThisLaunch: vi.fn(async () => false),
+  subscribeBackupChanges: vi.fn(() => () => {}),
+}));
 vi.mock('../../state/editor/store', async (original) => ({ ...await original<typeof import('../../state/editor/store')>(), toast: vi.fn() }));
 
 interface Props {
